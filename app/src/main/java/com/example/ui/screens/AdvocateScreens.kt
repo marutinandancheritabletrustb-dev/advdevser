@@ -608,9 +608,13 @@ fun AdvocateProfileFormScreen(
 
         val canSave = fullName.trim().length >= 2 &&
             enrollmentNumber.trim().length >= 3 &&
+            enrollmentDate.trim().length >= 4 &&
+            stateBarCouncil.trim().length >= 3 &&
+            qualifications.trim().length >= 2 &&
             officeAddress.trim().length >= 4 &&
             city.trim().length >= 2 &&
-            state.trim().length >= 2
+            state.trim().length >= 2 &&
+            pinCode.trim().length >= 4
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(50.dp)) {

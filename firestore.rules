@@ -263,7 +263,10 @@ service cloud.firestore {
 
     // 2. Advocate Professional Profiles (Public directory + private verification subcollection)
     match /advocates/{advocateId} {
-      allow get: if isSignedIn() && isValidId(advocateId) && (existing().listedPublicly == true || existing().userId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(advocateId) && (
+        isAdmin() ||
+        (resource == null ? isOwner(advocateId) : (existing().listedPublicly == true || existing().userId == request.auth.uid))
+      );
       allow list: if isSignedIn() && (existing().listedPublicly == true || existing().userId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
@@ -329,7 +332,7 @@ service cloud.firestore {
 
     // 3. Legal Service Enquiries & 8-Stage Assignments
     match /enquiries/{enquiryId} {
-      allow get: if isSignedIn() && isValidId(enquiryId) && (request.auth.uid in existing().participantUids || isAdmin());
+      allow get: if isSignedIn() && isValidId(enquiryId) && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
       allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
 
       allow create: if isSignedIn() &&
@@ -409,7 +412,7 @@ service cloud.firestore {
 
     // 4. Payments, Invoices & Payment Issue Disputes
     match /payments/{paymentId} {
-      allow get: if isSignedIn() && isValidId(paymentId) && (request.auth.uid in existing().participantUids || isAdmin());
+      allow get: if isSignedIn() && isValidId(paymentId) && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
       allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
 
       allow create: if isSignedIn() &&
@@ -452,7 +455,7 @@ service cloud.firestore {
 
     // 5. Complaints & Conduct Reports
     match /complaints/{complaintId} {
-      allow get: if isSignedIn() && isValidId(complaintId) && (existing().reporterId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(complaintId) && (isAdmin() || (resource != null && existing().reporterId == request.auth.uid));
       allow list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&

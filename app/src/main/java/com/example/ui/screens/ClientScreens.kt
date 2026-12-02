@@ -637,6 +637,7 @@ fun DiscoverAdvocatesScreen(
 @Composable
 fun AdvocateDetailScreen(
     advocate: AdvocateProfile,
+    currentUserId: String,
     userLocation: ResolvedLocation,
     onSubmitEnquiry: () -> Unit,
     onReportAdvocate: (category: String, description: String) -> Unit,
@@ -785,14 +786,30 @@ fun AdvocateDetailScreen(
                 }
             }
 
-            Button(
-                onClick = onSubmitEnquiry,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("profile_submit_enquiry_button")
-            ) {
-                Text(strings.submitEnquiry, style = MaterialTheme.typography.labelLarge)
+            val isOwnProfile = advocate.id == currentUserId || advocate.userId == currentUserId
+            if (isOwnProfile) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "This is your own Advocate profile. Clients and authorized agents see the Submit Legal Enquiry action here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onSubmitEnquiry,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("profile_submit_enquiry_button")
+                ) {
+                    Text(strings.submitEnquiry, style = MaterialTheme.typography.labelLarge)
+                }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -1254,10 +1271,12 @@ fun PaymentsAndInvoicesScreen(
     paymentsState: UiState<List<PaymentRecord>>,
     currentUserId: String,
     onClientUpdatePayment: (paymentId: String, status: PaymentStatus, reference: String?, issueNote: String?) -> Unit,
+    onAdvocateAcknowledgePayment: (paymentId: String, reference: String?) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     var payDialogTarget by remember { mutableStateOf<PaymentRecord?>(null) }
+    var advocateAckTarget by remember { mutableStateOf<PaymentRecord?>(null) }
     var disputeDialogTarget by remember { mutableStateOf<PaymentRecord?>(null) }
 
     Scaffold(
@@ -1363,6 +1382,17 @@ fun PaymentsAndInvoicesScreen(
                                                     Text("Report Issue")
                                                 }
                                             }
+                                        } else if (pay.advocateId == currentUserId && st == PaymentStatus.PENDING) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                                Button(
+                                                    onClick = { advocateAckTarget = pay },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("advocate_mark_paid_button")
+                                                ) {
+                                                    Text("Mark Paid (Received)")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1400,6 +1430,42 @@ fun PaymentsAndInvoicesScreen(
                 ) { Text("Confirm Paid") }
             },
             dismissButton = { TextButton(onClick = { payDialogTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    advocateAckTarget?.let { pay ->
+        var receiptRef by remember { mutableStateOf(pay.paymentReference ?: "") }
+        AlertDialog(
+            onDismissRequest = { advocateAckTarget = null },
+            title = { Text("Confirm Fee Receipt (${pay.invoiceNumber})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Amount: ₹${pay.amountInr}", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Confirm that you have received this engagement fee from ${pay.clientName}.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = receiptRef,
+                        onValueChange = { receiptRef = it },
+                        label = { Text("Receipt / Bank Reference (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdvocateAcknowledgePayment(
+                            pay.id,
+                            receiptRef.trim().ifBlank { "ADV-REC-${System.currentTimeMillis() % 100000}" }
+                        )
+                        advocateAckTarget = null
+                    }
+                ) { Text("Mark Paid") }
+            },
+            dismissButton = { TextButton(onClick = { advocateAckTarget = null }) { Text("Cancel") } }
         )
     }
 

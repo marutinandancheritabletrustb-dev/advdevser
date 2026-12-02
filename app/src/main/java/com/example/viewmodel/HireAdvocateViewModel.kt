@@ -267,13 +267,22 @@ class HireAdvocateViewModel(
         viewModelScope.launch {
             preferencesManager.preferencesFlow.collect { prefs ->
                 if (!_activeLocation.value.fromGps) {
+                    val currentLoc = _activeLocation.value
+                    val matchedPreset = IndiaLegalDirectoryData.majorCities.firstOrNull {
+                        it.city.equals(prefs.manualCity, ignoreCase = true)
+                    }
+                    val resolvedPin = when {
+                        matchedPreset != null -> matchedPreset.pinCode
+                        currentLoc.city.equals(prefs.manualCity, ignoreCase = true) -> currentLoc.pinCode
+                        else -> ""
+                    }
                     _activeLocation.value = ResolvedLocation(
                         latitude = prefs.manualLat,
                         longitude = prefs.manualLng,
                         city = prefs.manualCity,
-                        district = prefs.manualCity,
+                        district = matchedPreset?.district ?: prefs.manualCity,
                         state = prefs.manualState,
-                        pinCode = "",
+                        pinCode = resolvedPin,
                         fromGps = false
                     )
                 }
@@ -453,6 +462,10 @@ class HireAdvocateViewModel(
         onBehalfOfClientName: String? = null,
         onSuccess: (String) -> Unit = {}
     ) {
+        if (advocate.id == currentUserId || advocate.userId == currentUserId) {
+            showMessage("You cannot submit a legal enquiry to your own Advocate profile.")
+            return
+        }
         viewModelScope.launch {
             val profile = (userProfileState.value as? UiState.Success)?.data
             val isAgent = profile?.role == UserRole.AGENT.wireValue
@@ -544,6 +557,14 @@ class HireAdvocateViewModel(
             repository.clientUpdatePayment(paymentId, status, reference, issueNote)
                 .onSuccess { showMessage("Payment record updated: ${status.label}") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to update payment") }
+        }
+    }
+
+    fun acknowledgePaymentByAdvocate(paymentId: String, reference: String?) {
+        viewModelScope.launch {
+            repository.advocateAcknowledgePayment(paymentId, reference)
+                .onSuccess { showMessage("Invoice marked as Paid (Received).") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to mark invoice as paid") }
         }
     }
 

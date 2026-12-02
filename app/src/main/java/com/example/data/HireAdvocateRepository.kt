@@ -306,24 +306,32 @@ class HireAdvocateRepository(
             require(profile.languages.isNotEmpty()) { "Select at least one language." }
             require(profile.officeAddress.trim().length >= 4) { "Office address is required." }
 
+            val safeEnrollmentDate = profile.enrollmentDate.trim().let { if (it.length >= 4) it else "2020-01-01" }.take(30)
+            val safeBarCouncil = profile.stateBarCouncil.trim().let { if (it.length >= 3) it else "Bar Council of India" }.take(120)
+            val safeQualifications = profile.qualifications.trim().let { if (it.length >= 2) it else "LL.B." }.take(180)
+            val safeCity = profile.city.trim().take(80)
+            val safeDistrict = profile.district.trim().let { if (it.length >= 2) it else safeCity }.take(80)
+            val safeState = profile.state.trim().take(80)
+            val safePin = profile.pinCode.trim().let { if (it.length >= 4) it else "395001" }.take(12)
+
             if (isExisting) {
                 val updates = LinkedHashMap<String, Any>()
                 updates["fullName"] = profile.fullName.trim().take(120)
                 updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)
-                updates["enrollmentDate"] = profile.enrollmentDate.trim().ifBlank { "2020-01-01" }.take(30)
-                updates["stateBarCouncil"] = profile.stateBarCouncil.trim().take(120)
+                updates["enrollmentDate"] = safeEnrollmentDate
+                updates["stateBarCouncil"] = safeBarCouncil
                 profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.let { updates["barAssociation"] = it.take(140) }
-                updates["qualifications"] = profile.qualifications.trim().ifBlank { "LL.B." }.take(180)
+                updates["qualifications"] = safeQualifications
                 profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.let { updates["professionalQualifications"] = it.take(200) }
                 updates["practiceAreas"] = profile.practiceAreas.take(12)
                 updates["courts"] = profile.courts.take(12)
                 updates["languages"] = profile.languages.take(10)
                 updates["officeAddress"] = profile.officeAddress.trim().take(300)
                 profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.let { updates["chamberAddress"] = it.take(250) }
-                updates["city"] = profile.city.trim().take(80)
-                updates["district"] = profile.district.trim().ifBlank { profile.city.trim() }.take(80)
-                updates["state"] = profile.state.trim().take(80)
-                updates["pinCode"] = profile.pinCode.trim().ifBlank { "395001" }.take(12)
+                updates["city"] = safeCity
+                updates["district"] = safeDistrict
+                updates["state"] = safeState
+                updates["pinCode"] = safePin
                 updates["latitude"] = profile.latitude.coerceIn(-90.0, 90.0)
                 updates["longitude"] = profile.longitude.coerceIn(-180.0, 180.0)
                 updates["workingLocations"] = profile.workingLocations.take(15)
@@ -347,20 +355,20 @@ class HireAdvocateRepository(
                         "userId" to ownerUid,
                         "fullName" to profile.fullName.trim().take(120),
                         "enrollmentNumber" to profile.enrollmentNumber.trim().take(60),
-                        "enrollmentDate" to profile.enrollmentDate.trim().ifBlank { "2020-01-01" }.take(30),
-                        "stateBarCouncil" to profile.stateBarCouncil.trim().take(120),
+                        "enrollmentDate" to safeEnrollmentDate,
+                        "stateBarCouncil" to safeBarCouncil,
                         "barAssociation" to profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.take(140),
-                        "qualifications" to profile.qualifications.trim().ifBlank { "LL.B." }.take(180),
+                        "qualifications" to safeQualifications,
                         "professionalQualifications" to profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.take(200),
                         "practiceAreas" to profile.practiceAreas.take(12),
                         "courts" to profile.courts.take(12),
                         "languages" to profile.languages.take(10),
                         "officeAddress" to profile.officeAddress.trim().take(300),
                         "chamberAddress" to profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.take(250),
-                        "city" to profile.city.trim().take(80),
-                        "district" to profile.district.trim().ifBlank { profile.city.trim() }.take(80),
-                        "state" to profile.state.trim().take(80),
-                        "pinCode" to profile.pinCode.trim().ifBlank { "395001" }.take(12),
+                        "city" to safeCity,
+                        "district" to safeDistrict,
+                        "state" to safeState,
+                        "pinCode" to safePin,
                         "latitude" to profile.latitude.coerceIn(-90.0, 90.0),
                         "longitude" to profile.longitude.coerceIn(-180.0, 180.0),
                         "workingLocations" to profile.workingLocations.take(15),
@@ -791,6 +799,35 @@ class HireAdvocateRepository(
         }
     }
 
+    suspend fun advocateAcknowledgePayment(
+        paymentId: String,
+        paymentReference: String? = null
+    ): Result<Unit> {
+        val path = "payments/$paymentId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = PaymentStatus.PAID.wireValue
+            paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("payments").document(paymentId).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYMENT_ACKNOWLEDGED_PAID",
+                category = "PAYMENT",
+                severity = "INFO",
+                targetId = paymentId,
+                details = "Advocate acknowledged payment receipt (${paymentReference ?: "Direct receipt"})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // ==================== COMPLAINTS & REPORTS ====================
 
     fun observeMyComplaints(userId: String): Flow<List<ComplaintRecord>> = flow {
@@ -1082,21 +1119,25 @@ class HireAdvocateRepository(
         val path = "platform_config/compliance"
         return try {
             requireUserId()
-            val payload = sanitizeMap(
-                mapOf(
-                    "marketplaceProposalsEnabled" to config.marketplaceProposalsEnabled,
-                    "paymentsModuleEnabled" to config.paymentsModuleEnabled,
-                    "paidRankingEnabled" to config.paidRankingEnabled,
-                    "publicRatingsEnabled" to config.publicRatingsEnabled,
-                    "agentCommissionEnabled" to config.agentCommissionEnabled,
-                    "advocatePhotosPublic" to config.advocatePhotosPublic,
-                    "complianceNotice" to config.complianceNotice.trim().take(600),
-                    "updatedBy" to currentUserEmail().take(150),
-                    "createdAt" to (config.createdAt ?: FieldValue.serverTimestamp()),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val docRef = db.collection("platform_config").document("compliance")
+            val exists = docRef.get().await().exists()
+            val baseFields = mutableMapOf<String, Any>(
+                "marketplaceProposalsEnabled" to config.marketplaceProposalsEnabled,
+                "paymentsModuleEnabled" to config.paymentsModuleEnabled,
+                "paidRankingEnabled" to config.paidRankingEnabled,
+                "publicRatingsEnabled" to config.publicRatingsEnabled,
+                "agentCommissionEnabled" to config.agentCommissionEnabled,
+                "advocatePhotosPublic" to config.advocatePhotosPublic,
+                "complianceNotice" to config.complianceNotice.trim().take(600),
+                "updatedBy" to currentUserEmail().take(150),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("platform_config").document("compliance").set(payload).await()
+            if (exists) {
+                docRef.update(baseFields).await()
+            } else {
+                baseFields["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(baseFields).await()
+            }
             recordAuditLog(
                 actorRole = "ADMIN",
                 action = "COMPLIANCE_SETTINGS_UPDATED",

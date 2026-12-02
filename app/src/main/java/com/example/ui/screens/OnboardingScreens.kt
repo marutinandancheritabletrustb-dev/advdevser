@@ -64,6 +64,7 @@ import com.example.ui.components.BrandCrestBadge
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.NavyDark
 import com.example.ui.theme.NavyPrimary
+import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun SplashLoadingScreen() {
@@ -218,7 +219,7 @@ fun LanguageSelectionScreen(
 fun AuthScreen(
     selectedLanguage: String,
     onChangeLanguage: (String) -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: (FirebaseUser) -> Unit
 ) {
     val strings = LocalAppStrings.current
     var consentChecked by remember { mutableStateOf(true) }
@@ -349,9 +350,9 @@ fun AuthScreen(
             GoogleSignInButton(
                 label = strings.signInWithGoogle,
                 enabled = consentChecked,
-                onAuthSuccess = {
+                onAuthSuccess = { user ->
                     authError = null
-                    onAuthSuccess()
+                    onAuthSuccess(user)
                 },
                 onAuthError = { msg -> authError = msg }
             )
