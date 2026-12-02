@@ -1,0 +1,534 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'marutinandancheritabletrustb@gmail.com' &&
+         request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBoundedStringList(val, minSize, maxSize) {
+      return val is list &&
+             val.size() >= minSize &&
+             val.size() <= maxSize &&
+             (val.size() == 0 || val[0] is string);
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+
+    function isValidUserProfile(data) {
+      return isStringBounded(data.userId, 1, 128) &&
+             isStringBounded(data.displayName, 1, 100) &&
+             isStringBounded(data.email, 3, 150) &&
+             isOptionalString(data, 'phone', 25) &&
+             data.role in ['CLIENT', 'ADVOCATE', 'AGENT'] &&
+             data.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
+             data.preferredLanguage in ['EN', 'GU', 'HI'] &&
+             isOptionalString(data, 'city', 80) &&
+             isOptionalString(data, 'district', 80) &&
+             isOptionalString(data, 'state', 80) &&
+             isOptionalString(data, 'agencyName', 120) &&
+             isOptionalString(data, 'agentLicenseNote', 300) &&
+             data.consentAccepted is bool &&
+             (!('blockedUserIds' in data) || data.blockedUserIds == null || isBoundedStringList(data.blockedUserIds, 0, 100)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdvocateProfile(data) {
+      return isStringBounded(data.userId, 1, 128) &&
+             isStringBounded(data.fullName, 2, 120) &&
+             isStringBounded(data.enrollmentNumber, 3, 60) &&
+             isStringBounded(data.enrollmentDate, 4, 30) &&
+             isStringBounded(data.stateBarCouncil, 3, 120) &&
+             isOptionalString(data, 'barAssociation', 140) &&
+             isStringBounded(data.qualifications, 2, 180) &&
+             isOptionalString(data, 'professionalQualifications', 200) &&
+             isBoundedStringList(data.practiceAreas, 1, 12) &&
+             isBoundedStringList(data.courts, 1, 12) &&
+             isBoundedStringList(data.languages, 1, 10) &&
+             isStringBounded(data.officeAddress, 4, 300) &&
+             isOptionalString(data, 'chamberAddress', 250) &&
+             isStringBounded(data.city, 2, 80) &&
+             isStringBounded(data.district, 2, 80) &&
+             isStringBounded(data.state, 2, 80) &&
+             isStringBounded(data.pinCode, 4, 12) &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             (!('workingLocations' in data) || data.workingLocations == null || isBoundedStringList(data.workingLocations, 0, 15)) &&
+             data.availabilityStatus in ['AVAILABLE', 'BUSY', 'IN_COURT', 'UNAVAILABLE'] &&
+             isOptionalString(data, 'workingHours', 120) &&
+             isOptionalString(data, 'professionalContact', 100) &&
+             (!('yearsOfPractice' in data) || data.yearsOfPractice == null || (data.yearsOfPractice is int && data.yearsOfPractice >= 0 && data.yearsOfPractice <= 70)) &&
+             isOptionalString(data, 'bioSummary', 800) &&
+             data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED'] &&
+             isOptionalString(data, 'verificationNote', 400) &&
+             data.listedPublicly is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVerificationDoc(data) {
+      return isStringBounded(data.advocateId, 1, 128) &&
+             isStringBounded(data.documentTitle, 2, 140) &&
+             data.documentType in ['ENROLLMENT_CERTIFICATE', 'BAR_ID', 'DEGREE_CERTIFICATE', 'OTHER'] &&
+             isStringBounded(data.fileName, 1, 200) &&
+             isOptionalString(data, 'enrollmentReference', 80) &&
+             isOptionalString(data, 'mimeType', 80) &&
+             data.reviewStatus in ['SUBMITTED', 'APPROVED', 'REJECTED'] &&
+             isOptionalString(data, 'reviewerNote', 400) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLegalEnquiry(data) {
+      return isStringBounded(data.clientId, 1, 128) &&
+             isStringBounded(data.clientName, 1, 120) &&
+             isStringBounded(data.advocateId, 1, 128) &&
+             isStringBounded(data.advocateName, 1, 120) &&
+             isOptionalString(data, 'agentId', 128) &&
+             isOptionalString(data, 'agentName', 120) &&
+             isStringBounded(data.subject, 3, 180) &&
+             isStringBounded(data.practiceArea, 2, 80) &&
+             isStringBounded(data.description, 10, 2500) &&
+             isStringBounded(data.state, 2, 80) &&
+             isStringBounded(data.district, 2, 80) &&
+             isOptionalString(data, 'courtName', 150) &&
+             isOptionalString(data, 'conflictParty', 200) &&
+             data.preferredChannel in ['IN_APP_CHAT', 'OFFICE_VISIT', 'PHONE_SCHEDULE'] &&
+             (!('attachmentNames' in data) || data.attachmentNames == null || isBoundedStringList(data.attachmentNames, 0, 10)) &&
+             data.status in ['SUBMITTED', 'UNDER_REVIEW', 'MATCHING', 'RESPONSE_RECEIVED', 'DISCUSSION', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED'] &&
+             isOptionalString(data, 'advocateResponse', 1500) &&
+             isOptionalString(data, 'milestoneSummary', 800) &&
+             (!('feeEstimateInr' in data) || data.feeEstimateInr == null || (data.feeEstimateInr is int && data.feeEstimateInr >= 0 && data.feeEstimateInr <= 50000000)) &&
+             data.consentDeclared is bool &&
+             isBoundedStringList(data.participantUids, 1, 3) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return isStringBounded(data.enquiryId, 1, 128) &&
+             isStringBounded(data.senderId, 1, 128) &&
+             isStringBounded(data.senderName, 1, 120) &&
+             data.senderRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isStringBounded(data.body, 1, 2000) &&
+             isOptionalString(data, 'attachmentName', 200) &&
+             data.attachmentType in ['NONE', 'PDF', 'IMAGE', 'DOC'] &&
+             data.readByRecipient is bool &&
+             isBoundedStringList(data.participantUids, 1, 3) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPaymentRecord(data) {
+      return isStringBounded(data.enquiryId, 1, 128) &&
+             isStringBounded(data.clientId, 1, 128) &&
+             isStringBounded(data.clientName, 1, 120) &&
+             isStringBounded(data.advocateId, 1, 128) &&
+             isStringBounded(data.advocateName, 1, 120) &&
+             isStringBounded(data.invoiceNumber, 3, 60) &&
+             data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 50000000 &&
+             isStringBounded(data.description, 3, 500) &&
+             data.status in ['PENDING', 'PAID', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
+             isOptionalString(data, 'paymentReference', 120) &&
+             isOptionalString(data, 'issueNote', 600) &&
+             isOptionalString(data, 'adminResolutionNote', 600) &&
+             isBoundedStringList(data.participantUids, 1, 3) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidComplaintRecord(data) {
+      return isStringBounded(data.reporterId, 1, 128) &&
+             isStringBounded(data.reporterName, 1, 120) &&
+             isStringBounded(data.targetUserId, 1, 128) &&
+             isStringBounded(data.targetName, 1, 120) &&
+             data.category in ['PAYMENT_ISSUE', 'CONDUCT', 'SOLICITATION_BCI', 'FRAUD_SUSPICIOUS', 'TECHNICAL', 'OTHER'] &&
+             isStringBounded(data.description, 5, 2000) &&
+             data.status in ['OPEN', 'INVESTIGATING', 'RESOLVED', 'DISMISSED'] &&
+             isOptionalString(data, 'adminNote', 600) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return isStringBounded(data.actorId, 1, 128) &&
+             isStringBounded(data.actorEmail, 3, 150) &&
+             data.actorRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isStringBounded(data.action, 2, 120) &&
+             data.category in ['AUTH', 'USER', 'VERIFICATION', 'ENQUIRY', 'PAYMENT', 'COMPLIANCE', 'SECURITY', 'COMPLAINT'] &&
+             data.severity in ['INFO', 'WARNING', 'HIGH'] &&
+             isOptionalString(data, 'targetId', 128) &&
+             isStringBounded(data.details, 2, 600) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.marketplaceProposalsEnabled is bool &&
+             data.paymentsModuleEnabled is bool &&
+             data.paidRankingEnabled is bool &&
+             data.publicRatingsEnabled is bool &&
+             data.agentCommissionEnabled is bool &&
+             data.advocatePhotosPublic is bool &&
+             isOptionalString(data, 'complianceNotice', 600) &&
+             isStringBounded(data.updatedBy, 1, 150) &&
+             (!('createdAt' in data) || data.createdAt == null || isValidTimestamp(data.createdAt)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminRoleDoc(data) {
+      return isStringBounded(data.userId, 1, 128) &&
+             isStringBounded(data.email, 3, 150) &&
+             isStringBounded(data.grantedBy, 1, 150) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Private User Accounts (PII isolated to owner or Super Admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'accountStatus', 'preferredLanguage', 'consentAccepted', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'consentAccepted', 'blockedUserIds', 'createdAt', 'updatedAt']) &&
+                       (
+                         (isOwner(userId) && incoming().userId == request.auth.uid && incoming().accountStatus == 'ACTIVE') ||
+                         isAdmin()
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: User edits own profile (cannot change accountStatus)
+                         (isOwner(userId) &&
+                          incoming().accountStatus == existing().accountStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'consentAccepted', 'blockedUserIds', 'updatedAt'])) ||
+                         // Action: Super Admin manages user account status or role
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 2. Advocate Professional Profiles (Public directory + private verification subcollection)
+    match /advocates/{advocateId} {
+      allow get: if isSignedIn() && isValidId(advocateId) && (existing().listedPublicly == true || existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().listedPublicly == true || existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(advocateId) &&
+                       isValidAdvocateProfile(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'qualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'availabilityStatus', 'verificationStatus', 'listedPublicly', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'createdAt', 'updatedAt']) &&
+                       (
+                         // Advocate self-registration (cannot self-verify)
+                         (request.auth.uid == advocateId && incoming().userId == request.auth.uid && incoming().verificationStatus == 'PENDING') ||
+                         // Super Admin onboarding
+                         isAdmin()
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(advocateId) &&
+                       isValidAdvocateProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Advocate edits own professional details (cannot self-verify)
+                         (existing().userId == request.auth.uid &&
+                          incoming().verificationStatus == existing().verificationStatus &&
+                          (!('verificationNote' in existing()) ? !('verificationNote' in incoming()) : incoming().verificationNote == existing().verificationNote) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'listedPublicly', 'updatedAt'])) ||
+                         // Action: Super Admin verification & moderation
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(advocateId) && (existing().userId == request.auth.uid || isAdmin());
+
+      // Private verification documents subcollection (Enrollment Cert, Bar ID)
+      match /verification_docs/{docId} {
+        allow get: if isSignedIn() && isValidId(advocateId) && isValidId(docId) && (isOwner(advocateId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(advocateId) || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(advocateId) &&
+                         isValidId(docId) &&
+                         isValidVerificationDoc(incoming()) &&
+                         incoming().advocateId == advocateId &&
+                         incoming().keys().hasAll(['advocateId', 'documentTitle', 'documentType', 'fileName', 'reviewStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['advocateId', 'documentTitle', 'documentType', 'fileName', 'enrollmentReference', 'mimeType', 'reviewStatus', 'reviewerNote', 'createdAt', 'updatedAt']) &&
+                         (
+                           (isOwner(advocateId) && incoming().reviewStatus == 'SUBMITTED') ||
+                           isAdmin()
+                         ) &&
+                         exists(/databases/$(database)/documents/advocates/$(advocateId));
+
+        allow update: if isSignedIn() &&
+                         isValidId(advocateId) &&
+                         isValidId(docId) &&
+                         isValidVerificationDoc(incoming()) &&
+                         incoming().advocateId == existing().advocateId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isAdmin() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'reviewerNote', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(advocateId) && isValidId(docId) && (isOwner(advocateId) || isAdmin());
+      }
+    }
+
+    // 3. Legal Service Enquiries & 8-Stage Assignments
+    match /enquiries/{enquiryId} {
+      allow get: if isSignedIn() && isValidId(enquiryId) && (request.auth.uid in existing().participantUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(enquiryId) &&
+                       isValidLegalEnquiry(incoming()) &&
+                       incoming().keys().hasAll(['clientId', 'clientName', 'advocateId', 'advocateName', 'subject', 'practiceArea', 'description', 'state', 'district', 'preferredChannel', 'status', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'clientName', 'advocateId', 'advocateName', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       incoming().status == 'SUBMITTED' &&
+                       incoming().consentDeclared == true &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().advocateId in incoming().participantUids &&
+                       (incoming().clientId == request.auth.uid || (('agentId' in incoming()) && incoming().agentId == request.auth.uid) || isAdmin()) &&
+                       exists(/databases/$(database)/documents/advocates/$(incoming().advocateId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(enquiryId) &&
+                       isValidLegalEnquiry(incoming()) &&
+                       incoming().clientId == existing().clientId &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().participantUids == existing().participantUids &&
+                       (
+                         // Admin override (can modify even terminal states)
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'milestoneSummary', 'advocateResponse', 'updatedAt'])) ||
+                         // Non-admin updates blocked on terminal statuses (COMPLETED / CLOSED)
+                         (!(existing().status in ['COMPLETED', 'CLOSED']) && (
+                           // Action: Advocate responds and advances engagement workflow
+                           (request.auth.uid == existing().advocateId &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'updatedAt'])) ||
+                           // Action: Client or authorized Agent updates details, confirms, or closes enquiry
+                           ((request.auth.uid == existing().clientId || (('agentId' in existing()) && existing().agentId == request.auth.uid)) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'updatedAt']))
+                         ))
+                       );
+
+      allow delete: if isAdmin() && isValidId(enquiryId);
+
+      // Confidential 1-to-1 Messaging Subcollection
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(messageId) && (request.auth.uid in existing().participantUids || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(enquiryId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().enquiryId == enquiryId &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentName', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
+                         exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
+                         (
+                           (request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                            incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids) ||
+                           isAdmin()
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(enquiryId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().enquiryId == existing().enquiryId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (request.auth.uid in existing().participantUids &&
+                            request.auth.uid != existing().senderId &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['readByRecipient']) &&
+                            incoming().readByRecipient == true) ||
+                           isAdmin()
+                         );
+
+        allow delete: if isAdmin() && isValidId(enquiryId) && isValidId(messageId);
+      }
+    }
+
+    // 4. Payments, Invoices & Payment Issue Disputes
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (request.auth.uid in existing().participantUids || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       isValidPaymentRecord(incoming()) &&
+                       incoming().keys().hasAll(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'paymentReference', 'issueNote', 'adminResolutionNote', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       (request.auth.uid in incoming().participantUids || isAdmin()) &&
+                       incoming().clientId in incoming().participantUids &&
+                       incoming().advocateId in incoming().participantUids &&
+                       exists(/databases/$(database)/documents/enquiries/$(incoming().enquiryId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       isValidPaymentRecord(incoming()) &&
+                       incoming().enquiryId == existing().enquiryId &&
+                       incoming().clientId == existing().clientId &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().participantUids == existing().participantUids &&
+                       (
+                         // Action: Super Admin resolves payment issues & refunds
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminResolutionNote', 'updatedAt'])) ||
+                         // Non-admin blocked on terminal statuses (REFUNDED / RESOLVED)
+                         (!(existing().status in ['REFUNDED', 'RESOLVED']) && (
+                           // Action: Client confirms payment or raises payment issue/refund
+                           (request.auth.uid == existing().clientId &&
+                            incoming().status in ['PAID', 'DISPUTED', 'REFUND_REQUESTED'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentReference', 'issueNote', 'updatedAt'])) ||
+                           // Action: Advocate edits pending fee invoice or acknowledges receipt
+                           (request.auth.uid == existing().advocateId &&
+                            incoming().status in ['PENDING', 'PAID'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['description', 'amountInr', 'status', 'paymentReference', 'updatedAt']))
+                         ))
+                       );
+
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // 5. Complaints & Conduct Reports
+    match /complaints/{complaintId} {
+      allow get: if isSignedIn() && isValidId(complaintId) && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(complaintId) &&
+                       isValidComplaintRecord(incoming()) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'category', 'description', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'category', 'description', 'status', 'adminNote', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(complaintId) &&
+                       isValidComplaintRecord(incoming()) &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(complaintId);
+    }
+
+    // 6. Immutable Operational & Security Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorId == request.auth.uid &&
+                       incoming().keys().hasAll(['actorId', 'actorEmail', 'actorRole', 'action', 'category', 'severity', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorId', 'actorEmail', 'actorRole', 'action', 'category', 'severity', 'targetId', 'details', 'createdAt']) &&
+                       (incoming().actorRole != 'ADMIN' || isAdmin());
+
+      allow update, delete: if false;
+    }
+
+    // 7. BCI Compliance & Platform Configuration
+    match /platform_config/{configId} {
+      allow get: if isSignedIn() && configId == 'compliance';
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidPlatformConfig(incoming()) &&
+                       incoming().keys().hasAll(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'updatedBy', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'complianceNotice', 'updatedBy', 'createdAt', 'updatedAt']);
+
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidPlatformConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'complianceNotice', 'updatedBy', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 8. Super Admin Registry
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(adminId) &&
+                       isValidAdminRoleDoc(incoming()) &&
+                       incoming().userId == adminId &&
+                       incoming().keys().hasAll(['userId', 'email', 'grantedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'grantedBy', 'createdAt']);
+
+      allow update: if isAdmin() &&
+                       isValidId(adminId) &&
+                       isValidAdminRoleDoc(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'grantedBy']);
+
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+  }
+}

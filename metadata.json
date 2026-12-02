@@ -1,0 +1,6 @@
+{
+  "name": "Hire Advocate",
+  "description": "India-focused legal services marketplace with GPS nearby advocate discovery, verified advocate profiles, client/advocate/agent/admin roles, legal enquiries, messaging, payments, BCI Rule 36 compliance controls, and admin audit logs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

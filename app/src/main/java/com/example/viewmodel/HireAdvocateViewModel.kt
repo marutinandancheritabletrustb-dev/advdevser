@@ -1,0 +1,625 @@
+package com.example.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AppPreferences
+import com.example.core.IndiaLegalDirectoryData
+import com.example.core.PreferencesManager
+import com.example.core.ResolvedLocation
+import com.example.data.AdvocateProfile
+import com.example.data.AuditLog
+import com.example.data.ChatMessage
+import com.example.data.ComplaintRecord
+import com.example.data.ComplaintStatus
+import com.example.data.EnquiryStatus
+import com.example.data.HireAdvocateRepository
+import com.example.data.LegalEnquiry
+import com.example.data.PaymentRecord
+import com.example.data.PaymentStatus
+import com.example.data.PlatformComplianceConfig
+import com.example.data.UserProfile
+import com.example.data.UserRole
+import com.example.data.VerificationDocument
+import com.example.data.VerificationStatus
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+data class AdvocateWithDistance(
+    val advocate: AdvocateProfile,
+    val distanceKm: Double
+)
+
+data class SearchFilters(
+    val query: String = "",
+    val practiceArea: String? = null,
+    val radiusKm: Int? = null, // null = All India, or 5, 10, 25, 50
+    val stateFilter: String = "",
+    val courtFilter: String = "",
+    val languageFilter: String = "",
+    val verifiedOnly: Boolean = false
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HireAdvocateViewModel(
+    private val repository: HireAdvocateRepository,
+    private val preferencesManager: PreferencesManager,
+    val currentUserId: String,
+    val currentUserEmail: String,
+    val currentUserDisplayName: String
+) : ViewModel() {
+
+    private companion object {
+        const val TAG = "HireAdvocateVM"
+        const val STOP_TIMEOUT = 5000L
+    }
+
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _adminModeActive = MutableStateFlow(false)
+    val adminModeActive: StateFlow<Boolean> = _adminModeActive.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _searchFilters = MutableStateFlow(SearchFilters())
+    val searchFilters: StateFlow<SearchFilters> = _searchFilters.asStateFlow()
+
+    private val _activeLocation = MutableStateFlow(
+        ResolvedLocation(
+            latitude = 21.1702,
+            longitude = 72.8311,
+            city = "Surat",
+            district = "Surat",
+            state = "Gujarat",
+            pinCode = "395001",
+            fromGps = false
+        )
+    )
+    val activeLocation: StateFlow<ResolvedLocation> = _activeLocation.asStateFlow()
+
+    private val _selectedEnquiryId = MutableStateFlow<String?>(null)
+
+    val preferences: StateFlow<AppPreferences> = preferencesManager.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), AppPreferences())
+
+    private fun <T> Flow<T>.toSafeUiState(label: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing $label", rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load $label"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    // Core User & Compliance Streams
+    val userProfileState: StateFlow<UiState<UserProfile?>> =
+        repository.observeUserProfile(currentUserId).toSafeUiState("user profile")
+
+    val complianceConfig: StateFlow<PlatformComplianceConfig> =
+        repository.observeComplianceConfig()
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(PlatformComplianceConfig())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), PlatformComplianceConfig())
+
+    // Public Advocate Directory with Real Coordinate Distance Calculation
+    val publicAdvocatesState: StateFlow<UiState<List<AdvocateProfile>>> =
+        repository.observePublicAdvocates().toSafeUiState("advocates")
+
+    val filteredNearbyAdvocates: StateFlow<UiState<List<AdvocateWithDistance>>> =
+        combine(publicAdvocatesState, activeLocation, searchFilters) { advState, loc, filters ->
+            when (advState) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> UiState.Error(advState.message)
+                is UiState.Success -> {
+                    val q = filters.query.trim().lowercase()
+                    val filtered = advState.data
+                        .map { adv ->
+                            val dist = IndiaLegalDirectoryData.calculateDistanceKm(
+                                loc.latitude,
+                                loc.longitude,
+                                adv.latitude,
+                                adv.longitude
+                            )
+                            AdvocateWithDistance(adv, dist)
+                        }
+                        .filter { item ->
+                            val adv = item.advocate
+                            val matchesQuery = q.isEmpty() ||
+                                adv.fullName.lowercase().contains(q) ||
+                                adv.enrollmentNumber.lowercase().contains(q) ||
+                                adv.city.lowercase().contains(q) ||
+                                adv.district.lowercase().contains(q) ||
+                                adv.state.lowercase().contains(q) ||
+                                adv.pinCode.lowercase().contains(q) ||
+                                adv.practiceAreas.any { it.lowercase().contains(q) } ||
+                                adv.courts.any { it.lowercase().contains(q) } ||
+                                adv.languages.any { it.lowercase().contains(q) }
+                            val matchesArea = filters.practiceArea.isNullOrBlank() ||
+                                adv.practiceAreas.any { it.equals(filters.practiceArea, ignoreCase = true) }
+                            val matchesRadius = filters.radiusKm == null || item.distanceKm <= filters.radiusKm
+                            val matchesState = filters.stateFilter.isBlank() ||
+                                adv.state.contains(filters.stateFilter.trim(), ignoreCase = true)
+                            val matchesCourt = filters.courtFilter.isBlank() ||
+                                adv.courts.any { it.contains(filters.courtFilter.trim(), ignoreCase = true) }
+                            val matchesLang = filters.languageFilter.isBlank() ||
+                                adv.languages.any { it.contains(filters.languageFilter.trim(), ignoreCase = true) }
+                            val matchesVerified = !filters.verifiedOnly || adv.verificationStatus == "VERIFIED"
+                            matchesQuery && matchesArea && matchesRadius && matchesState && matchesCourt && matchesLang && matchesVerified
+                        }
+                        .sortedBy { it.distanceKm }
+                    UiState.Success(filtered)
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    // Own Advocate Profile & Verification Docs
+    val myAdvocateProfileState: StateFlow<UiState<AdvocateProfile?>> =
+        repository.observeMyAdvocateProfile(currentUserId).toSafeUiState("my advocate profile")
+
+    val myVerificationDocs: StateFlow<List<VerificationDocument>> =
+        repository.observeVerificationDocs(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    // Enquiries, Messages, Payments, Complaints for Current User
+    val myEnquiriesState: StateFlow<UiState<List<LegalEnquiry>>> =
+        repository.observeMyEnquiries(currentUserId).toSafeUiState("enquiries")
+
+    val myPaymentsState: StateFlow<UiState<List<PaymentRecord>>> =
+        repository.observeMyPayments(currentUserId).toSafeUiState("payments")
+
+    val myComplaintsState: StateFlow<UiState<List<ComplaintRecord>>> =
+        repository.observeMyComplaints(currentUserId).toSafeUiState("complaints")
+
+    val activeChatMessages: StateFlow<UiState<List<ChatMessage>>> =
+        combine(_selectedEnquiryId, _isAdmin) { enqId, admin -> enqId to admin }
+            .flatMapLatest { (enqId, admin) ->
+                if (enqId.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeMessages(enqId, currentUserId, admin)
+                }
+            }
+            .toSafeUiState("messages")
+
+    // Super Admin Real-Time Monitoring Streams (Activated ONLY when isAdmin == true)
+    val adminUsersState: StateFlow<UiState<List<UserProfile>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllUsersForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all users")
+
+    val adminAdvocatesState: StateFlow<UiState<List<AdvocateProfile>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllAdvocatesForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all advocates")
+
+    val adminEnquiriesState: StateFlow<UiState<List<LegalEnquiry>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllEnquiriesForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all enquiries")
+
+    val adminPaymentsState: StateFlow<UiState<List<PaymentRecord>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllPaymentsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all payments")
+
+    val adminComplaintsState: StateFlow<UiState<List<ComplaintRecord>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllComplaintsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all complaints")
+
+    val adminAuditLogsState: StateFlow<UiState<List<AuditLog>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAuditLogsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("audit logs")
+
+    init {
+        viewModelScope.launch {
+            val admin = repository.checkIsAdmin(currentUserId)
+            _isAdmin.value = admin
+            if (admin) {
+                repository.recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = "ADMIN_SESSION_VERIFIED",
+                    category = "SECURITY",
+                    severity = "INFO",
+                    targetId = currentUserId,
+                    details = "Super Admin authenticated via Google Sign-In ($currentUserEmail)"
+                )
+            }
+        }
+        viewModelScope.launch {
+            preferencesManager.preferencesFlow.collect { prefs ->
+                if (!_activeLocation.value.fromGps) {
+                    _activeLocation.value = ResolvedLocation(
+                        latitude = prefs.manualLat,
+                        longitude = prefs.manualLng,
+                        city = prefs.manualCity,
+                        district = prefs.manualCity,
+                        state = prefs.manualState,
+                        pinCode = "",
+                        fromGps = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun setAdminMode(active: Boolean) {
+        if (_isAdmin.value) {
+            _adminModeActive.value = active
+        }
+    }
+
+    fun setLanguage(code: String) {
+        viewModelScope.launch {
+            preferencesManager.setLanguage(code)
+            if ((userProfileState.value as? UiState.Success)?.data != null) {
+                repository.updateUserProfile(preferredLanguage = code)
+            }
+        }
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setDarkTheme(enabled)
+        }
+    }
+
+    fun setLocation(loc: ResolvedLocation) {
+        _activeLocation.value = loc
+        viewModelScope.launch {
+            preferencesManager.setManualLocation(
+                city = loc.city,
+                state = loc.state,
+                lat = loc.latitude,
+                lng = loc.longitude,
+                useGps = loc.fromGps
+            )
+        }
+    }
+
+    fun updateFilters(transform: (SearchFilters) -> SearchFilters) {
+        _searchFilters.value = transform(_searchFilters.value)
+    }
+
+    fun openChatForEnquiry(enquiryId: String?) {
+        _selectedEnquiryId.value = enquiryId
+    }
+
+    // ==================== USER & ROLE MUTATIONS ====================
+
+    fun completeOnboardingRole(
+        role: UserRole,
+        displayName: String,
+        phone: String?,
+        city: String?,
+        state: String?,
+        agencyName: String? = null,
+        agentLicenseNote: String? = null
+    ) {
+        viewModelScope.launch {
+            val lang = preferences.value.languageCode
+            val existing = (userProfileState.value as? UiState.Success)?.data
+            val res = if (existing == null) {
+                repository.createUserProfile(
+                    displayName = displayName.ifBlank { currentUserDisplayName },
+                    email = currentUserEmail,
+                    phone = phone,
+                    role = role,
+                    preferredLanguage = lang,
+                    city = city ?: activeLocation.value.city,
+                    district = city ?: activeLocation.value.district,
+                    state = state ?: activeLocation.value.state,
+                    agencyName = agencyName,
+                    agentLicenseNote = agentLicenseNote
+                )
+            } else {
+                repository.updateUserProfile(
+                    displayName = displayName.ifBlank { existing.displayName },
+                    phone = phone,
+                    role = role,
+                    city = city,
+                    state = state,
+                    agencyName = agencyName,
+                    agentLicenseNote = agentLicenseNote
+                )
+            }
+            res.onSuccess { showMessage("Account role set to ${role.name}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to save account profile") }
+        }
+    }
+
+    fun updateProfileSettings(displayName: String, phone: String, city: String, state: String) {
+        viewModelScope.launch {
+            repository.updateUserProfile(displayName = displayName, phone = phone, city = city, state = state)
+                .onSuccess { showMessage("Profile updated") }
+                .onFailure { showMessage(it.localizedMessage ?: "Update failed") }
+        }
+    }
+
+    fun blockUser(targetUid: String) {
+        viewModelScope.launch {
+            val current = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds ?: emptyList()
+            val updated = (current + targetUid).distinct()
+            repository.updateUserProfile(blockedUserIds = updated)
+                .onSuccess { showMessage("Account blocked and logged for safety.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to block account") }
+        }
+    }
+
+    fun deleteAccountData(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteOwnAccountData()
+                .onSuccess {
+                    showMessage("Account data deleted per DPDP policy.")
+                    onComplete()
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete account") }
+        }
+    }
+
+    // ==================== ADVOCATE MUTATIONS ====================
+
+    fun saveOwnAdvocateProfile(profile: AdvocateProfile) {
+        viewModelScope.launch {
+            val exists = (myAdvocateProfileState.value as? UiState.Success)?.data != null
+            repository.saveAdvocateProfile(
+                advocateId = currentUserId,
+                profile = profile.copy(userId = currentUserId),
+                isExisting = exists,
+                isAdminAction = false
+            ).onSuccess {
+                showMessage("Professional advocate profile saved & submitted for verification.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not save advocate profile.")
+            }
+        }
+    }
+
+    fun updateAvailability(status: String, hours: String) {
+        viewModelScope.launch {
+            repository.updateAdvocateAvailability(currentUserId, status, hours)
+                .onSuccess { showMessage("Availability updated to $status") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update availability") }
+        }
+    }
+
+    fun uploadVerificationDoc(title: String, docType: String, fileName: String, enrollmentRef: String) {
+        viewModelScope.launch {
+            repository.submitVerificationDoc(currentUserId, title, docType, fileName, enrollmentRef)
+                .onSuccess { showMessage("Verification document submitted for Super Admin review.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to submit document") }
+        }
+    }
+
+    // ==================== ENQUIRY & CHAT MUTATIONS ====================
+
+    fun submitEnquiry(
+        advocate: AdvocateProfile,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String,
+        conflictParty: String,
+        preferredChannel: String,
+        attachmentNames: List<String>,
+        onBehalfOfClientName: String? = null,
+        onSuccess: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val isAgent = profile?.role == UserRole.AGENT.wireValue
+            val clientName = if (isAgent && !onBehalfOfClientName.isNullOrBlank()) {
+                onBehalfOfClientName.trim()
+            } else {
+                profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
+            }
+            repository.submitLegalEnquiry(
+                clientId = currentUserId,
+                clientName = clientName,
+                advocate = advocate,
+                agentId = if (isAgent) currentUserId else null,
+                agentName = if (isAgent) (profile?.agencyName ?: profile?.displayName) else null,
+                subject = subject,
+                practiceArea = practiceArea,
+                description = description,
+                state = state,
+                district = district,
+                courtName = courtName,
+                conflictParty = conflictParty,
+                preferredChannel = preferredChannel,
+                attachmentNames = attachmentNames
+            ).onSuccess { enqId ->
+                showMessage("Legal enquiry submitted to ${advocate.fullName}.")
+                onSuccess(enqId)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to submit enquiry")
+            }
+        }
+    }
+
+    fun advocateRespondEnquiry(
+        enquiryId: String,
+        status: EnquiryStatus,
+        response: String,
+        milestone: String,
+        feeEstimateInr: Long?
+    ) {
+        viewModelScope.launch {
+            repository.advocateUpdateEnquiry(enquiryId, status, response, milestone, feeEstimateInr)
+                .onSuccess { showMessage("Enquiry updated to ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update enquiry") }
+        }
+    }
+
+    fun clientAdvanceEnquiry(enquiryId: String, status: EnquiryStatus) {
+        viewModelScope.launch {
+            repository.clientUpdateEnquiryStatus(enquiryId, status)
+                .onSuccess { showMessage("Status updated to ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update status") }
+        }
+    }
+
+    fun sendMessage(
+        enquiry: LegalEnquiry,
+        body: String,
+        attachmentName: String? = null,
+        attachmentType: String = "NONE"
+    ) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val senderName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
+            val senderRole = if (_adminModeActive.value && _isAdmin.value) "ADMIN" else (profile?.role ?: "CLIENT")
+            repository.sendChatMessage(enquiry, senderName, senderRole, body, attachmentName, attachmentType)
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to send message") }
+        }
+    }
+
+    fun markMessageRead(enquiryId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.markMessageRead(enquiryId, messageId)
+        }
+    }
+
+    // ==================== PAYMENTS & COMPLAINTS ====================
+
+    fun createInvoice(enquiry: LegalEnquiry, amountInr: Long, description: String) {
+        viewModelScope.launch {
+            val role = (userProfileState.value as? UiState.Success)?.data?.role ?: "ADVOCATE"
+            repository.createPaymentRecord(enquiry, amountInr, description, role)
+                .onSuccess { showMessage("Engagement fee invoice recorded.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to record invoice") }
+        }
+    }
+
+    fun updatePaymentByClient(paymentId: String, status: PaymentStatus, reference: String?, issueNote: String?) {
+        viewModelScope.launch {
+            repository.clientUpdatePayment(paymentId, status, reference, issueNote)
+                .onSuccess { showMessage("Payment record updated: ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update payment") }
+        }
+    }
+
+    fun submitComplaint(targetUserId: String, targetName: String, category: String, description: String) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val reporterName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
+            val role = profile?.role ?: "CLIENT"
+            repository.fileComplaint(reporterName, role, targetUserId, targetName, category, description)
+                .onSuccess { showMessage("Report filed and routed to Super Admin.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not file report") }
+        }
+    }
+
+    // ==================== SUPER ADMIN ACTIONS ====================
+
+    fun adminToggleUserStatus(user: UserProfile) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            val nextStatus = if (user.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
+            repository.adminUpdateUserStatus(user.id.ifBlank { user.userId }, nextStatus, user.displayName)
+                .onSuccess { showMessage("${user.displayName} is now $nextStatus") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update user") }
+        }
+    }
+
+    fun adminVerifyAdvocate(advocate: AdvocateProfile, status: VerificationStatus, note: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminVerifyAdvocate(advocate.id, advocate.fullName, status, note)
+                .onSuccess { showMessage("${advocate.fullName} marked ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update verification") }
+        }
+    }
+
+    fun adminOnboardAdvocate(profile: AdvocateProfile) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            val id = "adv_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
+            repository.saveAdvocateProfile(
+                advocateId = id,
+                profile = profile.copy(userId = id),
+                isExisting = false,
+                isAdminAction = true
+            ).onSuccess {
+                showMessage("Onboarded ${profile.fullName} into verified directory.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not onboard advocate")
+            }
+        }
+    }
+
+    fun adminResolvePayment(paymentId: String, status: PaymentStatus, note: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminResolvePayment(paymentId, status, note)
+                .onSuccess { showMessage("Payment updated to ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to resolve payment") }
+        }
+    }
+
+    fun adminUpdateComplaint(complaintId: String, status: ComplaintStatus, note: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdateComplaint(complaintId, status, note)
+                .onSuccess { showMessage("Complaint updated to ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update complaint") }
+        }
+    }
+
+    fun adminSaveCompliance(config: PlatformComplianceConfig) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminSaveComplianceConfig(config)
+                .onSuccess { showMessage("BCI Rule 36 compliance settings saved & logged.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to save compliance settings") }
+        }
+    }
+}

@@ -1,0 +1,1285 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.AdvocateProfile
+import com.example.data.AuditLog
+import com.example.data.ComplaintRecord
+import com.example.data.ComplaintStatus
+import com.example.data.LegalEnquiry
+import com.example.data.PaymentRecord
+import com.example.data.PaymentStatus
+import com.example.data.PlatformComplianceConfig
+import com.example.data.UserProfile
+import com.example.data.VerificationStatus
+import com.example.ui.components.BciComplianceBanner
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.VerificationBadgeChip
+import com.example.ui.components.formatShortDate
+import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.ErrorCrimsonBg
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.NavyDark
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.VerifiedGreen
+import com.example.ui.theme.VerifiedGreenBg
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningAmberBg
+import com.example.viewmodel.UiState
+
+private enum class AdminSection(val label: String, val icon: ImageVector) {
+    OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
+    USERS("Users", Icons.Filled.People),
+    VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
+    PAYMENTS("Payment Issues", Icons.Filled.Payments),
+    COMPLAINTS("Complaints", Icons.Filled.Report),
+    AUDIT_LOGS("Audit Logs", Icons.Filled.History),
+    COMPLIANCE("BCI Rules", Icons.Filled.Policy)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SuperAdminConsoleScreen(
+    adminEmail: String,
+    usersState: UiState<List<UserProfile>>,
+    advocatesState: UiState<List<AdvocateProfile>>,
+    enquiriesState: UiState<List<LegalEnquiry>>,
+    paymentsState: UiState<List<PaymentRecord>>,
+    complaintsState: UiState<List<ComplaintRecord>>,
+    auditLogsState: UiState<List<AuditLog>>,
+    complianceConfig: PlatformComplianceConfig,
+    onToggleUserStatus: (UserProfile) -> Unit,
+    onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
+    onOnboardAdvocate: (AdvocateProfile) -> Unit,
+    onResolvePayment: (paymentId: String, status: PaymentStatus, note: String) -> Unit,
+    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String) -> Unit,
+    onSaveCompliance: (PlatformComplianceConfig) -> Unit,
+    onExitAdminConsole: () -> Unit
+) {
+    var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
+    var showOnboardForm by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (showOnboardForm) {
+            showOnboardForm = false
+        } else if (selectedSection != AdminSection.OVERVIEW) {
+            selectedSection = AdminSection.OVERVIEW
+        } else {
+            onExitAdminConsole()
+        }
+    }
+
+    if (showOnboardForm) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    title = { Text("Onboard Verified Advocate", color = Color.White) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+                )
+            }
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                AdvocateProfileFormScreen(
+                    existing = null,
+                    defaultName = "",
+                    isAdminOnboarding = true,
+                    onSave = { profile ->
+                        onOnboardAdvocate(profile)
+                        showOnboardForm = false
+                    },
+                    onCancel = { showOnboardForm = false }
+                )
+            }
+        }
+        return
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "Super Admin Console",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = adminEmail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = onExitAdminConsole,
+                        modifier = Modifier.testTag("exit_admin_console_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                            contentDescription = "Exit Admin Console",
+                            tint = GoldAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("User View", color = GoldAccent)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            // Section Navigation Strip
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminSection.entries.forEach { section ->
+                        FilterChip(
+                            selected = selectedSection == section,
+                            onClick = { selectedSection = section },
+                            label = { Text(section.label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = section.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("admin_tab_${section.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            when (selectedSection) {
+                AdminSection.OVERVIEW -> AdminOverviewTab(
+                    usersState = usersState,
+                    advocatesState = advocatesState,
+                    enquiriesState = enquiriesState,
+                    paymentsState = paymentsState,
+                    complaintsState = complaintsState,
+                    auditLogsState = auditLogsState,
+                    onJumpTo = { selectedSection = it },
+                    onOpenOnboard = { showOnboardForm = true }
+                )
+
+                AdminSection.USERS -> AdminUsersTab(
+                    usersState = usersState,
+                    onToggleUserStatus = onToggleUserStatus
+                )
+
+                AdminSection.VERIFICATIONS -> AdminVerificationsTab(
+                    advocatesState = advocatesState,
+                    onVerifyAdvocate = onVerifyAdvocate,
+                    onOpenOnboard = { showOnboardForm = true }
+                )
+
+                AdminSection.PAYMENTS -> AdminPaymentsTab(
+                    paymentsState = paymentsState,
+                    onResolvePayment = onResolvePayment
+                )
+
+                AdminSection.COMPLAINTS -> AdminComplaintsTab(
+                    complaintsState = complaintsState,
+                    onUpdateComplaint = onUpdateComplaint
+                )
+
+                AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(
+                    auditLogsState = auditLogsState
+                )
+
+                AdminSection.COMPLIANCE -> AdminComplianceTab(
+                    complianceConfig = complianceConfig,
+                    onSaveCompliance = onSaveCompliance
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminOverviewTab(
+    usersState: UiState<List<UserProfile>>,
+    advocatesState: UiState<List<AdvocateProfile>>,
+    enquiriesState: UiState<List<LegalEnquiry>>,
+    paymentsState: UiState<List<PaymentRecord>>,
+    complaintsState: UiState<List<ComplaintRecord>>,
+    auditLogsState: UiState<List<AuditLog>>,
+    onJumpTo: (AdminSection) -> Unit,
+    onOpenOnboard: () -> Unit
+) {
+    val users = (usersState as? UiState.Success)?.data ?: emptyList()
+    val advocates = (advocatesState as? UiState.Success)?.data ?: emptyList()
+    val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
+    val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
+    val complaints = (complaintsState as? UiState.Success)?.data ?: emptyList()
+    val logs = (auditLogsState as? UiState.Success)?.data ?: emptyList()
+
+    val pendingVerifications = advocates.count { it.verificationStatus == "PENDING" }
+    val paymentIssues = payments.count { it.status in listOf("DISPUTED", "REFUND_REQUESTED") }
+    val openComplaints = complaints.count { it.status in listOf("OPEN", "INVESTIGATING") }
+    val highSeverityLogs = logs.count { it.severity == "HIGH" || it.severity == "WARNING" }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NavyDark),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = GoldAccent)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Security, Governance & Operational Oversight",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "Live Firestore monitoring for user accounts, Bar Council enrollment checks, payment disputes, complaints, and immutable activity audit logs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                    Button(
+                        onClick = onOpenOnboard,
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_onboard_advocate_quick_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Onboard Verified Advocate to Directory", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // KPI Grid Rows
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Total Users",
+                    value = "${users.size}",
+                    subtitle = "${users.count { it.accountStatus == "SUSPENDED" }} suspended",
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onClick = { onJumpTo(AdminSection.USERS) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Advocates",
+                    value = "${advocates.size}",
+                    subtitle = "$pendingVerifications pending check",
+                    accentColor = if (pendingVerifications > 0) WarningAmber else VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.VERIFICATIONS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Payment Issues",
+                    value = "$paymentIssues",
+                    subtitle = "${payments.size} total invoices",
+                    accentColor = if (paymentIssues > 0) ErrorCrimson else VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.PAYMENTS) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Open Complaints",
+                    value = "$openComplaints",
+                    subtitle = "${complaints.size} total reports",
+                    accentColor = if (openComplaints > 0) ErrorCrimson else VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.COMPLAINTS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Legal Enquiries",
+                    value = "${enquiries.size}",
+                    subtitle = "${enquiries.count { it.status !in listOf("COMPLETED", "CLOSED") }} active matters",
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Audit Events",
+                    value = "${logs.size}",
+                    subtitle = "$highSeverityLogs alerts/warnings",
+                    accentColor = if (highSeverityLogs > 0) WarningAmber else MaterialTheme.colorScheme.primary,
+                    onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Recent Activity & Security Events", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { onJumpTo(AdminSection.AUDIT_LOGS) }) {
+                    Text("View All")
+                }
+            }
+        }
+
+        if (logs.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Filled.History,
+                    title = "No audit logs recorded yet",
+                    subtitle = "Security, verification, payment, and compliance actions automatically log here in real time."
+                )
+            }
+        } else {
+            items(logs.take(5), key = { it.id }) { log ->
+                AuditLogCard(log = log)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminKpiCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.headlineMedium, color = accentColor, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun AdminUsersTab(
+    usersState: UiState<List<UserProfile>>,
+    onToggleUserStatus: (UserProfile) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    var roleFilter by remember { mutableStateOf("ALL") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search user name, email, city...") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("ALL", "CLIENT", "ADVOCATE", "AGENT", "SUSPENDED").forEach { filter ->
+                FilterChip(
+                    selected = roleFilter == filter,
+                    onClick = { roleFilter = filter },
+                    label = { Text(filter) }
+                )
+            }
+        }
+
+        when (usersState) {
+            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> EmptyStateCard(title = "Users unavailable", subtitle = usersState.message)
+            is UiState.Success -> {
+                val q = search.trim().lowercase()
+                val filtered = usersState.data.filter { user ->
+                    val matchesRole = when (roleFilter) {
+                        "ALL" -> true
+                        "SUSPENDED" -> user.accountStatus == "SUSPENDED"
+                        else -> user.role == roleFilter
+                    }
+                    val matchesSearch = q.isEmpty() ||
+                        user.displayName.lowercase().contains(q) ||
+                        user.email.lowercase().contains(q) ||
+                        (user.city?.lowercase()?.contains(q) == true)
+                    matchesRole && matchesSearch
+                }
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(icon = Icons.Filled.People, title = "No matching users", subtitle = "Registered clients, advocates, and agents appear here in real time.")
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id.ifBlank { it.userId } }) { user ->
+                            val isSuspended = user.accountStatus == "SUSPENDED"
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(user.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Surface(
+                                            color = if (isSuspended) ErrorCrimsonBg else VerifiedGreenBg,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = user.accountStatus,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSuspended) ErrorCrimson else VerifiedGreen,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Role: ${user.role} • ${user.city ?: "India"}, ${user.state ?: ""} • Joined ${formatShortDate(user.createdAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!user.phone.isNullOrBlank()) {
+                                        Text("Phone: ${user.phone}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (!user.agencyName.isNullOrBlank()) {
+                                        Text("Agency: ${user.agencyName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        OutlinedButton(
+                                            onClick = { onToggleUserStatus(user) },
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = if (isSuspended) VerifiedGreen else ErrorCrimson
+                                            )
+                                        ) {
+                                            Text(if (isSuspended) "Reactivate Account" else "Suspend Account")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminVerificationsTab(
+    advocatesState: UiState<List<AdvocateProfile>>,
+    onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
+    onOpenOnboard: () -> Unit
+) {
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var reviewTarget by remember { mutableStateOf<AdvocateProfile?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Button(
+            onClick = onOpenOnboard,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_onboard_advocate_button")
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Onboard Verified Advocate")
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("ALL", "PENDING", "VERIFIED", "REJECTED").forEach { st ->
+                FilterChip(
+                    selected = statusFilter == st,
+                    onClick = { statusFilter = st },
+                    label = { Text(st) }
+                )
+            }
+        }
+
+        when (advocatesState) {
+            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> EmptyStateCard(title = "Advocate queue unavailable", subtitle = advocatesState.message)
+            is UiState.Success -> {
+                val filtered = advocatesState.data.filter {
+                    statusFilter == "ALL" || it.verificationStatus == statusFilter
+                }
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Gavel,
+                        title = "No advocates in this queue",
+                        subtitle = "Use 'Onboard Verified Advocate' above or wait for advocate registrations.",
+                        actionLabel = "Onboard Advocate",
+                        onAction = onOpenOnboard
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { adv ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(adv.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        VerificationBadgeChip(adv.verificationStatus)
+                                    }
+                                    Text(
+                                        text = "Enrollment: ${adv.enrollmentNumber} (${adv.enrollmentDate}) • ${adv.stateBarCouncil}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        text = "${adv.city}, ${adv.district}, ${adv.state} - ${adv.pinCode} • ${adv.practiceAreas.joinToString(", ")}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!adv.verificationNote.isNullOrBlank()) {
+                                        Text(
+                                            text = "Admin Note: ${adv.verificationNote}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { onVerifyAdvocate(adv, VerificationStatus.VERIFIED, "State Bar enrollment details reviewed and approved by Super Admin.") },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Verify")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { reviewTarget = adv },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Review / Reject")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    reviewTarget?.let { adv ->
+        var selectedStatus by remember { mutableStateOf(VerificationStatus.fromWire(adv.verificationStatus)) }
+        var remark by remember { mutableStateOf(adv.verificationNote ?: "") }
+        AlertDialog(
+            onDismissRequest = { reviewTarget = null },
+            title = { Text("Verification Review: ${adv.fullName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enrollment: ${adv.enrollmentNumber} • ${adv.stateBarCouncil}", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VerificationStatus.entries.forEach { st ->
+                            FilterChip(
+                                selected = selectedStatus == st,
+                                onClick = { selectedStatus = st },
+                                label = { Text(st.name) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = remark,
+                        onValueChange = { remark = it },
+                        label = { Text("Admin Verification Remark") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onVerifyAdvocate(adv, selectedStatus, remark.trim().ifBlank { "Updated by Super Admin." })
+                        reviewTarget = null
+                    }
+                ) { Text("Save Decision") }
+            },
+            dismissButton = { TextButton(onClick = { reviewTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AdminPaymentsTab(
+    paymentsState: UiState<List<PaymentRecord>>,
+    onResolvePayment: (paymentId: String, status: PaymentStatus, note: String) -> Unit
+) {
+    var filter by remember { mutableStateOf("ISSUES") }
+    var resolveTarget by remember { mutableStateOf<PaymentRecord?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("ISSUES" to "Issues / Disputes", "ALL" to "All Records", "PENDING" to "Pending", "PAID" to "Paid", "RESOLVED" to "Resolved").forEach { (key, label) ->
+                FilterChip(
+                    selected = filter == key,
+                    onClick = { filter = key },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        when (paymentsState) {
+            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> EmptyStateCard(title = "Payments unavailable", subtitle = paymentsState.message)
+            is UiState.Success -> {
+                val filtered = paymentsState.data.filter { pay ->
+                    when (filter) {
+                        "ISSUES" -> pay.status in listOf("DISPUTED", "REFUND_REQUESTED")
+                        "ALL" -> true
+                        "RESOLVED" -> pay.status in listOf("RESOLVED", "REFUNDED")
+                        else -> pay.status == filter
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Payments,
+                        title = "No payment records in this view",
+                        subtitle = "Disputed invoices, refund requests, and engagement fee logs appear here for Super Admin resolution."
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { pay ->
+                            val st = PaymentStatus.fromWire(pay.status)
+                            val isIssue = st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isIssue) ErrorCrimson.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("${pay.invoiceNumber} • ₹${pay.amountInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Surface(
+                                            color = if (isIssue) ErrorCrimsonBg else VerifiedGreenBg,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = st.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isIssue) ErrorCrimson else VerifiedGreen,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Text("Client: ${pay.clientName} → Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
+                                    Text(pay.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (!pay.paymentReference.isNullOrBlank()) {
+                                        Text("UTR / Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (!pay.issueNote.isNullOrBlank()) {
+                                        Surface(color = ErrorCrimsonBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = "Reported Issue: ${pay.issueNote}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ErrorCrimson,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                    if (!pay.adminResolutionNote.isNullOrBlank()) {
+                                        Text("Admin Resolution: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                    }
+                                    Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Button(
+                                        onClick = { resolveTarget = pay },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Resolve / Update Payment Status")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    resolveTarget?.let { pay ->
+        var nextStatus by remember { mutableStateOf(PaymentStatus.RESOLVED) }
+        var note by remember { mutableStateOf(pay.adminResolutionNote ?: "") }
+        AlertDialog(
+            onDismissRequest = { resolveTarget = null },
+            title = { Text("Resolve Payment (${pay.invoiceNumber})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(PaymentStatus.RESOLVED, PaymentStatus.REFUNDED, PaymentStatus.PAID).forEach { st ->
+                            FilterChip(
+                                selected = nextStatus == st,
+                                onClick = { nextStatus = st },
+                                label = { Text(st.name) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Admin Resolution Note *") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResolvePayment(pay.id, nextStatus, note.trim().ifBlank { "Reviewed and resolved by Super Admin." })
+                        resolveTarget = null
+                    }
+                ) { Text("Record Resolution") }
+            },
+            dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AdminComplaintsTab(
+    complaintsState: UiState<List<ComplaintRecord>>,
+    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String) -> Unit
+) {
+    var filter by remember { mutableStateOf("ALL") }
+    var activeComplaint by remember { mutableStateOf<ComplaintRecord?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("ALL", "OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED").forEach { st ->
+                FilterChip(selected = filter == st, onClick = { filter = st }, label = { Text(st) })
+            }
+        }
+
+        when (complaintsState) {
+            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> EmptyStateCard(title = "Complaints unavailable", subtitle = complaintsState.message)
+            is UiState.Success -> {
+                val filtered = complaintsState.data.filter { filter == "ALL" || it.status == filter }
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Report,
+                        title = "No complaints in this category",
+                        subtitle = "User reports regarding BCI solicitation, conduct, or payment concerns appear here."
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { item ->
+                            val st = ComplaintStatus.fromWire(item.status)
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(item.category.replace("_", " "), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Surface(
+                                            color = if (st == ComplaintStatus.OPEN) ErrorCrimsonBg else MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                st.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (st == ComplaintStatus.OPEN) ErrorCrimson else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Text("Reporter: ${item.reporterName} • Subject: ${item.targetName}", style = MaterialTheme.typography.bodySmall)
+                                    Text(item.description, style = MaterialTheme.typography.bodyMedium)
+                                    if (!item.adminNote.isNullOrBlank()) {
+                                        Text("Admin Note: ${item.adminNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                    }
+                                    Text(formatTimestamp(item.updatedAt ?: item.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    OutlinedButton(onClick = { activeComplaint = item }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Update Moderation Status")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeComplaint?.let { item ->
+        var nextStatus by remember { mutableStateOf(ComplaintStatus.INVESTIGATING) }
+        var note by remember { mutableStateOf(item.adminNote ?: "") }
+        AlertDialog(
+            onDismissRequest = { activeComplaint = null },
+            title = { Text("Moderate Complaint") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(ComplaintStatus.INVESTIGATING, ComplaintStatus.RESOLVED, ComplaintStatus.DISMISSED).forEach { st ->
+                            FilterChip(selected = nextStatus == st, onClick = { nextStatus = st }, label = { Text(st.name) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Moderation Note") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateComplaint(item.id, nextStatus, note.trim().ifBlank { "Moderated by Super Admin." })
+                        activeComplaint = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { activeComplaint = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AdminAuditLogsTab(
+    auditLogsState: UiState<List<AuditLog>>
+) {
+    var categoryFilter by remember { mutableStateOf("ALL") }
+    var severityFilter by remember { mutableStateOf("ALL") }
+    var search by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Filter by actor email, action, or details...") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("ALL", "SECURITY", "AUTH", "USER", "VERIFICATION", "ENQUIRY", "PAYMENT", "COMPLAINT", "COMPLIANCE").forEach { cat ->
+                FilterChip(selected = categoryFilter == cat, onClick = { categoryFilter = cat }, label = { Text(cat) })
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("ALL", "INFO", "WARNING", "HIGH").forEach { sev ->
+                FilterChip(selected = severityFilter == sev, onClick = { severityFilter = sev }, label = { Text("Severity: $sev") })
+            }
+        }
+
+        when (auditLogsState) {
+            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> EmptyStateCard(title = "Audit logs unavailable", subtitle = auditLogsState.message)
+            is UiState.Success -> {
+                val q = search.trim().lowercase()
+                val filtered = auditLogsState.data.filter { log ->
+                    val matchesCat = categoryFilter == "ALL" || log.category == categoryFilter
+                    val matchesSev = severityFilter == "ALL" || log.severity == severityFilter
+                    val matchesSearch = q.isEmpty() ||
+                        log.actorEmail.lowercase().contains(q) ||
+                        log.action.lowercase().contains(q) ||
+                        log.details.lowercase().contains(q)
+                    matchesCat && matchesSev && matchesSearch
+                }
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Filled.History,
+                        title = "No matching audit logs",
+                        subtitle = "All security, user, verification, enquiry, and payment operations are recorded immutably."
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { log ->
+                            AuditLogCard(log = log)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuditLogCard(log: AuditLog) {
+    val (bg, fg) = when (log.severity) {
+        "HIGH" -> ErrorCrimsonBg to ErrorCrimson
+        "WARNING" -> WarningAmberBg to WarningAmber
+        else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    if (log.severity == "HIGH" || log.severity == "WARNING") {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = log.severity,
+                            tint = fg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = log.action,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(color = bg, shape = RoundedCornerShape(6.dp)) {
+                    Text(
+                        text = "${log.category} • ${log.severity}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(log.details, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = "Actor: ${log.actorEmail} (${log.actorRole}) • ${formatTimestamp(log.createdAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminComplianceTab(
+    complianceConfig: PlatformComplianceConfig,
+    onSaveCompliance: (PlatformComplianceConfig) -> Unit
+) {
+    var proposals by remember(complianceConfig) { mutableStateOf(complianceConfig.marketplaceProposalsEnabled) }
+    var payments by remember(complianceConfig) { mutableStateOf(complianceConfig.paymentsModuleEnabled) }
+    var paidRanking by remember(complianceConfig) { mutableStateOf(complianceConfig.paidRankingEnabled) }
+    var publicRatings by remember(complianceConfig) { mutableStateOf(complianceConfig.publicRatingsEnabled) }
+    var agentCommission by remember(complianceConfig) { mutableStateOf(complianceConfig.agentCommissionEnabled) }
+    var photosPublic by remember(complianceConfig) { mutableStateOf(complianceConfig.advocatePhotosPublic) }
+    var notice by remember(complianceConfig) { mutableStateOf(complianceConfig.complianceNotice) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        BciComplianceBanner(
+            notice = "Feature-flag compliance controls for Bar Council of India Rule 36 & Gujarat State Bar Council review. Keep paid promotion, solicitation, public ratings, and commissions OFF unless cleared by legal counsel."
+        )
+
+        ComplianceSwitchRow(
+            title = "Legal Enquiry & Structured Proposals",
+            subtitle = "Allows clients to submit enquiries and receive factual scope responses.",
+            checked = proposals,
+            onCheckedChange = { proposals = it }
+        )
+        ComplianceSwitchRow(
+            title = "Engagement Fee & Invoice Tracking",
+            subtitle = "Enables direct fee invoices, receipt logging, and payment issue escalation.",
+            checked = payments,
+            onCheckedChange = { payments = it }
+        )
+        HorizontalDivider()
+        ComplianceSwitchRow(
+            title = "Paid Advocate Ranking / Sponsored Listings",
+            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            checked = paidRanking,
+            onCheckedChange = { paidRanking = it }
+        )
+        ComplianceSwitchRow(
+            title = "Public Star Ratings & Testimonials",
+            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            checked = publicRatings,
+            onCheckedChange = { publicRatings = it }
+        )
+        ComplianceSwitchRow(
+            title = "Agent Referral Commissions",
+            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            checked = agentCommission,
+            onCheckedChange = { agentCommission = it }
+        )
+        ComplianceSwitchRow(
+            title = "Public Advocate Profile Photos",
+            subtitle = "Optional privacy toggle; initials monogram used when disabled.",
+            checked = photosPublic,
+            onCheckedChange = { photosPublic = it }
+        )
+
+        OutlinedTextField(
+            value = notice,
+            onValueChange = { notice = it },
+            label = { Text("Platform Compliance Banner Text") },
+            minLines = 3,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = {
+                onSaveCompliance(
+                    complianceConfig.copy(
+                        marketplaceProposalsEnabled = proposals,
+                        paymentsModuleEnabled = payments,
+                        paidRankingEnabled = paidRanking,
+                        publicRatingsEnabled = publicRatings,
+                        agentCommissionEnabled = agentCommission,
+                        advocatePhotosPublic = photosPublic,
+                        complianceNotice = notice.trim()
+                    )
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("save_compliance_config_button")
+        ) {
+            Text("Save & Audit Compliance Settings")
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun ComplianceSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}

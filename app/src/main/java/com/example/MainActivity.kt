@@ -1,0 +1,755 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WorkHistory
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
+import com.example.core.AppPreferences
+import com.example.core.LocalAppStrings
+import com.example.core.PreferencesManager
+import com.example.core.stringsForLanguage
+import com.example.data.AdvocateProfile
+import com.example.data.HireAdvocateRepository
+import com.example.data.LegalEnquiry
+import com.example.data.UserRole
+import com.example.ui.components.BrandCrestBadge
+import com.example.ui.components.LocationPickerDialog
+import com.example.ui.screens.AdvocateDashboardScreen
+import com.example.ui.screens.AdvocateDetailScreen
+import com.example.ui.screens.AdvocateProfileFormScreen
+import com.example.ui.screens.AgentDashboardScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ClientHomeScreen
+import com.example.ui.screens.ClientWorkHubScreen
+import com.example.ui.screens.DiscoverAdvocatesScreen
+import com.example.ui.screens.EnquiryChatScreen
+import com.example.ui.screens.LanguageSelectionScreen
+import com.example.ui.screens.MessagesListScreen
+import com.example.ui.screens.PaymentsAndInvoicesScreen
+import com.example.ui.screens.ProfileAndSettingsScreen
+import com.example.ui.screens.RoleSelectionScreen
+import com.example.ui.screens.SplashLoadingScreen
+import com.example.ui.screens.SubmitLegalEnquiryScreen
+import com.example.ui.screens.SuperAdminConsoleScreen
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.HireAdvocateTheme
+import com.example.ui.theme.NavyPrimary
+import com.example.viewmodel.HireAdvocateViewModel
+import com.example.viewmodel.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            HireAdvocateRootApp()
+        }
+    }
+}
+
+private enum class MainTab(val icon: ImageVector) {
+    HOME(Icons.Filled.Home),
+    DISCOVER(Icons.Filled.Search),
+    WORK(Icons.Filled.WorkHistory),
+    MESSAGES(Icons.Filled.Forum),
+    PROFILE(Icons.Filled.Person)
+}
+
+private sealed interface ActiveSubScreen {
+    data object None : ActiveSubScreen
+    data class AdvocateDetail(val advocate: AdvocateProfile) : ActiveSubScreen
+    data class SubmitEnquiry(val advocate: AdvocateProfile) : ActiveSubScreen
+    data class Chat(val enquiry: LegalEnquiry) : ActiveSubScreen
+    data object Payments : ActiveSubScreen
+    data object EditAdvocateProfile : ActiveSubScreen
+}
+
+@Composable
+fun HireAdvocateRootApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferencesManager = remember(context) { PreferencesManager(context.applicationContext) }
+    val preferences by preferencesManager.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val currentUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { autoSignInChecked = true },
+                onUnauthenticated = { autoSignInChecked = true },
+                scope = scope
+            )
+        } else {
+            autoSignInChecked = true
+        }
+    }
+
+    val appStrings = remember(preferences.languageCode) {
+        stringsForLanguage(preferences.languageCode)
+    }
+
+    HireAdvocateTheme(
+        darkTheme = preferences.darkThemeEnabled,
+        languageCode = preferences.languageCode
+    ) {
+        CompositionLocalProvider(LocalAppStrings provides appStrings) {
+            when {
+                !autoSignInChecked -> SplashLoadingScreen()
+
+                currentUser == null && !preferences.languageChosen -> {
+                    LanguageSelectionScreen(
+                        selectedCode = preferences.languageCode,
+                        onSelectLanguage = { code ->
+                            scope.launch { preferencesManager.setLanguage(code) }
+                        }
+                    )
+                }
+
+                currentUser == null -> {
+                    AuthScreen(
+                        selectedLanguage = preferences.languageCode,
+                        onChangeLanguage = { code ->
+                            scope.launch { preferencesManager.setLanguage(code) }
+                        },
+                        onAuthSuccess = { /* authStateFlow updates automatically */ }
+                    )
+                }
+
+                else -> {
+                    val user = currentUser!!
+                    // Key authenticated scope by UID so ViewModel & Firestore listeners cleanly reset across accounts
+                    key(user.uid) {
+                        AuthenticatedHireAdvocateShell(
+                            user = user,
+                            preferencesManager = preferencesManager,
+                            credentialManager = credentialManager
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedHireAdvocateShell(
+    user: FirebaseUser,
+    preferencesManager: PreferencesManager,
+    credentialManager: CredentialManager
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
+
+    // Resolve named Firestore database from generated firebase_applet_config.xml at factory boundary
+    val factory = remember(user.uid) {
+        viewModelFactory {
+            initializer {
+                val dbId = context.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                val repo = HireAdvocateRepository(db, Firebase.auth)
+                HireAdvocateViewModel(
+                    repository = repo,
+                    preferencesManager = preferencesManager,
+                    currentUserId = user.uid,
+                    currentUserEmail = user.email.orEmpty(),
+                    currentUserDisplayName = user.displayName ?: user.email?.substringBefore("@") ?: "User"
+                )
+            }
+        }
+    }
+    val vm: HireAdvocateViewModel = viewModel(key = user.uid, factory = factory)
+
+    val preferences by vm.preferences.collectAsStateWithLifecycle()
+    val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
+    val adminModeActive by vm.adminModeActive.collectAsStateWithLifecycle()
+    val snackbarMsg by vm.snackbarMessage.collectAsStateWithLifecycle()
+    val userProfileState by vm.userProfileState.collectAsStateWithLifecycle()
+    val complianceConfig by vm.complianceConfig.collectAsStateWithLifecycle()
+    val activeLocation by vm.activeLocation.collectAsStateWithLifecycle()
+    val searchFilters by vm.searchFilters.collectAsStateWithLifecycle()
+    val nearbyAdvocatesState by vm.filteredNearbyAdvocates.collectAsStateWithLifecycle()
+    val myAdvocateState by vm.myAdvocateProfileState.collectAsStateWithLifecycle()
+    val myVerificationDocs by vm.myVerificationDocs.collectAsStateWithLifecycle()
+    val myEnquiriesState by vm.myEnquiriesState.collectAsStateWithLifecycle()
+    val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
+    val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
+
+    // Admin streams (active only when isAdmin == true)
+    val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
+    val adminAdvocatesState by vm.adminAdvocatesState.collectAsStateWithLifecycle()
+    val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
+    val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
+    val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
+    val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var activeTab by remember { mutableStateOf(MainTab.HOME) }
+    var subScreen by remember { mutableStateOf<ActiveSubScreen>(ActiveSubScreen.None) }
+    var showLocationPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(snackbarMsg) {
+        val msg = snackbarMsg
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            vm.consumeSnackbar()
+        }
+    }
+
+    val performSignOut: () -> Unit = {
+        signOut(
+            credentialManager = credentialManager,
+            scope = scope,
+            onSignOutComplete = {}
+        )
+    }
+
+    // 1. Super Admin Console Full-Screen Mode
+    if (adminModeActive && isAdmin) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            SuperAdminConsoleScreen(
+                adminEmail = vm.currentUserEmail,
+                usersState = adminUsersState,
+                advocatesState = adminAdvocatesState,
+                enquiriesState = adminEnquiriesState,
+                paymentsState = adminPaymentsState,
+                complaintsState = adminComplaintsState,
+                auditLogsState = adminAuditLogsState,
+                complianceConfig = complianceConfig,
+                onToggleUserStatus = { vm.adminToggleUserStatus(it) },
+                onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
+                onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
+                onResolvePayment = { id, st, note -> vm.adminResolvePayment(id, st, note) },
+                onUpdateComplaint = { id, st, note -> vm.adminUpdateComplaint(id, st, note) },
+                onSaveCompliance = { vm.adminSaveCompliance(it) },
+                onExitAdminConsole = { vm.setAdminMode(false) }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(12.dp)
+            )
+        }
+        return
+    }
+
+    // 2. Profile Loading / Role Selection / Suspended Gate
+    when (val pState = userProfileState) {
+        is UiState.Loading -> {
+            SplashLoadingScreen()
+            return
+        }
+
+        is UiState.Error -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { inner ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(inner)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("Account Sync Error", style = MaterialTheme.typography.headlineSmall)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(pState.message, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(onClick = performSignOut) { Text(strings.signOut) }
+                }
+            }
+            return
+        }
+
+        is UiState.Success -> {
+            val profile = pState.data
+            if (profile == null) {
+                RoleSelectionScreen(
+                    defaultName = vm.currentUserDisplayName,
+                    email = vm.currentUserEmail,
+                    isAdmin = isAdmin,
+                    onOpenAdminDirectly = { vm.setAdminMode(true) },
+                    onCompleteRole = { role, name, phone, city, state, agency, note ->
+                        vm.completeOnboardingRole(role, name, phone, city, state, agency, note)
+                    }
+                )
+                return
+            }
+
+            if (profile.accountStatus == "SUSPENDED" && !isAdmin) {
+                Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { inner ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(inner)
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Block,
+                            contentDescription = "Suspended",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Account Suspended", style = MaterialTheme.typography.headlineSmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Your account has been suspended by the Hire Advocate Super Admin for compliance or security review.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(onClick = performSignOut) { Text(strings.signOut) }
+                    }
+                }
+                return
+            }
+
+            // 3. Full-Screen Sub-Screens with BackHandler
+            when (val active = subScreen) {
+                is ActiveSubScreen.AdvocateDetail -> {
+                    AdvocateDetailScreen(
+                        advocate = active.advocate,
+                        userLocation = activeLocation,
+                        onSubmitEnquiry = { subScreen = ActiveSubScreen.SubmitEnquiry(active.advocate) },
+                        onReportAdvocate = { cat, desc ->
+                            vm.submitComplaint(
+                                targetUserId = active.advocate.userId.ifBlank { active.advocate.id },
+                                targetName = active.advocate.fullName,
+                                category = cat,
+                                description = desc
+                            )
+                        },
+                        onBack = { subScreen = ActiveSubScreen.None }
+                    )
+                    return
+                }
+
+                is ActiveSubScreen.SubmitEnquiry -> {
+                    SubmitLegalEnquiryScreen(
+                        advocate = active.advocate,
+                        isAgentMode = profile.role == UserRole.AGENT.wireValue,
+                        defaultState = activeLocation.state,
+                        defaultDistrict = activeLocation.district,
+                        onSubmit = { subject, area, desc, state, district, court, conflict, channel, attachments, clientForAgent ->
+                            vm.submitEnquiry(
+                                advocate = active.advocate,
+                                subject = subject,
+                                practiceArea = area,
+                                description = desc,
+                                state = state,
+                                district = district,
+                                courtName = court,
+                                conflictParty = conflict,
+                                preferredChannel = channel,
+                                attachmentNames = attachments,
+                                onBehalfOfClientName = clientForAgent,
+                                onSuccess = {
+                                    subScreen = ActiveSubScreen.None
+                                    activeTab = if (profile.role == UserRole.CLIENT.wireValue) MainTab.WORK else MainTab.HOME
+                                }
+                            )
+                        },
+                        onBack = { subScreen = ActiveSubScreen.AdvocateDetail(active.advocate) }
+                    )
+                    return
+                }
+
+                is ActiveSubScreen.Chat -> {
+                    EnquiryChatScreen(
+                        enquiry = active.enquiry,
+                        messagesState = activeChatMessages,
+                        currentUserId = vm.currentUserId,
+                        onSendMessage = { body, attName, attType ->
+                            vm.sendMessage(active.enquiry, body, attName, attType)
+                        },
+                        onMarkRead = { msgId -> vm.markMessageRead(active.enquiry.id, msgId) },
+                        onReportUser = { targetUid, targetName, cat, desc ->
+                            vm.submitComplaint(targetUid, targetName, cat, desc)
+                        },
+                        onBlockUser = { targetUid -> vm.blockUser(targetUid) },
+                        onBack = {
+                            vm.openChatForEnquiry(null)
+                            subScreen = ActiveSubScreen.None
+                        }
+                    )
+                    return
+                }
+
+                is ActiveSubScreen.Payments -> {
+                    PaymentsAndInvoicesScreen(
+                        paymentsState = myPaymentsState,
+                        currentUserId = vm.currentUserId,
+                        onClientUpdatePayment = { id, status, ref, issueNote ->
+                            vm.updatePaymentByClient(id, status, ref, issueNote)
+                        },
+                        onBack = { subScreen = ActiveSubScreen.None }
+                    )
+                    return
+                }
+
+                is ActiveSubScreen.EditAdvocateProfile -> {
+                    BackHandler { subScreen = ActiveSubScreen.None }
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        topBar = {
+                            TopAppBar(
+                                title = { Text("Advocate Professional Profile") }
+                            )
+                        }
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(innerPadding)) {
+                            AdvocateProfileFormScreen(
+                                existing = (myAdvocateState as? UiState.Success)?.data,
+                                defaultName = profile.displayName,
+                                isAdminOnboarding = false,
+                                onSave = { advProfile ->
+                                    vm.saveOwnAdvocateProfile(advProfile)
+                                    subScreen = ActiveSubScreen.None
+                                },
+                                onCancel = { subScreen = ActiveSubScreen.None }
+                            )
+                        }
+                    }
+                    return
+                }
+
+                ActiveSubScreen.None -> Unit
+            }
+
+            // 4. Primary Role-Based Workspace Shell
+            val role = UserRole.fromWire(profile.role)
+            val tabs = when (role) {
+                UserRole.CLIENT -> listOf(
+                    Triple(MainTab.HOME, strings.navHome, Icons.Filled.Home),
+                    Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                    Triple(MainTab.WORK, strings.navMyWork, Icons.Filled.WorkHistory),
+                    Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
+                    Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
+                )
+
+                UserRole.ADVOCATE -> listOf(
+                    Triple(MainTab.HOME, "Workspace", Icons.Filled.Gavel),
+                    Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                    Triple(MainTab.WORK, "Invoices", Icons.Filled.Payments),
+                    Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
+                    Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
+                )
+
+                UserRole.AGENT -> listOf(
+                    Triple(MainTab.HOME, "Agent Hub", Icons.Filled.Badge),
+                    Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                    Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
+                    Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
+                )
+            }
+
+            // Return to Home tab on hardware back when on another bottom tab
+            BackHandler(enabled = activeTab != MainTab.HOME) {
+                activeTab = MainTab.HOME
+            }
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                BrandCrestBadge(sizeDp = 34)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = strings.appTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${role.name} • ${activeLocation.city}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showLocationPicker = true },
+                                modifier = Modifier.testTag("topbar_location_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = "Select location",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { vm.setAdminMode(true) },
+                                    modifier = Modifier.testTag("topbar_admin_button")
+                                ) {
+                                    Surface(
+                                        color = NavyPrimary,
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AdminPanelSettings,
+                                            contentDescription = "Open Super Admin Console",
+                                            tint = GoldAccent,
+                                            modifier = Modifier.padding(6.dp).size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                },
+                bottomBar = {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        tabs.forEach { (tab, label, icon) ->
+                            NavigationBarItem(
+                                selected = activeTab == tab,
+                                onClick = {
+                                    if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
+                                        subScreen = ActiveSubScreen.Payments
+                                    } else {
+                                        activeTab = tab
+                                    }
+                                },
+                                icon = { Icon(imageVector = icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    when (activeTab) {
+                        MainTab.HOME -> when (role) {
+                            UserRole.CLIENT -> ClientHomeScreen(
+                                userProfile = profile,
+                                location = activeLocation,
+                                nearbyAdvocatesState = nearbyAdvocatesState,
+                                enquiriesState = myEnquiriesState,
+                                complianceConfig = complianceConfig,
+                                isAdmin = isAdmin,
+                                onOpenLocationPicker = { showLocationPicker = true },
+                                onSelectCategory = { area ->
+                                    vm.updateFilters { it.copy(practiceArea = area) }
+                                    activeTab = MainTab.DISCOVER
+                                },
+                                onOpenDiscover = { activeTab = MainTab.DISCOVER },
+                                onViewAdvocate = { subScreen = ActiveSubScreen.AdvocateDetail(it) },
+                                onSubmitEnquiry = { subScreen = ActiveSubScreen.SubmitEnquiry(it) },
+                                onOpenEnquiryWork = { activeTab = MainTab.WORK },
+                                onOpenPayments = { subScreen = ActiveSubScreen.Payments },
+                                onOpenAdminConsole = { vm.setAdminMode(true) },
+                                onSwitchToAdvocateSetup = {
+                                    vm.completeOnboardingRole(
+                                        role = UserRole.ADVOCATE,
+                                        displayName = profile.displayName,
+                                        phone = profile.phone,
+                                        city = profile.city,
+                                        state = profile.state
+                                    )
+                                    subScreen = ActiveSubScreen.EditAdvocateProfile
+                                }
+                            )
+
+                            UserRole.ADVOCATE -> AdvocateDashboardScreen(
+                                myAdvocateState = myAdvocateState,
+                                verificationDocs = myVerificationDocs,
+                                enquiriesState = myEnquiriesState,
+                                onEditProfile = { subScreen = ActiveSubScreen.EditAdvocateProfile },
+                                onUpdateAvailability = { status, hours -> vm.updateAvailability(status, hours) },
+                                onUploadVerificationDoc = { title, type, fileName, ref ->
+                                    vm.uploadVerificationDoc(title, type, fileName, ref)
+                                },
+                                onRespondEnquiry = { id, status, resp, milestone, fee ->
+                                    vm.advocateRespondEnquiry(id, status, resp, milestone, fee)
+                                },
+                                onCreateInvoice = { enq, amt, desc -> vm.createInvoice(enq, amt, desc) },
+                                onOpenChat = { enq ->
+                                    vm.openChatForEnquiry(enq.id)
+                                    subScreen = ActiveSubScreen.Chat(enq)
+                                }
+                            )
+
+                            UserRole.AGENT -> AgentDashboardScreen(
+                                userProfile = profile,
+                                enquiriesState = myEnquiriesState,
+                                complianceConfig = complianceConfig,
+                                onDiscoverAdvocates = { activeTab = MainTab.DISCOVER },
+                                onOpenChat = { enq ->
+                                    vm.openChatForEnquiry(enq.id)
+                                    subScreen = ActiveSubScreen.Chat(enq)
+                                }
+                            )
+                        }
+
+                        MainTab.DISCOVER -> DiscoverAdvocatesScreen(
+                            location = activeLocation,
+                            filters = searchFilters,
+                            advocatesState = nearbyAdvocatesState,
+                            onUpdateFilters = { vm.updateFilters(it) },
+                            onOpenLocationPicker = { showLocationPicker = true },
+                            onViewAdvocate = { subScreen = ActiveSubScreen.AdvocateDetail(it) },
+                            onSubmitEnquiry = { subScreen = ActiveSubScreen.SubmitEnquiry(it) }
+                        )
+
+                        MainTab.WORK -> ClientWorkHubScreen(
+                            enquiriesState = myEnquiriesState,
+                            onOpenChat = { enq ->
+                                vm.openChatForEnquiry(enq.id)
+                                subScreen = ActiveSubScreen.Chat(enq)
+                            },
+                            onClientAdvanceStatus = { id, st -> vm.clientAdvanceEnquiry(id, st) },
+                            onOpenPayments = { subScreen = ActiveSubScreen.Payments }
+                        )
+
+                        MainTab.MESSAGES -> MessagesListScreen(
+                            enquiriesState = myEnquiriesState,
+                            currentUserId = vm.currentUserId,
+                            onOpenChat = { enq ->
+                                vm.openChatForEnquiry(enq.id)
+                                subScreen = ActiveSubScreen.Chat(enq)
+                            }
+                        )
+
+                        MainTab.PROFILE -> ProfileAndSettingsScreen(
+                            userProfile = profile,
+                            preferences = preferences,
+                            isAdmin = isAdmin,
+                            onUpdateProfile = { name, phone, city, state ->
+                                vm.updateProfileSettings(name, phone, city, state)
+                            },
+                            onSwitchRole = { newRole ->
+                                vm.completeOnboardingRole(
+                                    role = newRole,
+                                    displayName = profile.displayName,
+                                    phone = profile.phone,
+                                    city = profile.city,
+                                    state = profile.state
+                                )
+                                activeTab = MainTab.HOME
+                            },
+                            onSelectLanguage = { vm.setLanguage(it) },
+                            onToggleDarkTheme = { vm.setDarkTheme(it) },
+                            onOpenLocationPicker = { showLocationPicker = true },
+                            onOpenAdminConsole = { vm.setAdminMode(true) },
+                            onFilePlatformComplaint = { cat, desc ->
+                                vm.submitComplaint("platform", "Hire Advocate Support", cat, desc)
+                            },
+                            onDeleteAccount = { vm.deleteAccountData(onComplete = performSignOut) },
+                            onSignOut = performSignOut
+                        )
+                    }
+                }
+            }
+
+            if (showLocationPicker) {
+                LocationPickerDialog(
+                    currentLocation = activeLocation,
+                    onLocationSelected = { vm.setLocation(it) },
+                    onDismiss = { showLocationPicker = false }
+                )
+            }
+        }
+    }
+}

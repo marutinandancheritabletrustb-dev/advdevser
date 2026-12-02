@@ -1,0 +1,1984 @@
+
+Create full prompt for development of Android application of hire advocate, like same as free lancer,
+I want client/user/agent can hire advocate near by nearest location of advocate 
+All advocate necessary details are filled profile of advocate 
+All features and functions like same as free lance website functionality,
+Do it one by one
+We will develop your Hire Advocate Android Application step by step, similar to Fiverr, Upwork and Freelancer, but exclusively for legal services.
+
+The application will allow clients, individuals, businesses and agents to find advocates nearby, view their complete professional profiles, discuss legal matters, request services, and hire advocates.
+
+I suggest building it as a complete Legal Services Marketplace, with Android app, backend server and Admin Panel.
+
+Project: HIRE ADVOCATE
+Lawyer Consultation & Booking Mobile App by Abu Hasan Emon on Dribbble
+
+Lawyer App designs, themes, templates and downloadable graphic elements on Dribbble
+
+FlexiWork - Freelance Marketplace Mobile by Ryan Indra for dpopstudio on Dribbble
+
+Main concept: Find an advocate, compare professional information, connect and manage legal service requests.
+
+1. Application modules
+The application will have four main user roles.
+
+Visualapp Foundry
+
+1. Client / User
+
+Find advocates, post legal requirements, hire, communicate and make payments.
+
+What is Bharatiya Sakshya Adhiniyam (BSA), 2023
+
+? | Law4u
+
+2. Advocate
+
+Create professional profile, list practice areas, receive enquiries and manage assignments.
+
+Ley de Quiebras Chile (Ley 20.720) | Guía Completa
+
+3. Agent
+
+Find advocates, submit client requirements and track referrals, subject to applicable professional rules.
+
+Administrator Logo Icon for System Management
+
+4. Super Admin
+
+Manage users, advocate verification, complaints, platform settings and reports.
+
+2. Main features
+Module
+
+Features
+
+Registration
+
+Mobile OTP, email, login
+
+Advocate profile
+
+Complete professional details
+
+Location
+
+GPS-based nearby advocates
+
+Search
+
+Name, city, district, court, specialization
+
+Hiring
+
+Service requests and assignments
+
+Freelance system
+
+Projects, quotations, proposals
+
+Communication
+
+Chat, document sharing
+
+Payments
+
+Online payment and invoices
+
+Reviews
+
+Client feedback and ratings
+
+Notifications
+
+Application and assignment alerts
+
+Dashboard
+
+Separate dashboards for every role
+
+Admin
+
+Verification, monitoring and management
+
+3. Important India-specific legal compliance
+Before developing the marketplace, there is one important issue.
+
+India's Bar Council of India Rules, particularly Rule 36, restrict advocates from advertising and soliciting clients. The Government reiterated this position in its August 2024 response, and the Madras High Court's July 2024 decision also addressed online lawyer directories. 
+
+Press Information Bureau
++2
+
+Therefore, the application must have a legal-compliance review before launching features such as:
+
+Paid advocate promotion or premium ranking.
+
+Public star ratings and client testimonials.
+
+Competitive bidding and promotional proposals.
+
+Paid leads, referral commissions or agent-based solicitation.
+
+We can design the technology, but the actual advocate listing, matching, hiring and payment model must be approved by qualified Indian legal counsel and checked against applicable BCI and Gujarat State Bar Council requirements.
+
+4. Step-by-step development plan
+We will develop the project in this order:
+
+Step 1 – Project requirements and master development prompt
+
+Complete application concept, roles and features.
+
+Starting now
+Step 2 – UI/UX design
+
+Screens, navigation, dashboard and professional design.
+
+Step 3 – Android application architecture
+
+Kotlin, Jetpack Compose, project structure and app modules.
+
+Step 4 – Database and backend
+
+Users, advocate profiles, documents, location, assignments and APIs.
+
+Step 5 – Registration and verification
+
+OTP, client registration and advocate enrollment verification.
+
+Step 6 – Advocate profile system
+
+Complete professional profile and document management.
+
+Step 7 – GPS and nearby advocate discovery
+
+Location permission, distance calculation and map integration.
+
+Step 8 – Legal service request management
+
+Client requirements, enquiries and assignment workflow.
+
+Step 9 – Communication
+
+Chat, notifications, calls and document exchange.
+
+Step 10 – Payment and accounting
+
+Only legally approved payment and fee-management workflows.
+
+Step 11 – Admin web panel
+
+User management, verification, complaints and reports.
+
+Step 12 – Testing and Play Store deployment
+
+Security, performance, testing and release.
+
+5. STEP 1 – Master development prompt
+Step 1 – Ready to use
+Copy the following prompt into ChatGPT, Claude, Cursor, Android Studio AI or another AI development platform.
+
+PROJECT: HIRE ADVOCATE – ANDROID LEGAL SERVICES PLATFORM
+1. Project Overview
+Develop a professional, secure, scalable Android application named Hire Advocate.
+
+The application is intended to provide a digital platform where clients, individuals, businesses and authorized agents can discover legal professionals based on location, practice area and other relevant professional information.
+
+The application should have functionality inspired by freelance marketplaces such as Fiverr, Upwork and Freelancer, adapted for the Indian legal profession and its professional conduct requirements.
+
+The application must support:
+
+Android mobile application.
+
+Backend server and REST APIs.
+
+Database management.
+
+Web-based Super Admin Panel.
+
+Location-based advocate discovery.
+
+Secure communication.
+
+Document management.
+
+Legal service request management.
+
+2. User Roles
+Implement four independent user roles.
+
+A. Client / User
+Register and log in using mobile OTP.
+
+Create and manage personal profiles.
+
+Search for advocates.
+
+Discover advocates near their current location.
+
+Filter advocates by relevant professional information.
+
+View permitted advocate profile information.
+
+Submit legal enquiries.
+
+Upload legal documents securely.
+
+Communicate with advocates where permitted.
+
+Track enquiries and engagement status.
+
+Manage notifications.
+
+Access account settings and privacy controls.
+
+B. Advocate
+Register as an advocate.
+
+Complete professional registration details.
+
+Submit enrollment certificate and verification documents.
+
+Enter professional qualifications.
+
+Enter areas of practice.
+
+Enter office and chamber addresses.
+
+Add available working locations and court jurisdictions.
+
+Set availability information.
+
+Manage enquiries.
+
+Manage client communications.
+
+Upload and manage case-related documents.
+
+Manage professional account settings.
+
+C. Agent
+Register and create an agent profile.
+
+Submit client requirements.
+
+Search relevant advocates where legally permitted.
+
+Manage authorized client enquiries.
+
+Track enquiry status.
+
+Manage communication with clients.
+
+Access an agent dashboard.
+
+Do not permit unauthorized referral fees, solicitation or commission arrangements.
+
+D. Super Admin
+Manage all user accounts.
+
+Verify advocate enrollment details.
+
+Approve or reject submitted documents.
+
+Manage agent accounts.
+
+Manage complaints.
+
+Manage platform configurations.
+
+Monitor suspicious activities.
+
+Generate reports.
+
+Manage roles and permissions.
+
+Maintain audit logs.
+
+Manage legal compliance settings.
+
+3. Advocate Professional Profile
+Create a comprehensive advocate profile containing:
+
+Full name.
+
+Professional photograph, only where legally permitted.
+
+Enrollment number.
+
+Enrollment date.
+
+State Bar Council.
+
+Bar Association membership.
+
+Educational qualifications.
+
+Professional qualifications.
+
+Areas of practice.
+
+Office address.
+
+Chamber address.
+
+City, district and state.
+
+Court jurisdiction.
+
+Languages known.
+
+Professional contact information.
+
+Verification status.
+
+Available working locations.
+
+Profile update date.
+
+Separate internal verification information from publicly displayed information.
+
+All publicly visible profile fields must be configurable according to applicable Bar Council rules.
+
+4. Location-Based Advocate Discovery
+Implement GPS-based location discovery.
+
+Requirements:
+
+Request location permission from users.
+
+Identify the user's current location.
+
+Display nearby advocates based on authorized location information.
+
+Calculate distance in kilometres.
+
+Provide location-based filtering.
+
+Support city, district, state and PIN code searches.
+
+Integrate Google Maps.
+
+Display map markers for permitted advocate office locations.
+
+Allow users to search using a manually entered location.
+
+Provide location permission and privacy settings.
+
+Distance calculation must use actual geographic coordinates, not estimated city names.
+
+5. Search and Filtering System
+Develop a powerful search system.
+
+Search parameters:
+
+Advocate name.
+
+Enrollment information.
+
+City.
+
+District.
+
+State.
+
+PIN code.
+
+Court jurisdiction.
+
+Areas of practice.
+
+Languages.
+
+Office location.
+
+Provide sorting and filtering only where legally and professionally permissible.
+
+6. Freelance Marketplace-Inspired Workflow
+Design a configurable service-request workflow inspired by freelance platforms.
+
+Possible workflow:
+
+Client submits a legal enquiry.
+
+Client provides a description of the legal matter.
+
+Client uploads relevant documents.
+
+Platform processes the request.
+
+Eligible advocates may be identified through an approved matching mechanism.
+
+Advocate receives an authorized enquiry.
+
+Advocate responds to the enquiry.
+
+Client and advocate communicate.
+
+Engagement terms are discussed directly.
+
+Assignment status is updated.
+
+Documents are exchanged securely.
+
+Assignment is marked completed or closed.
+
+Keep bidding, paid ranking, public reviews, lead selling and commercial referral functions disabled unless specifically approved by legal counsel.
+
+7. Communication System
+Implement:
+
+Secure in-app messaging.
+
+Text messages.
+
+Document attachments.
+
+PDF sharing.
+
+Image sharing.
+
+Message timestamps.
+
+Read receipts.
+
+Push notifications.
+
+Conversation history.
+
+Report and block functionality.
+
+Protect confidential client information and advocate-client communications.
+
+8. Dashboard System
+Create separate dashboards.
+
+Client Dashboard:
+
+My profile.
+
+My enquiries.
+
+My engagements.
+
+Messages.
+
+Documents.
+
+Notifications.
+
+Settings.
+
+Advocate Dashboard:
+
+Professional profile.
+
+Verification status.
+
+Incoming enquiries.
+
+Active engagements.
+
+Documents.
+
+Messages.
+
+Availability.
+
+Settings.
+
+Agent Dashboard:
+
+Agent profile.
+
+Client enquiries.
+
+Enquiry tracking.
+
+Authorized activities.
+
+Notifications.
+
+Admin Dashboard:
+
+Total users.
+
+Registered advocates.
+
+Pending verifications.
+
+Active accounts.
+
+Complaints.
+
+Platform activity.
+
+Reports.
+
+System settings.
+
+9. Technical Requirements
+Recommended technology:
+
+Android:
+
+Kotlin.
+
+Jetpack Compose.
+
+Material 3.
+
+MVVM architecture.
+
+Retrofit.
+
+Kotlin Coroutines.
+
+Firebase Cloud Messaging.
+
+Backend:
+
+Java Spring Boot or Node.js.
+
+REST API.
+
+PostgreSQL.
+
+PostGIS for geographic search.
+
+Secure file storage.
+
+JWT authentication.
+
+Admin Panel:
+
+React.js.
+
+Responsive web interface.
+
+Role-based access control.
+
+Integrations:
+
+Google Maps SDK.
+
+GPS location services.
+
+SMS OTP provider.
+
+Push notifications.
+
+Approved payment gateway, if applicable.
+
+10. Security Requirements
+Secure authentication.
+
+Password hashing.
+
+OTP verification.
+
+Role-based permissions.
+
+API authentication.
+
+Encrypted communication.
+
+Secure document storage.
+
+Database access controls.
+
+Audit logs.
+
+Rate limiting.
+
+Backup and recovery.
+
+Account deletion.
+
+Consent management.
+
+Privacy policy.
+
+Compliance with applicable Indian data protection requirements.
+
+11. Design Requirements
+Create a premium, modern, professional legal application.
+
+Design inspiration:
+
+Fiverr.
+
+Upwork.
+
+Freelancer.
+
+Modern banking applications.
+
+Design characteristics:
+
+Clean white background.
+
+Professional navy blue theme.
+
+Subtle gold accents.
+
+Material 3 components.
+
+Responsive layouts.
+
+Modern icons.
+
+Smooth navigation.
+
+Professional dashboards.
+
+Light and dark modes.
+
+Support English and Gujarati initially, with architecture ready for Hindi.
+
+12. Development Instructions
+Develop the application in separate modules.
+
+Do not generate the entire application in one response.
+
+For every module:
+
+Explain its purpose.
+
+Provide the complete implementation.
+
+Provide database tables and relationships.
+
+Provide API endpoints.
+
+Provide Android UI screens.
+
+Explain integration.
+
+Include validation.
+
+Include error handling.
+
+Include testing instructions.
+
+Ensure the module works before proceeding.
+
+Never use dummy functionality when actual backend functionality is required.
+
+Use maintainable, production-quality code.
+
+13. Important Legal Compliance
+The application will initially target India, particularly Gujarat.
+
+Before enabling advocate discovery, listing, matching, hiring, payment, advertising, ranking or agent-related functionality, obtain a professional legal review.
+
+Ensure compliance with:
+
+Advocates Act, 1961.
+
+Bar Council of India Rules.
+
+Rule 36 regarding advertising and solicitation.
+
+Applicable State Bar Council requirements.
+
+Digital Personal Data Protection requirements.
+
+Applicable IT and cybersecurity requirements.
+
+Design configurable compliance controls so prohibited features can remain disabled.
+
+14. Expected Final Deliverable
+Deliver a complete Android legal services platform with:
+
+Android application source code.
+
+Backend source code.
+
+Database schema.
+
+REST API documentation.
+
+Admin web panel.
+
+Advocate verification module.
+
+GPS-based discovery module.
+
+Secure communication module.
+
+Document management module.
+
+Testing documentation.
+
+Deployment instructions.
+
+Play Store release preparation.
+
+Start with STEP 1: Finalize the software architecture, application requirements, module structure and database design.
+
+Wait for approval before proceeding to STEP 2.
+
+6. Before we proceed to Step 2
+I need one important decision about your application's operating model.
+
+1. Where will the application operate?
+
+
+Gujarat only (initial launch)
+
+All India
+
+International
+2. Which platforms do you want?
+
+
+Android application only
+
+Android + Website + Admin Panel
+
+Android + iPhone + Website + Admin Panel
+3. What should the hiring model be?
+
+
+Advocate discovery and direct enquiries
+
+Complete freelance-style marketplace, subject to legal approval
+
+Both models, with compliance approval before activation
+4. Application language
+
+
+English
+
+Gujarati
+
+English + Gujarati
+
+English + Gujarati + Hindi
+My recommendation: Start with Gujarat, build Android + Website + Admin Panel, and support English + Gujarati. This gives you a practical foundation for later expansion across India.
+
+My Hire Advocate application requirements: Location: india. Platforms: both. Hiring model: marketplace. Languages: all. Proceed with Step 2: UI/UX design and screen-by-screen application development.
+STEP 2 – HIRE ADVOCATE: UI/UX DESIGN & SCREEN-BY-SCREEN DEVELOPMENT
+Step 2 – Design phase India-wide marketplace
+
+Your confirmed project configuration:
+
+Setting
+
+Final selection
+
+Project
+
+Hire Advocate
+
+Coverage
+
+All India
+
+Platforms
+
+Android + Website + Admin Panel
+
+Business model
+
+Freelance-style marketplace
+
+Languages
+
+English + Gujarati + Hindi
+
+Mobile technology
+
+Kotlin + Jetpack Compose
+
+Website
+
+React.js
+
+Backend
+
+Spring Boot / Node.js
+
+Database
+
+PostgreSQL + PostGIS
+
+1. Overall application design
+The application will have three different experiences for its users and one administrative experience.
+
+LawAdvisor - Seamless Tele-Advisory Platform & Virtual Legal Services with Flutter Apps, Web & Admin by hexathemesofficial
+Client application
+
+Find, enquire, engage and manage legal services.
+
+LegalKart- Lawyer App - APK Download for Android | Aptoide
+Advocate application
+
+Professional profile, enquiries and engagements.
+
+Project Management App designs, themes, templates and downloadable graphic elements on Dribbble
+Agent application
+
+Authorized client enquiries and tracking.
+
+Fonctionnement de Notre Service Juridique | IndemnisezMoi
+Admin website
+
+Complete platform administration and verification.
+
+2. Design system
+Brand identity
+
+HIRE ADVOCATE
+Legal services marketplace
+
+Color palette
+
+Navy
+#102B50
+Gold
+#D6A84B
+Background
+#F5F7FA
+White
+#FFFFFF
+Typography
+
+English: Inter
+
+Gujarati: Noto Sans Gujarati
+
+Hindi: Noto Sans Devanagari
+
+Visual style: Professional, clean, minimal, trustworthy, mobile-first, Material 3.
+
+3. Client Android application – screen-by-screen design
+The client experience is the most important part of the marketplace.
+
+Client navigation
+
+Home
+Discover
+My Work
+Messages
+Bottom navigation – persistent across client screens. Profile and settings accessible from the top-right menu.
+
+Screen 01 – Splash screen
+Elegante logo de abogado con balanzas de justicia sobre fondo azul marino en 2025 | Balanza de la justicia, Logotipos, Fondo azul marino
+Hire Advocate logo.
+
+Brand name.
+
+Loading animation.
+
+Language initialization.
+
+Authentication check.
+
+Screen 02 – Language selection
+Garbh Sanskar Guru by Hardik Upadhyay
+Languages:
+
+English
+
+ગુજરાતી
+
+हिन्दी
+
+Allow changing language anytime from settings.
+
+Screen 03 – Login and registration
+Browse thousands of Number Otp images for design inspiration | Dribbble
+Features:
+
+Mobile number.
+
+OTP verification.
+
+Email login option.
+
+Create new account.
+
+Terms and privacy consent.
+
+Screen 04 – Select account type
+Built For — Lawyers, Litigants, Clerks & Law Students | Court Click
+Three options:
+
+Client / User.
+
+Advocate.
+
+Agent.
+
+Super Admin accounts are created separately by authorized administrators.
+
+Screen 05 – Client home screen
+Lawyer Finder App UI Kit for Figma, Sketch & XD | UIworkshop
+Components:
+
+Welcome message.
+
+Current location.
+
+Search bar.
+
+Legal service categories.
+
+Nearby advocate discovery.
+
+Recently viewed profiles.
+
+My enquiries.
+
+Notifications.
+
+Language selector.
+
+Suggested home screen layout:
+
+--------------------------------
+HIRE ADVOCATE             🔔
+Good morning!
+
+📍 Your location
+   Surat, Gujarat
+
+[ Search legal professionals ]
+
+Explore Legal Services
+
+[ Civil ] [ Criminal ]
+[ Family ] [ Property ]
+[ Corporate ] [ Tax ]
+
+Discover Advocates
+[ Location and filters ]
+
+Nearby professional directory
+
+My Enquiries
+Recent Activity
+
+--------------------------------
+ Home  Discover  My Work  Messages
+--------------------------------
+Screen 06 – Search advocates
+Smart Justice – Lawyer Finder Mobile App UI Design by Lumeaf Designs on Dribbble
+Search fields:
+
+Advocate name.
+
+Location.
+
+Practice area.
+
+Court.
+
+Language.
+
+Enrollment details.
+
+Filter options:
+
+Within 5 km.
+
+Within 10 km.
+
+Within 25 km.
+
+Within 50 km.
+
+City.
+
+District.
+
+State.
+
+Distance filters apply to permitted professional office locations.
+
+Screen 07 – Advocate profile
+Lawyer App designs, themes, templates and downloadable graphic elements on Dribbble
+Profile information:
+
+Field
+
+Information
+
+Name
+
+Advocate's name
+
+Enrollment
+
+Enrollment number
+
+State Bar Council
+
+Registered council
+
+Qualification
+
+Academic qualifications
+
+Practice
+
+Permitted practice information
+
+Address
+
+Office address
+
+Location
+
+Map and distance
+
+Languages
+
+English, Hindi, Gujarati etc.
+
+Verification
+
+Verification status
+
+Buttons and actions, subject to compliance:
+
+View professional information.
+
+Submit enquiry.
+
+Contact through approved channel.
+
+Share profile link.
+
+Screen 08 – Submit legal enquiry
+AI Legal Assistant Mobile App Design by Mostafizur Rahaman on Dribbble
+Fields:
+
+Subject of legal matter.
+
+Type of legal issue.
+
+Description.
+
+State and district.
+
+Relevant court, if applicable.
+
+Opposing party conflict information (handled privately).
+
+Document attachments.
+
+Preferred communication method.
+
+Consent and declaration.
+
+Screen 09 – Enquiry tracking
+TASKME Dashboard Project 💻 by Yoga V Wijaya  on Dribbble
+Status flow:
+
+Enquiry submitted
+       ↓
+Under review
+       ↓
+Professional matching
+       ↓
+Response received
+       ↓
+Engagement discussion
+       ↓
+Engagement confirmed
+       ↓
+In progress
+       ↓
+Completed / Closed
+Screen 10 – Messaging
+Корпоративный Мессенджер Яндекс 360 для бизнеса — лучший чат для офиса и сотрудников
+Features:
+
+One-to-one messaging.
+
+PDF attachments.
+
+Image attachments.
+
+Document preview.
+
+Message timestamps.
+
+Notifications.
+
+Secure conversation access.
+
+Screen 11 – My work
+Freelance Work Hub App by Deepika Ramesh on Dribbble
+Tabs:
+
+All.
+
+Pending.
+
+Active.
+
+Completed.
+
+Closed.
+
+Screen 12 – Payments and invoices
+Payment Flow & Broadband Billing – Mobile App UI/UX by Naimul Hasan ✪‌ for Craftora on Dribbble
+Features, if approved:
+
+Engagement fee records.
+
+Payment history.
+
+Invoice downloads.
+
+Payment status.
+
+Refund tracking.
+
+Receipts.
+
+Screen 13 – Notifications
+Enquiry updates.
+
+Advocate responses.
+
+Messages.
+
+Document updates.
+
+Appointment reminders.
+
+Account verification updates.
+
+Screen 14 – Client profile and settings
+Personal information.
+
+Mobile number.
+
+Email.
+
+Preferred language.
+
+Location permissions.
+
+Privacy settings.
+
+Notification preferences.
+
+Help and support.
+
+Account deletion.
+
+4. Advocate Android application – screen-by-screen design
+The advocate side will have a more comprehensive professional dashboard.
+
+LawSphere – Smart Legal Case Management App by Md.Shazzadur Rahman on Dribbble
+Medlaw Elements - Medical Negligence Lawyers by Delibix on Dribbble
+Lawfirm - Legal Mobile App Design by Miawmiaw on Dribbble
+Screen
+
+Function
+
+A01
+
+Advocate registration
+
+A02
+
+Mobile OTP verification
+
+A03
+
+Personal information
+
+A04
+
+Enrollment details
+
+A05
+
+State Bar Council selection
+
+A06
+
+Educational qualifications
+
+A07
+
+Professional information
+
+A08
+
+Areas of practice
+
+A09
+
+Office address
+
+A10
+
+GPS location
+
+A11
+
+Document upload
+
+A12
+
+Verification status
+
+A13
+
+Advocate dashboard
+
+A14
+
+Incoming enquiries
+
+A15
+
+Enquiry details
+
+A16
+
+Client communication
+
+A17
+
+Engagement management
+
+A18
+
+Document management
+
+A19
+
+Availability calendar
+
+A20
+
+Account settings
+
+Important: Verification badges must mean only that specified credentials were checked. They must not imply a government or Bar Council endorsement.
+
+5. Agent application – screen-by-screen design
+Why
+Screen
+
+Function
+
+G01
+
+Agent registration
+
+G02
+
+Agent verification
+
+G03
+
+Agent dashboard
+
+G04
+
+Client registration
+
+G05
+
+Client enquiry submission
+
+G06
+
+Authorized advocate discovery
+
+G07
+
+Enquiry tracking
+
+G08
+
+Communication
+
+G09
+
+Activity history
+
+G10
+
+Settings
+
+Agent functionality will be subject to legal approval, particularly for lead generation, referral payments and solicitation.
+
+6. Admin website – screen-by-screen design
+LawLab - Digital Lawyer Hiring And Legal Service Marketplace by ViserLab
+The Super Admin website will have these modules:
+
+Screen
+
+Admin functionality
+
+AD01
+
+Admin login and security
+
+AD02
+
+Main dashboard
+
+AD03
+
+Client management
+
+AD04
+
+Advocate management
+
+AD05
+
+Advocate document verification
+
+AD06
+
+Agent management
+
+AD07
+
+Enquiry management
+
+AD08
+
+Engagement monitoring
+
+AD09
+
+Document and security monitoring
+
+AD10
+
+Complaint management
+
+AD11
+
+Payment records, if enabled
+
+AD12
+
+Reports and analytics
+
+AD13
+
+Language management
+
+AD14
+
+Legal compliance settings
+
+AD15
+
+Website content management
+
+AD16
+
+Roles and permissions
+
+AD17
+
+Audit logs
+
+AD18
+
+System configuration
+
+7. Website design
+The website will have two separate interfaces.
+
+⚖️ UpCounsel – Redesigning the Future of Legal Services by Dare A. for Soge Digital Hub on Dribbble
+Public website
+
+Home
+
+About
+
+Legal professional directory
+
+Search
+
+Login
+
+Registration
+
+Help
+
+Business Analytics Dashboard by Omar Faruk ✪ on Dribbble
+Admin portal
+
+Dashboard
+
+Verification
+
+Users
+
+Enquiries
+
+Reports
+
+Settings
+
+8. Important marketplace functionality
+Because you selected the freelance-style marketplace model, I recommend designing the following functions into the architecture, but keeping their activation controlled by legal compliance approval.
+
+Marketplace function
+
+Design
+
+Legal projects
+
+Client requirement posting
+
+Proposals
+
+Advocate response workflow
+
+Direct engagement
+
+Client-advocate engagement
+
+Milestones
+
+Assignment progress tracking
+
+Secure chat
+
+Private communication
+
+Document sharing
+
+Confidential file management
+
+Escrow
+
+Only if legally approved
+
+Reviews
+
+Disabled pending legal review
+
+Agent commission
+
+Disabled pending legal review
+
+Paid ranking
+
+Disabled pending legal review
+
+India-specific compliance is a development requirement, not an optional final check. BCI Rule 36 restricts direct and indirect solicitation and advertising. The permitted website information is also subject to the applicable prescribed particulars and BCI requirements. 
+
+India Code
++1
+
+The DPDP Act and Rules have a phased commencement schedule, so the backend should be designed for the applicable requirements and their effective dates rather than assuming every provision commenced simultaneously. 
+
+eGazette
++1
+
+9. Database and screen relationship
+These screens will connect to the following backend modules:
+
+Hire Advocate Platform
+Authentication
+Client Module
+Advocate Module
+Agent Module
+Admin Module
+OTP and Permissions
+Legal Enquiries
+Professional Profiles
+Verification
+Matching Engine
+Engagement Management
+Secure Chat
+Documents
+Payments if approved
+Compliance Controls
+Reports and Audit
+10. Development order after UI/UX
+We should not start coding all screens simultaneously. Develop and test each module in sequence.
+
+Priority
+
+Module
+
+Status
+
+1
+
+Branding and design system
+
+Designed
+
+2
+
+Client screens
+
+Designed
+
+3
+
+Advocate screens
+
+Designed
+
+4
+
+Agent screens
+
+Designed
+
+5
+
+Admin website screens
+
+Designed
+
+6
+
+Detailed clickable prototypes
+
+Next
+
+7
+
+Database architecture
+
+Pending
+
+8
+
+Backend development
+
+Pending
+
+9
+
+Android development
+
+Pending
+
+10
+
+Website development
+
+Pending
+
+11. STEP 2 – Final design approval
+Before moving to Step 3, choose the visual design direction.
+
+A. Application design style
+
+
+Premium professional – Navy blue + Gold
+
+Minimal modern – White + Blue
+
+Freelancer-inspired – Modern marketplace style
+B. Home screen priority
+
+
+Nearby advocates and GPS discovery first
+
+Search and legal categories first
+
+Post legal requirement first
+C. Advocate location display
+
+
+List + Map view
+
+List view only
+
+Map view only
+My recommendation: Premium professional design, GPS-based nearby advocates on the home screen, and both list and map views. This makes location discovery a central feature of Hire Advocate.
+
+Approve Hire Advocate Step 2 design. Visual style: premium. Home screen priority: location. Location display: both. Proceed to Step 3: Complete technical architecture, Android project structure, database schema, API design and development setup, one module at a time.
+STEP 3 – HIRE ADVOCATE: COMPLETE TECHNICAL ARCHITECTURE
+Step 2 approved Step 3 started
+
+Your approved design is now the official development direction.
+
+HIRE ADVOCATE
+Official technical project configuration
+
+Market: India
+
+Platforms: Android + Website + Admin Panel
+
+Design: Premium Navy Blue + Gold
+
+Home: GPS-based nearby advocate discovery
+
+Discovery: List + Map
+
+Languages: English + Gujarati + Hindi
+
+Business model: Legal-services marketplace, subject to Indian professional compliance
+
+Development approach
+We will build the project one module at a time, with working code, database integration, APIs and testing instructions.
+
+I recommend a modular monolithic architecture initially instead of microservices. It is easier to develop, deploy, secure and maintain. Individual modules can be separated into services later if the platform grows.
+
+1. Overall system architecture
+External Integrations
+Data Layer
+Backend Layer
+Application Layer
+Maps and GPS
+SMS OTP
+Push Notifications
+Payment GatewayIf legally approved
+PostgreSQL + PostGIS
+Redis Cache
+Secure File Storage
+API Gateway / REST API
+Authentication
+User Management
+Advocate Profiles
+Location Discovery
+Enquiry Management
+Messaging
+Document Management
+Compliance Engine
+Android AppKotlin + Compose
+Public WebsiteReact + TypeScript
+Admin PanelReact + TypeScript
+2. Technology stack – final recommendation
+These technologies will form the development foundation.
+
+Component
+
+Technology
+
+Purpose
+
+Android
+
+Kotlin
+
+Native Android
+
+UI
+
+Jetpack Compose
+
+Modern application screens
+
+Architecture
+
+MVVM + Clean Architecture
+
+Maintainable code
+
+Website
+
+React + TypeScript
+
+Public website
+
+Admin
+
+React + TypeScript
+
+Administration
+
+Backend
+
+Java 21 + Spring Boot
+
+Business logic and APIs
+
+Database
+
+PostgreSQL
+
+Main database
+
+Geo database
+
+PostGIS
+
+Nearby advocate searches
+
+Cache
+
+Redis
+
+Performance and temporary data
+
+Authentication
+
+JWT + OTP
+
+Secure login
+
+Realtime
+
+WebSocket
+
+Messaging
+
+File storage
+
+S3-compatible storage
+
+Documents and files
+
+Maps
+
+Google Maps Platform
+
+GPS and map display
+
+Notifications
+
+Firebase Cloud Messaging
+
+Push notifications
+
+API documentation
+
+OpenAPI / Swagger
+
+API documentation
+
+Deployment
+
+Docker
+
+Application deployment
+
+Source control
+
+Git + GitHub
+
+Code management
+
+Why this stack?
+
+Kotlin gives us a native Android experience.
+
+Spring Boot provides a structured backend for a large application.
+
+PostgreSQL + PostGIS makes geographic searching efficient.
+
+React allows us to reuse development patterns across the website and admin panel.
+
+Docker makes deployment easier.
+
+3. Backend module architecture
+The backend will contain these independent functional modules.
+
+Core platform
+
+Shared foundation
+
+Authentication · Users · Roles · Permissions · Configuration
+
+Advocate
+
+Profiles and enrollment verification
+Discovery
+
+GPS and geographic search
+Enquiries
+
+Legal service requests
+Engagements
+
+Assignments and milestones
+Communication
+
+Chat and notifications
+Documents
+
+Secure document management
+Payments
+
+Approved financial workflows
+Compliance
+
+Rules and audit controls
+Administration and reporting
+
+User management · Verification · Complaints · Reports · Audit logs
+
+4. Location discovery architecture
+This is one of the most important functions of your application.
+
+The user opens Hire Advocate and permits location access. The application retrieves coordinates and searches for eligible advocate office locations.
+
+Avvo Mobile App — Matt Ritchie
+Example:
+
+Client location: Surat, Gujarat.
+
+Search radius: 25 km.
+
+Search criteria: Relevant legal practice and court jurisdiction.
+
+Results: Eligible professional profiles and their permitted office locations.
+
+The backend will use PostGIS geographic queries.
+
+Example SQL:
+
+SELECT
+    id,
+    name,
+    ST_Distance(
+        office_location,
+        ST_SetSRID(
+            ST_MakePoint(:longitude, :latitude),
+            4326
+        )::geography
+    ) / 1000 AS distance_km
+FROM advocate_locations
+WHERE ST_DWithin(
+    office_location,
+    ST_SetSRID(
+        ST_MakePoint(:longitude, :latitude),
+        4326
+    )::geography,
+    :radius_meters
+)
+AND is_active = TRUE
+ORDER BY distance_km ASC;
+
+This query calculates the distance in kilometres and orders nearby office locations.
+
+Additional requirements:
+
+Location permission must be optional.
+
+Manual location search must be supported.
+
+Do not expose private residential addresses.
+
+Use professional office locations where publication is permitted.
+
+Do not continuously track users.
+
+Apply geographic access and privacy controls.
+
+Only eligible, verified and legally permitted profiles should appear.
+
+5. Hosting and deployment architecture
+Recommended production deployment:
+
+Users
+HTTPS / Domain
+Web Server / Load Balancer
+Android API + Spring Boot
+React Website
+React Admin
+PostgreSQL + PostGIS
+Redis
+Object Storage
+Notification Services
+Automated Backup
+Monitoring and Logs
+Recommended environments:
+
+Development – local development.
+
+Staging – testing before release.
+
+Production – actual users.
+
+Keep API secrets, database credentials and payment credentials outside source code.
+
+6. Step 3 development sequence
+We will divide the technical implementation into six modules.
+
+Module 1 – System architecture
+
+Completed
+Technology stack, backend architecture, integrations and hosting.
+
+Module 2 – Android Studio project structure
+
+Package names, folders, Kotlin files, Gradle dependencies, navigation and MVVM setup.
+
+Module 3 – Database architecture
+
+Complete PostgreSQL tables, relationships, indexes and PostGIS configuration.
+
+Module 4 – API architecture
+
+REST endpoints, request/response formats, JWT authentication and API security.
+
+Module 5 – Development environment
+
+Android Studio, JDK, SDK, backend setup, database setup and GitHub configuration.
+
+Module 6 – Initial working application
+
+Build, run and test the first Hire Advocate Android application connected to the backend.
+
+7. Initial project naming
+Setting
+
+Value
+
+Application name
+
+Hire Advocate
+
+Android package
+
+in.hireadvocate.app
+
+Backend project
+
+hire-advocate-api
+
+Website project
+
+hire-advocate-web
+
+Admin project
+
+hire-advocate-admin
+
+Database
+
+hire_advocate
+
+API base path
+
+/api/v1
+
+Default language
+
+English
+
+Supported languages
+
+English, Gujarati, Hindi
+
+ Module 1 completed.
+
+Next: Module 2 – Android Studio complete project structure.
+
+We will create the actual folder hierarchy, Gradle configuration, Kotlin packages, navigation architecture, reusable UI components and starter source code, step by step.
+
+One important development rule: marketplace hiring, paid proposals, rankings, payments and agent commissions will remain configurable and disabled until their legality is confirmed for the Indian advocate profession.
+
+As this conversation gets longer, ChatGPT may lose track of details from earlier in the chat. Upgrade for more context in every conversation.
+
+
+
+
+⋮⋮⋮⋮

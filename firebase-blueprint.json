@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account and role profile with PII isolated to the owner and admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "displayName": { "type": "string", "description": "Full display name of the user." },
+        "email": { "type": "string", "description": "Verified account email address." },
+        "phone": { "type": "string", "description": "Optional mobile number." },
+        "role": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "preferredLanguage": { "type": "string", "enum": ["EN", "GU", "HI"] },
+        "city": { "type": "string", "description": "User city." },
+        "district": { "type": "string", "description": "User district." },
+        "state": { "type": "string", "description": "User state." },
+        "agencyName": { "type": "string", "description": "Agency or firm name for Agent role." },
+        "agentLicenseNote": { "type": "string", "description": "Authorization declaration for Agent role." },
+        "consentAccepted": { "type": "boolean", "description": "DPDP and terms consent acceptance." },
+        "blockedUserIds": { "type": "array", "description": "Bounded list of blocked user UIDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "email", "role", "accountStatus", "preferredLanguage", "consentAccepted", "createdAt", "updatedAt"]
+    },
+    "AdvocateProfile": {
+      "title": "AdvocateProfile",
+      "description": "BCI Rule 36 compliant professional advocate directory listing with permitted office coordinates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "enrollmentNumber": { "type": "string" },
+        "enrollmentDate": { "type": "string" },
+        "stateBarCouncil": { "type": "string" },
+        "barAssociation": { "type": "string" },
+        "qualifications": { "type": "string" },
+        "professionalQualifications": { "type": "string" },
+        "practiceAreas": { "type": "array" },
+        "courts": { "type": "array" },
+        "languages": { "type": "array" },
+        "officeAddress": { "type": "string" },
+        "chamberAddress": { "type": "string" },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "workingLocations": { "type": "array" },
+        "availabilityStatus": { "type": "string", "enum": ["AVAILABLE", "BUSY", "IN_COURT", "UNAVAILABLE"] },
+        "workingHours": { "type": "string" },
+        "professionalContact": { "type": "string" },
+        "yearsOfPractice": { "type": "integer" },
+        "bioSummary": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "VERIFIED", "REJECTED"] },
+        "verificationNote": { "type": "string" },
+        "listedPublicly": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "enrollmentNumber", "enrollmentDate", "stateBarCouncil", "qualifications", "practiceAreas", "courts", "languages", "officeAddress", "city", "district", "state", "pinCode", "latitude", "longitude", "availabilityStatus", "verificationStatus", "listedPublicly", "createdAt", "updatedAt"]
+    },
+    "VerificationDocument": {
+      "title": "VerificationDocument",
+      "description": "Private enrollment certificate and Bar Council verification documents restricted to advocate and admins.",
+      "type": "object",
+      "properties": {
+        "advocateId": { "type": "string" },
+        "documentTitle": { "type": "string" },
+        "documentType": { "type": "string", "enum": ["ENROLLMENT_CERTIFICATE", "BAR_ID", "DEGREE_CERTIFICATE", "OTHER"] },
+        "fileName": { "type": "string" },
+        "enrollmentReference": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "reviewStatus": { "type": "string", "enum": ["SUBMITTED", "APPROVED", "REJECTED"] },
+        "reviewerNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["advocateId", "documentTitle", "documentType", "fileName", "reviewStatus", "createdAt", "updatedAt"]
+    },
+    "LegalEnquiry": {
+      "title": "LegalEnquiry",
+      "description": "Legal service request and 8-stage assignment workflow between client, optional agent, and advocate.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "subject": { "type": "string" },
+        "practiceArea": { "type": "string" },
+        "description": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "courtName": { "type": "string" },
+        "conflictParty": { "type": "string" },
+        "preferredChannel": { "type": "string", "enum": ["IN_APP_CHAT", "OFFICE_VISIT", "PHONE_SCHEDULE"] },
+        "attachmentNames": { "type": "array" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "MATCHING", "RESPONSE_RECEIVED", "DISCUSSION", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CLOSED"] },
+        "advocateResponse": { "type": "string" },
+        "milestoneSummary": { "type": "string" },
+        "feeEstimateInr": { "type": "integer" },
+        "consentDeclared": { "type": "boolean" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "clientName", "advocateId", "advocateName", "subject", "practiceArea", "description", "state", "district", "preferredChannel", "status", "consentDeclared", "participantUids", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Confidential 1-to-1 legal message inside an enquiry conversation.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "body": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentType": { "type": "string", "enum": ["NONE", "PDF", "IMAGE", "DOC"] },
+        "readByRecipient": { "type": "boolean" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "senderId", "senderName", "senderRole", "body", "attachmentType", "readByRecipient", "participantUids", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Approved engagement fee record, invoice reference, and payment issue dispute tracking.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "DISPUTED", "REFUND_REQUESTED", "REFUNDED", "RESOLVED"] },
+        "paymentReference": { "type": "string" },
+        "issueNote": { "type": "string" },
+        "adminResolutionNote": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "clientId", "clientName", "advocateId", "advocateName", "invoiceNumber", "amountInr", "description", "status", "participantUids", "createdAt", "updatedAt"]
+    },
+    "ComplaintRecord": {
+      "title": "ComplaintRecord",
+      "description": "User complaint, conduct report, or safety escalation managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "category": { "type": "string", "enum": ["PAYMENT_ISSUE", "CONDUCT", "SOLICITATION_BCI", "FRAUD_SUSPICIOUS", "TECHNICAL", "OTHER"] },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "targetUserId", "targetName", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational and security activity log for Super Admin oversight.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "action": { "type": "string" },
+        "category": { "type": "string", "enum": ["AUTH", "USER", "VERIFICATION", "ENQUIRY", "PAYMENT", "COMPLIANCE", "SECURITY", "COMPLAINT"] },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "HIGH"] },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "actorRole", "action", "category", "severity", "details", "createdAt"]
+    },
+    "PlatformComplianceConfig": {
+      "title": "PlatformComplianceConfig",
+      "description": "Admin-controlled BCI Rule 36 and DPDP feature toggles.",
+      "type": "object",
+      "properties": {
+        "marketplaceProposalsEnabled": { "type": "boolean" },
+        "paymentsModuleEnabled": { "type": "boolean" },
+        "paidRankingEnabled": { "type": "boolean" },
+        "publicRatingsEnabled": { "type": "boolean" },
+        "agentCommissionEnabled": { "type": "boolean" },
+        "advocatePhotosPublic": { "type": "boolean" },
+        "complianceNotice": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["marketplaceProposalsEnabled", "paymentsModuleEnabled", "paidRankingEnabled", "publicRatingsEnabled", "agentCommissionEnabled", "advocatePhotosPublic", "updatedBy", "updatedAt"]
+    },
+    "AdminRoleDoc": {
+      "title": "AdminRoleDoc",
+      "description": "Authorized Super Admin registry entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles isolated per user UID and accessible to admins."
+    },
+    "/advocates/{advocateId}": {
+      "schema": { "$ref": "#/entities/AdvocateProfile" },
+      "description": "Professional advocate profiles with permitted office coordinates and verification status."
+    },
+    "/advocates/{advocateId}/verification_docs/{docId}": {
+      "schema": { "$ref": "#/entities/VerificationDocument" },
+      "description": "Private enrollment certificates and verification documents for admin review."
+    },
+    "/enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/LegalEnquiry" },
+      "description": "Legal service requests and 8-stage assignments scoped to participantUids."
+    },
+    "/enquiries/{enquiryId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Confidential 1-to-1 legal messages scoped to enquiry participants."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Engagement fee records, invoices, and payment issue disputes."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/ComplaintRecord" },
+      "description": "User complaints and conduct reports routed to Super Admin."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational and security activity logs readable exclusively by Super Admin."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformComplianceConfig" },
+      "description": "Platform BCI Rule 36 compliance configuration document."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRoleDoc" },
+      "description": "Authorized Super Admin registry."
+    }
+  }
+}

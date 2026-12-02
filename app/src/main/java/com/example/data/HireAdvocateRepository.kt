@@ -1,0 +1,1116 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
+import com.example.core.OperationType
+import com.example.core.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+class HireAdvocateRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        val uid = auth.currentUser?.uid
+        check(!uid.isNullOrBlank()) { "User must be signed in with Google before accessing Firestore." }
+        return uid
+    }
+
+    private fun currentUserEmail(): String = auth.currentUser?.email ?: "unknown@user"
+
+    private fun sanitizeMap(raw: Map<String, Any?>): Map<String, Any> {
+        val result = LinkedHashMap<String, Any>()
+        for ((key, value) in raw) {
+            if (value != null) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    private fun <T> Flow<T>.logFirestoreErrors(
+        expectedUid: String,
+        operationType: OperationType,
+        path: String
+    ): Flow<T> = catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+        throw error
+    }
+
+    // ==================== ADMIN CHECK ====================
+
+    suspend fun checkIsAdmin(uid: String): Boolean {
+        val user = auth.currentUser ?: return false
+        if (user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified) {
+            return true
+        }
+        return try {
+            val snap = db.collection("admins").document(uid).get().await()
+            snap.exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ==================== AUDIT LOGGING ====================
+
+    suspend fun recordAuditLog(
+        actorRole: String,
+        action: String,
+        category: String,
+        severity: String = "INFO",
+        targetId: String? = null,
+        details: String
+    ): Result<Unit> {
+        val logId = "log_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val path = "audit_logs/$logId"
+        return try {
+            val uid = requireUserId()
+            val payload = sanitizeMap(
+                mapOf(
+                    "actorId" to uid,
+                    "actorEmail" to currentUserEmail().take(150),
+                    "actorRole" to actorRole,
+                    "action" to action.take(120),
+                    "category" to category,
+                    "severity" to severity,
+                    "targetId" to targetId?.take(128),
+                    "details" to details.take(600),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("audit_logs").document(logId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== USER PROFILE ====================
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user profile stream." }
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    suspend fun createUserProfile(
+        displayName: String,
+        email: String,
+        phone: String?,
+        role: UserRole,
+        preferredLanguage: String,
+        city: String?,
+        district: String?,
+        state: String?,
+        agencyName: String? = null,
+        agentLicenseNote: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanName = displayName.trim().ifBlank { "Hire Advocate User" }.take(100)
+            val cleanEmail = email.trim().ifBlank { currentUserEmail() }.take(150)
+            val payload = sanitizeMap(
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to cleanName,
+                    "email" to cleanEmail,
+                    "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                    "role" to role.wireValue,
+                    "accountStatus" to "ACTIVE",
+                    "preferredLanguage" to preferredLanguage,
+                    "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "agencyName" to agencyName?.trim()?.takeIf { it.isNotBlank() }?.take(120),
+                    "agentLicenseNote" to agentLicenseNote?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                    "consentAccepted" to true,
+                    "blockedUserIds" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("users").document(uid).set(payload).await()
+            recordAuditLog(
+                actorRole = role.wireValue,
+                action = "USER_PROFILE_CREATED",
+                category = "AUTH",
+                targetId = uid,
+                details = "Registered as ${role.wireValue} ($cleanName)"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserProfile(
+        displayName: String? = null,
+        phone: String? = null,
+        role: UserRole? = null,
+        preferredLanguage: String? = null,
+        city: String? = null,
+        district: String? = null,
+        state: String? = null,
+        agencyName: String? = null,
+        agentLicenseNote: String? = null,
+        blockedUserIds: List<String>? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val updates = LinkedHashMap<String, Any>()
+            displayName?.trim()?.takeIf { it.isNotBlank() }?.let { updates["displayName"] = it.take(100) }
+            phone?.trim()?.let { updates["phone"] = it.take(25) }
+            role?.let { updates["role"] = it.wireValue }
+            preferredLanguage?.let { updates["preferredLanguage"] = it }
+            city?.trim()?.let { updates["city"] = it.take(80) }
+            district?.trim()?.let { updates["district"] = it.take(80) }
+            state?.trim()?.let { updates["state"] = it.take(80) }
+            agencyName?.trim()?.let { updates["agencyName"] = it.take(120) }
+            agentLicenseNote?.trim()?.let { updates["agentLicenseNote"] = it.take(300) }
+            blockedUserIds?.let { updates["blockedUserIds"] = it.take(100) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnAccountData(): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "ACCOUNT_DELETION_REQUESTED",
+                category = "SECURITY",
+                severity = "WARNING",
+                targetId = uid,
+                details = "User initiated DPDP account deletion"
+            )
+            db.collection("users").document(uid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    // ==================== ADVOCATE DIRECTORY & PROFILE ====================
+
+    fun observePublicAdvocates(): Flow<List<AdvocateProfile>> = flow {
+        val uid = requireUserId()
+        val path = "advocates"
+        emitAll(
+            db.collection("advocates")
+                .whereEqualTo("listedPublicly", true)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdvocateProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMyAdvocateProfile(userId: String): Flow<AdvocateProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user advocate profile observation." }
+        val path = "advocates/$userId"
+        emitAll(
+            db.collection("advocates").document(userId)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AdvocateProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    suspend fun saveAdvocateProfile(
+        advocateId: String,
+        profile: AdvocateProfile,
+        isExisting: Boolean,
+        isAdminAction: Boolean = false
+    ): Result<Unit> {
+        val path = "advocates/$advocateId"
+        return try {
+            val uid = requireUserId()
+            require(profile.fullName.trim().length >= 2) { "Advocate full name is required." }
+            require(profile.enrollmentNumber.trim().length >= 3) { "Enrollment number is required." }
+            require(profile.practiceAreas.isNotEmpty()) { "Select at least one practice area." }
+            require(profile.courts.isNotEmpty()) { "Select at least one court jurisdiction." }
+            require(profile.languages.isNotEmpty()) { "Select at least one language." }
+            require(profile.officeAddress.trim().length >= 4) { "Office address is required." }
+
+            if (isExisting) {
+                val updates = LinkedHashMap<String, Any>()
+                updates["fullName"] = profile.fullName.trim().take(120)
+                updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)
+                updates["enrollmentDate"] = profile.enrollmentDate.trim().ifBlank { "2020-01-01" }.take(30)
+                updates["stateBarCouncil"] = profile.stateBarCouncil.trim().take(120)
+                profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.let { updates["barAssociation"] = it.take(140) }
+                updates["qualifications"] = profile.qualifications.trim().ifBlank { "LL.B." }.take(180)
+                profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.let { updates["professionalQualifications"] = it.take(200) }
+                updates["practiceAreas"] = profile.practiceAreas.take(12)
+                updates["courts"] = profile.courts.take(12)
+                updates["languages"] = profile.languages.take(10)
+                updates["officeAddress"] = profile.officeAddress.trim().take(300)
+                profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.let { updates["chamberAddress"] = it.take(250) }
+                updates["city"] = profile.city.trim().take(80)
+                updates["district"] = profile.district.trim().ifBlank { profile.city.trim() }.take(80)
+                updates["state"] = profile.state.trim().take(80)
+                updates["pinCode"] = profile.pinCode.trim().ifBlank { "395001" }.take(12)
+                updates["latitude"] = profile.latitude.coerceIn(-90.0, 90.0)
+                updates["longitude"] = profile.longitude.coerceIn(-180.0, 180.0)
+                updates["workingLocations"] = profile.workingLocations.take(15)
+                updates["availabilityStatus"] = profile.availabilityStatus
+                profile.workingHours?.trim()?.takeIf { it.isNotBlank() }?.let { updates["workingHours"] = it.take(120) }
+                profile.professionalContact?.trim()?.takeIf { it.isNotBlank() }?.let { updates["professionalContact"] = it.take(100) }
+                updates["yearsOfPractice"] = profile.yearsOfPractice.coerceIn(0L, 70L)
+                profile.bioSummary?.trim()?.takeIf { it.isNotBlank() }?.let { updates["bioSummary"] = it.take(800) }
+                updates["listedPublicly"] = profile.listedPublicly
+                if (isAdminAction) {
+                    updates["verificationStatus"] = profile.verificationStatus
+                    profile.verificationNote?.trim()?.let { updates["verificationNote"] = it.take(400) }
+                }
+                updates["updatedAt"] = FieldValue.serverTimestamp()
+                db.collection("advocates").document(advocateId).update(updates).await()
+            } else {
+                val verification = if (isAdminAction) profile.verificationStatus else "PENDING"
+                val ownerUid = if (isAdminAction) advocateId else uid
+                val payload = sanitizeMap(
+                    mapOf(
+                        "userId" to ownerUid,
+                        "fullName" to profile.fullName.trim().take(120),
+                        "enrollmentNumber" to profile.enrollmentNumber.trim().take(60),
+                        "enrollmentDate" to profile.enrollmentDate.trim().ifBlank { "2020-01-01" }.take(30),
+                        "stateBarCouncil" to profile.stateBarCouncil.trim().take(120),
+                        "barAssociation" to profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.take(140),
+                        "qualifications" to profile.qualifications.trim().ifBlank { "LL.B." }.take(180),
+                        "professionalQualifications" to profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                        "practiceAreas" to profile.practiceAreas.take(12),
+                        "courts" to profile.courts.take(12),
+                        "languages" to profile.languages.take(10),
+                        "officeAddress" to profile.officeAddress.trim().take(300),
+                        "chamberAddress" to profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.take(250),
+                        "city" to profile.city.trim().take(80),
+                        "district" to profile.district.trim().ifBlank { profile.city.trim() }.take(80),
+                        "state" to profile.state.trim().take(80),
+                        "pinCode" to profile.pinCode.trim().ifBlank { "395001" }.take(12),
+                        "latitude" to profile.latitude.coerceIn(-90.0, 90.0),
+                        "longitude" to profile.longitude.coerceIn(-180.0, 180.0),
+                        "workingLocations" to profile.workingLocations.take(15),
+                        "availabilityStatus" to profile.availabilityStatus,
+                        "workingHours" to profile.workingHours?.trim()?.takeIf { it.isNotBlank() }?.take(120),
+                        "professionalContact" to profile.professionalContact?.trim()?.takeIf { it.isNotBlank() }?.take(100),
+                        "yearsOfPractice" to profile.yearsOfPractice.coerceIn(0L, 70L),
+                        "bioSummary" to profile.bioSummary?.trim()?.takeIf { it.isNotBlank() }?.take(800),
+                        "verificationStatus" to verification,
+                        "verificationNote" to profile.verificationNote?.trim()?.takeIf { it.isNotBlank() }?.take(400),
+                        "listedPublicly" to profile.listedPublicly,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                db.collection("advocates").document(advocateId).set(payload).await()
+            }
+
+            recordAuditLog(
+                actorRole = if (isAdminAction) "ADMIN" else "ADVOCATE",
+                action = if (isExisting) "ADVOCATE_PROFILE_UPDATED" else "ADVOCATE_PROFILE_CREATED",
+                category = "VERIFICATION",
+                targetId = advocateId,
+                details = "Saved advocate profile for ${profile.fullName} (${profile.enrollmentNumber})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isExisting) OperationType.UPDATE else OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAdvocateAvailability(advocateId: String, status: String, workingHours: String?): Result<Unit> {
+        val path = "advocates/$advocateId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["availabilityStatus"] = status
+            workingHours?.trim()?.takeIf { it.isNotBlank() }?.let { updates["workingHours"] = it.take(120) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("advocates").document(advocateId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== VERIFICATION DOCUMENTS ====================
+
+    fun observeVerificationDocs(advocateId: String): Flow<List<VerificationDocument>> = flow {
+        val uid = requireUserId()
+        val path = "advocates/$advocateId/verification_docs"
+        emitAll(
+            db.collection("advocates").document(advocateId).collection("verification_docs")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(VerificationDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitVerificationDoc(
+        advocateId: String,
+        title: String,
+        docType: String,
+        fileName: String,
+        enrollmentReference: String?
+    ): Result<Unit> {
+        val docId = "vdoc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "advocates/$advocateId/verification_docs/$docId"
+        return try {
+            requireUserId()
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to advocateId,
+                    "documentTitle" to title.trim().take(140),
+                    "documentType" to docType,
+                    "fileName" to fileName.trim().take(200),
+                    "enrollmentReference" to enrollmentReference?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "mimeType" to "application/pdf",
+                    "reviewStatus" to "SUBMITTED",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("advocates").document(advocateId)
+                .collection("verification_docs").document(docId)
+                .set(payload).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "VERIFICATION_DOC_SUBMITTED",
+                category = "VERIFICATION",
+                targetId = advocateId,
+                details = "Uploaded $docType ($fileName) for Bar enrollment check"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== LEGAL ENQUIRIES ====================
+
+    fun observeMyEnquiries(userId: String): Flow<List<LegalEnquiry>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user enquiries stream." }
+        val path = "enquiries"
+        emitAll(
+            db.collection("enquiries")
+                .whereArrayContains("participantUids", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(LegalEnquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitLegalEnquiry(
+        clientId: String,
+        clientName: String,
+        advocate: AdvocateProfile,
+        agentId: String? = null,
+        agentName: String? = null,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String?,
+        conflictParty: String?,
+        preferredChannel: String,
+        attachmentNames: List<String>
+    ): Result<String> {
+        val enquiryId = "enq_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val path = "enquiries/$enquiryId"
+        return try {
+            val uid = requireUserId()
+            require(subject.trim().length >= 3) { "Please enter a clear legal matter subject (min 3 chars)." }
+            require(description.trim().length >= 10) { "Please describe your legal matter (min 10 chars)." }
+            val participants = linkedSetOf(clientId, advocate.id)
+            if (!agentId.isNullOrBlank()) participants.add(agentId)
+            val payload = sanitizeMap(
+                mapOf(
+                    "clientId" to clientId,
+                    "clientName" to clientName.trim().take(120),
+                    "advocateId" to advocate.id,
+                    "advocateName" to advocate.fullName.trim().take(120),
+                    "agentId" to agentId?.takeIf { it.isNotBlank() },
+                    "agentName" to agentName?.trim()?.takeIf { it.isNotBlank() }?.take(120),
+                    "subject" to subject.trim().take(180),
+                    "practiceArea" to practiceArea.trim().take(80),
+                    "description" to description.trim().take(2500),
+                    "state" to state.trim().ifBlank { advocate.state }.take(80),
+                    "district" to district.trim().ifBlank { advocate.district }.take(80),
+                    "courtName" to courtName?.trim()?.takeIf { it.isNotBlank() }?.take(150),
+                    "conflictParty" to conflictParty?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                    "preferredChannel" to preferredChannel,
+                    "attachmentNames" to attachmentNames.take(10),
+                    "status" to "SUBMITTED",
+                    "consentDeclared" to true,
+                    "participantUids" to participants.toList(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("enquiries").document(enquiryId).set(payload).await()
+            recordAuditLog(
+                actorRole = if (agentId == uid) "AGENT" else "CLIENT",
+                action = "LEGAL_ENQUIRY_SUBMITTED",
+                category = "ENQUIRY",
+                targetId = enquiryId,
+                details = "Submitted $practiceArea enquiry to ${advocate.fullName}"
+            )
+            Result.success(enquiryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun advocateUpdateEnquiry(
+        enquiryId: String,
+        newStatus: EnquiryStatus,
+        responseText: String?,
+        milestoneSummary: String?,
+        feeEstimateInr: Long?
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = newStatus.wireValue
+            responseText?.trim()?.takeIf { it.isNotBlank() }?.let { updates["advocateResponse"] = it.take(1500) }
+            milestoneSummary?.trim()?.takeIf { it.isNotBlank() }?.let { updates["milestoneSummary"] = it.take(800) }
+            feeEstimateInr?.takeIf { it >= 0L }?.let { updates["feeEstimateInr"] = it.coerceAtMost(50000000L) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "ENQUIRY_STAGE_UPDATED",
+                category = "ENQUIRY",
+                targetId = enquiryId,
+                details = "Moved enquiry to ${newStatus.label}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clientUpdateEnquiryStatus(
+        enquiryId: String,
+        newStatus: EnquiryStatus,
+        attachmentNames: List<String>? = null
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = newStatus.wireValue
+            attachmentNames?.let { updates["attachmentNames"] = it.take(10) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId).update(updates).await()
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "CLIENT_ENQUIRY_STATUS_UPDATED",
+                category = "ENQUIRY",
+                targetId = enquiryId,
+                details = "Client updated enquiry status to ${newStatus.label}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== SECURE MESSAGING ====================
+
+    fun observeMessages(enquiryId: String, userId: String, isAdmin: Boolean): Flow<List<ChatMessage>> = flow {
+        val uid = requireUserId()
+        val path = "enquiries/$enquiryId/messages"
+        val query = if (isAdmin) {
+            db.collection("enquiries").document(enquiryId).collection("messages")
+        } else {
+            db.collection("enquiries").document(enquiryId).collection("messages")
+                .whereArrayContains("participantUids", userId)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun sendChatMessage(
+        enquiry: LegalEnquiry,
+        senderName: String,
+        senderRole: String,
+        body: String,
+        attachmentName: String? = null,
+        attachmentType: String = "NONE"
+    ): Result<Unit> {
+        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val path = "enquiries/${enquiry.id}/messages/$msgId"
+        return try {
+            val uid = requireUserId()
+            require(body.trim().isNotEmpty()) { "Message cannot be empty." }
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "senderId" to uid,
+                    "senderName" to senderName.trim().ifBlank { "Participant" }.take(120),
+                    "senderRole" to senderRole,
+                    "body" to body.trim().take(2000),
+                    "attachmentName" to attachmentName?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                    "attachmentType" to attachmentType,
+                    "readByRecipient" to false,
+                    "participantUids" to enquiry.participantUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("enquiries").document(enquiry.id)
+                .collection("messages").document(msgId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markMessageRead(enquiryId: String, messageId: String): Result<Unit> {
+        val path = "enquiries/$enquiryId/messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("enquiries").document(enquiryId)
+                .collection("messages").document(messageId)
+                .update(mapOf("readByRecipient" to true))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== PAYMENTS & INVOICES ====================
+
+    fun observeMyPayments(userId: String): Flow<List<PaymentRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user payments stream." }
+        val path = "payments"
+        emitAll(
+            db.collection("payments")
+                .whereArrayContains("participantUids", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun createPaymentRecord(
+        enquiry: LegalEnquiry,
+        amountInr: Long,
+        description: String,
+        actorRole: String
+    ): Result<Unit> {
+        val paymentId = "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payments/$paymentId"
+        return try {
+            requireUserId()
+            require(amountInr in 1L..50000000L) { "Fee amount must be between ₹1 and ₹5,00,00,000." }
+            require(description.trim().length >= 3) { "Invoice description is required." }
+            val invNum = "INV-${(100000..999999).random()}"
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "clientId" to enquiry.clientId,
+                    "clientName" to enquiry.clientName,
+                    "advocateId" to enquiry.advocateId,
+                    "advocateName" to enquiry.advocateName,
+                    "invoiceNumber" to invNum,
+                    "amountInr" to amountInr,
+                    "description" to description.trim().take(500),
+                    "status" to "PENDING",
+                    "participantUids" to enquiry.participantUids,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payments").document(paymentId).set(payload).await()
+            recordAuditLog(
+                actorRole = actorRole,
+                action = "FEE_INVOICE_CREATED",
+                category = "PAYMENT",
+                targetId = paymentId,
+                details = "Created $invNum for ₹$amountInr (${enquiry.subject.take(60)})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clientUpdatePayment(
+        paymentId: String,
+        newStatus: PaymentStatus,
+        paymentReference: String? = null,
+        issueNote: String? = null
+    ): Result<Unit> {
+        val path = "payments/$paymentId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = newStatus.wireValue
+            paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
+            issueNote?.trim()?.takeIf { it.isNotBlank() }?.let { updates["issueNote"] = it.take(600) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("payments").document(paymentId).update(updates).await()
+            val sev = if (newStatus == PaymentStatus.DISPUTED || newStatus == PaymentStatus.REFUND_REQUESTED) "WARNING" else "INFO"
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "PAYMENT_${newStatus.wireValue}",
+                category = "PAYMENT",
+                severity = sev,
+                targetId = paymentId,
+                details = issueNote?.take(200) ?: "Client updated payment status to ${newStatus.label}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== COMPLAINTS & REPORTS ====================
+
+    fun observeMyComplaints(userId: String): Flow<List<ComplaintRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user complaints stream." }
+        val path = "complaints"
+        emitAll(
+            db.collection("complaints")
+                .whereEqualTo("reporterId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ComplaintRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun fileComplaint(
+        reporterName: String,
+        reporterRole: String,
+        targetUserId: String,
+        targetName: String,
+        category: String,
+        description: String
+    ): Result<Unit> {
+        val complaintId = "cmp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "complaints/$complaintId"
+        return try {
+            val uid = requireUserId()
+            require(description.trim().length >= 5) { "Please provide details of the issue (min 5 chars)." }
+            val payload = sanitizeMap(
+                mapOf(
+                    "reporterId" to uid,
+                    "reporterName" to reporterName.trim().ifBlank { "User" }.take(120),
+                    "targetUserId" to targetUserId.trim().ifBlank { "platform" }.take(128),
+                    "targetName" to targetName.trim().ifBlank { "Platform / Account" }.take(120),
+                    "category" to category,
+                    "description" to description.trim().take(2000),
+                    "status" to "OPEN",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("complaints").document(complaintId).set(payload).await()
+            recordAuditLog(
+                actorRole = reporterRole,
+                action = "COMPLAINT_FILED",
+                category = "COMPLAINT",
+                severity = if (category == "FRAUD_SUSPICIOUS" || category == "SOLICITATION_BCI") "HIGH" else "WARNING",
+                targetId = complaintId,
+                details = "Filed $category complaint regarding $targetName"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== PLATFORM COMPLIANCE CONFIG ====================
+
+    fun observeComplianceConfig(): Flow<PlatformComplianceConfig> = flow {
+        val uid = requireUserId()
+        val path = "platform_config/compliance"
+        emitAll(
+            db.collection("platform_config").document("compliance")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PlatformComplianceConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: PlatformComplianceConfig()
+                    } else {
+                        PlatformComplianceConfig()
+                    }
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    // ==================== SUPER ADMIN OPERATIONS ====================
+
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("users")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "users")
+        )
+    }
+
+    fun observeAllAdvocatesForAdmin(): Flow<List<AdvocateProfile>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("advocates")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdvocateProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "advocates")
+        )
+    }
+
+    fun observeAllEnquiriesForAdmin(): Flow<List<LegalEnquiry>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("enquiries")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(LegalEnquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "enquiries")
+        )
+    }
+
+    fun observeAllPaymentsForAdmin(): Flow<List<PaymentRecord>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("payments")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "payments")
+        )
+    }
+
+    fun observeAllComplaintsForAdmin(): Flow<List<ComplaintRecord>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("complaints")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ComplaintRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "complaints")
+        )
+    }
+
+    fun observeAuditLogsForAdmin(): Flow<List<AuditLog>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("audit_logs")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "audit_logs")
+        )
+    }
+
+    suspend fun adminUpdateUserStatus(targetUserId: String, newStatus: String, userName: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "accountStatus" to newStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_USER_${newStatus}",
+                category = "USER",
+                severity = if (newStatus == "SUSPENDED") "WARNING" else "INFO",
+                targetId = targetUserId,
+                details = "Super Admin set account status of $userName to $newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminVerifyAdvocate(
+        advocateId: String,
+        advocateName: String,
+        newStatus: VerificationStatus,
+        note: String
+    ): Result<Unit> {
+        val path = "advocates/$advocateId"
+        return try {
+            requireUserId()
+            db.collection("advocates").document(advocateId).update(
+                mapOf(
+                    "verificationStatus" to newStatus.wireValue,
+                    "verificationNote" to note.trim().take(400),
+                    "listedPublicly" to (newStatus != VerificationStatus.REJECTED),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADVOCATE_${newStatus.wireValue}",
+                category = "VERIFICATION",
+                severity = if (newStatus == VerificationStatus.REJECTED) "WARNING" else "INFO",
+                targetId = advocateId,
+                details = "Super Admin marked $advocateName as ${newStatus.label}: ${note.take(180)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminResolvePayment(
+        paymentId: String,
+        newStatus: PaymentStatus,
+        resolutionNote: String
+    ): Result<Unit> {
+        val path = "payments/$paymentId"
+        return try {
+            requireUserId()
+            db.collection("payments").document(paymentId).update(
+                mapOf(
+                    "status" to newStatus.wireValue,
+                    "adminResolutionNote" to resolutionNote.trim().take(600),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "PAYMENT_ISSUE_${newStatus.wireValue}",
+                category = "PAYMENT",
+                severity = "INFO",
+                targetId = paymentId,
+                details = "Admin updated payment $paymentId to ${newStatus.label}: ${resolutionNote.take(180)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateComplaint(
+        complaintId: String,
+        newStatus: ComplaintStatus,
+        adminNote: String
+    ): Result<Unit> {
+        val path = "complaints/$complaintId"
+        return try {
+            requireUserId()
+            db.collection("complaints").document(complaintId).update(
+                mapOf(
+                    "status" to newStatus.wireValue,
+                    "adminNote" to adminNote.trim().take(600),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "COMPLAINT_${newStatus.wireValue}",
+                category = "COMPLAINT",
+                severity = "INFO",
+                targetId = complaintId,
+                details = "Admin updated complaint $complaintId to ${newStatus.label}: ${adminNote.take(180)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSaveComplianceConfig(config: PlatformComplianceConfig): Result<Unit> {
+        val path = "platform_config/compliance"
+        return try {
+            requireUserId()
+            val payload = sanitizeMap(
+                mapOf(
+                    "marketplaceProposalsEnabled" to config.marketplaceProposalsEnabled,
+                    "paymentsModuleEnabled" to config.paymentsModuleEnabled,
+                    "paidRankingEnabled" to config.paidRankingEnabled,
+                    "publicRatingsEnabled" to config.publicRatingsEnabled,
+                    "agentCommissionEnabled" to config.agentCommissionEnabled,
+                    "advocatePhotosPublic" to config.advocatePhotosPublic,
+                    "complianceNotice" to config.complianceNotice.trim().take(600),
+                    "updatedBy" to currentUserEmail().take(150),
+                    "createdAt" to (config.createdAt ?: FieldValue.serverTimestamp()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("platform_config").document("compliance").set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "COMPLIANCE_SETTINGS_UPDATED",
+                category = "COMPLIANCE",
+                severity = "HIGH",
+                targetId = "compliance",
+                details = "Updated BCI Rule 36 flags (payments=${config.paymentsModuleEnabled}, paidRanking=${config.paidRankingEnabled}, ratings=${config.publicRatingsEnabled})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+}

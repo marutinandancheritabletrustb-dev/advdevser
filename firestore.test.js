@@ -1,0 +1,574 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const CLIENT_UID = "client_user_001";
+const ADVOCATE_UID = "advocate_user_002";
+const AGENT_UID = "agent_user_003";
+const OTHER_UID = "other_user_004";
+const ADMIN_UID = "admin_user_999";
+const ADMIN_EMAIL = "marutinandancheritabletrustb@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(offsetMs = 5000) {
+  return new Date(Date.now() - offsetMs);
+}
+
+function makeUserPayload(uid, role = "CLIENT", overrides = {}) {
+  const now = pastDate();
+  return {
+    userId: uid,
+    displayName: "Aarav Patel",
+    email: `${uid}@example.com`,
+    phone: "+919876543210",
+    role,
+    accountStatus: "ACTIVE",
+    preferredLanguage: "EN",
+    city: "Surat",
+    district: "Surat",
+    state: "Gujarat",
+    consentAccepted: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function makeAdvocatePayload(uid, overrides = {}) {
+  const now = pastDate();
+  return {
+    userId: uid,
+    fullName: "Adv. Meera Desai",
+    enrollmentNumber: "G/1482/2016",
+    enrollmentDate: "2016-07-15",
+    stateBarCouncil: "Bar Council of Gujarat",
+    barAssociation: "Surat District Bar Association",
+    qualifications: "B.A. LL.B. (Hons.), LL.M.",
+    professionalQualifications: "Advocate-on-Record Practice",
+    practiceAreas: ["Civil", "Property", "Family"],
+    courts: ["Surat District Court", "Gujarat High Court"],
+    languages: ["English", "Gujarati", "Hindi"],
+    officeAddress: "402 Justice Chambers, Athwalines, Surat",
+    chamberAddress: "Chamber 18, District Court Complex, Surat",
+    city: "Surat",
+    district: "Surat",
+    state: "Gujarat",
+    pinCode: "395001",
+    latitude: 21.1702,
+    longitude: 72.8311,
+    workingLocations: ["Surat", "Navsari", "Bharuch"],
+    availabilityStatus: "AVAILABLE",
+    workingHours: "Mon-Sat, 10:00 AM - 6:30 PM",
+    professionalContact: "chambers@meeradesai.in",
+    yearsOfPractice: 10,
+    bioSummary: "Practising before District & Sessions Court Surat and High Court of Gujarat.",
+    verificationStatus: "PENDING",
+    listedPublicly: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function makeEnquiryPayload(overrides = {}) {
+  const now = pastDate();
+  return {
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    subject: "Property title verification for Surat plot",
+    practiceArea: "Property",
+    description: "Need legal consultation regarding ancestral land title deed verification in Athwalines, Surat.",
+    state: "Gujarat",
+    district: "Surat",
+    courtName: "Surat District Court",
+    conflictParty: "Shree Builders Pvt Ltd",
+    preferredChannel: "IN_APP_CHAT",
+    attachmentNames: ["sale_deed_scan.pdf"],
+    status: "SUBMITTED",
+    consentDeclared: true,
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+// ==================== 1. UNAUTHENTICATED ACCESS ====================
+
+test("Unauthenticated users are denied across all collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(CLIENT_UID).get());
+  await assertFails(unauthDb.collection("advocates").where("listedPublicly", "==", true).get());
+  await assertFails(unauthDb.collection("enquiries").where("participantUids", "array-contains", CLIENT_UID).get());
+  await assertFails(unauthDb.collection("payments").where("participantUids", "array-contains", CLIENT_UID).get());
+  await assertFails(unauthDb.collection("complaints").where("reporterId", "==", CLIENT_UID).get());
+  await assertFails(unauthDb.collection("audit_logs").get());
+  await assertFails(unauthDb.collection("platform_config").doc("compliance").get());
+});
+
+// ==================== 2. USER PII ISOLATION & ROLE SECURITY ====================
+
+test("Users can manage own profile but cannot escalate role, suspend self, read others, or spoof admin", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  // Valid create
+  await assertSucceeds(clientDb.collection("users").doc(CLIENT_UID).set(makeUserPayload(CLIENT_UID, "CLIENT")));
+
+  // Reject role escalation to ADMIN on create
+  await assertFails(
+    otherDb.collection("users").doc(OTHER_UID).set(makeUserPayload(OTHER_UID, "ADMIN"))
+  );
+
+  // Reject ghost field (Shadow Update Test)
+  await assertFails(
+    otherDb.collection("users").doc(OTHER_UID).set({
+      ...makeUserPayload(OTHER_UID, "CLIENT"),
+      isSuperAdmin: true,
+    })
+  );
+
+  // Reject @DocumentId 'id' in document body
+  await assertFails(
+    otherDb.collection("users").doc(OTHER_UID).set({
+      ...makeUserPayload(OTHER_UID, "CLIENT"),
+      id: OTHER_UID,
+    })
+  );
+
+  // Valid partial update of own language and phone
+  await assertSucceeds(
+    clientDb.collection("users").doc(CLIENT_UID).update({
+      preferredLanguage: "GU",
+      phone: "+919900112233",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // User cannot change own accountStatus
+  await assertFails(
+    clientDb.collection("users").doc(CLIENT_UID).update({
+      accountStatus: "SUSPENDED",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // PII Isolation: other user cannot read or list users
+  await assertFails(otherDb.collection("users").doc(CLIENT_UID).get());
+  await assertFails(otherDb.collection("users").get());
+
+  // Email spoofing test: unverified admin email is rejected
+  const spoofAdminDb = testEnv
+    .authenticatedContext("spoof_uid", { email: ADMIN_EMAIL, email_verified: false })
+    .firestore();
+  await assertFails(spoofAdminDb.collection("users").get());
+
+  // Verified bootstrapped Super Admin can list & suspend users
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertSucceeds(
+    adminDb.collection("users").doc(CLIENT_UID).update({
+      accountStatus: "SUSPENDED",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+// ==================== 3. ADVOCATE PROFILE & VERIFICATION DOCS ====================
+
+test("Advocate self-registration blocks self-verification, enforces query filter, and isolates verification docs", async () => {
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // Advocate cannot self-verify on create
+  await assertFails(
+    advDb.collection("advocates").doc(ADVOCATE_UID).set(
+      makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" })
+    )
+  );
+
+  // Valid PENDING create succeeds
+  await assertSucceeds(
+    advDb.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID))
+  );
+
+  // Advocate cannot self-verify on update
+  await assertFails(
+    advDb.collection("advocates").doc(ADVOCATE_UID).update({
+      verificationStatus: "VERIFIED",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Advocate can update own availability & workingHours
+  await assertSucceeds(
+    advDb.collection("advocates").doc(ADVOCATE_UID).update({
+      availabilityStatus: "IN_COURT",
+      workingHours: "Mon-Fri, 10:30 AM - 5:30 PM",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Client directory query with listedPublicly == true succeeds; unfiltered list fails
+  await assertSucceeds(
+    clientDb.collection("advocates").where("listedPublicly", "==", true).get()
+  );
+  await assertFails(clientDb.collection("advocates").get());
+
+  // Private verification document subcollection
+  const docNow = pastDate();
+  await assertSucceeds(
+    advDb
+      .collection("advocates")
+      .doc(ADVOCATE_UID)
+      .collection("verification_docs")
+      .doc("doc_enroll_1")
+      .set({
+        advocateId: ADVOCATE_UID,
+        documentTitle: "Bar Council of Gujarat Enrollment Certificate",
+        documentType: "ENROLLMENT_CERTIFICATE",
+        fileName: "bcg_enrollment_2016.pdf",
+        enrollmentReference: "G/1482/2016",
+        mimeType: "application/pdf",
+        reviewStatus: "SUBMITTED",
+        createdAt: docNow,
+        updatedAt: docNow,
+      })
+  );
+
+  // Client cannot read private verification documents
+  await assertFails(
+    clientDb
+      .collection("advocates")
+      .doc(ADVOCATE_UID)
+      .collection("verification_docs")
+      .get()
+  );
+
+  // Super Admin can read docs and verify advocate
+  await assertSucceeds(
+    adminDb
+      .collection("advocates")
+      .doc(ADVOCATE_UID)
+      .collection("verification_docs")
+      .get()
+  );
+  await assertSucceeds(
+    adminDb.collection("advocates").doc(ADVOCATE_UID).update({
+      verificationStatus: "VERIFIED",
+      verificationNote: "Enrollment number G/1482/2016 verified against BCG roll.",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+// ==================== 4. ENQUIRIES, WORKFLOW, TERMINAL LOCK & MESSAGES ====================
+
+test("Legal enquiries enforce participant isolation, terminal lock, and parent-gated messages", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("advocates")
+      .doc(ADVOCATE_UID)
+      .set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // Valid enquiry create
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_001").set(makeEnquiryPayload())
+  );
+
+  // Scoped list query succeeds for client & advocate; unfiltered fails
+  await assertSucceeds(
+    clientDb.collection("enquiries").where("participantUids", "array-contains", CLIENT_UID).get()
+  );
+  await assertSucceeds(
+    advDb.collection("enquiries").where("participantUids", "array-contains", ADVOCATE_UID).get()
+  );
+  await assertFails(clientDb.collection("enquiries").get());
+  await assertFails(otherDb.collection("enquiries").doc("enq_001").get());
+
+  // Advocate responds and moves status forward
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_001").update({
+      status: "RESPONSE_RECEIVED",
+      advocateResponse: "I can review the title deed and revenue records. Let us discuss via chat.",
+      milestoneSummary: "Step 1: Initial deed review",
+      feeEstimateInr: 7500,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Messaging subcollection (Parent-gated create + participant list)
+  await assertSucceeds(
+    clientDb
+      .collection("enquiries")
+      .doc("enq_001")
+      .collection("messages")
+      .doc("msg_001")
+      .set({
+        enquiryId: "enq_001",
+        senderId: CLIENT_UID,
+        senderName: "Aarav Patel",
+        senderRole: "CLIENT",
+        body: "Sharing the index-2 extract and 7/12 document.",
+        attachmentName: "extract_7_12.pdf",
+        attachmentType: "PDF",
+        readByRecipient: false,
+        participantUids: [CLIENT_UID, ADVOCATE_UID],
+        createdAt: pastDate(1500),
+      })
+  );
+
+  // Non-participant cannot send or read message
+  await assertFails(
+    otherDb
+      .collection("enquiries")
+      .doc("enq_001")
+      .collection("messages")
+      .doc("msg_002")
+      .set({
+        enquiryId: "enq_001",
+        senderId: OTHER_UID,
+        senderName: "Intruder",
+        senderRole: "CLIENT",
+        body: "Unauthorized message",
+        attachmentType: "NONE",
+        readByRecipient: false,
+        participantUids: [CLIENT_UID, ADVOCATE_UID],
+        createdAt: pastDate(1200),
+      })
+  );
+  await assertFails(
+    otherDb
+      .collection("enquiries")
+      .doc("enq_001")
+      .collection("messages")
+      .doc("msg_001")
+      .get()
+  );
+
+  // Recipient can mark readByRecipient == true
+  await assertSucceeds(
+    advDb
+      .collection("enquiries")
+      .doc("enq_001")
+      .collection("messages")
+      .doc("msg_001")
+      .update({ readByRecipient: true })
+  );
+
+  // Terminal state lock: once COMPLETED, client/advocate cannot mutate, but Admin can
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_001").update({
+      status: "COMPLETED",
+      milestoneSummary: "Title report delivered and closed.",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_001").update({
+      status: "IN_PROGRESS",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("enquiries").doc("enq_001").update({
+      status: "CLOSED",
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+// ==================== 5. PAYMENTS, COMPLAINTS, AUDIT LOGS & COMPLIANCE ====================
+
+test("Payments, complaints, immutable audit logs, and compliance config enforce zero-trust rules", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+    await ctx.firestore().collection("enquiries").doc("enq_pay_1").set(makeEnquiryPayload());
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // Payment creation & dispute resolution by Admin
+  const now = pastDate(4000);
+  await assertSucceeds(
+    advDb.collection("payments").doc("pay_001").set({
+      enquiryId: "enq_pay_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-001",
+      amountInr: 7500,
+      description: "Title verification legal opinion fee",
+      status: "PENDING",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Client raises payment dispute issue
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_001").update({
+      status: "DISPUTED",
+      issueNote: "Duplicate invoice amount discrepancy",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Other user cannot view payment
+  await assertFails(otherDb.collection("payments").doc("pay_001").get());
+
+  // Super Admin resolves payment dispute
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_001").update({
+      status: "RESOLVED",
+      adminResolutionNote: "Verified receipt and adjusted ledger.",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Complaints: user can file OPEN complaint; only Admin can resolve
+  await assertSucceeds(
+    clientDb.collection("complaints").doc("cmp_001").set({
+      reporterId: CLIENT_UID,
+      reporterName: "Aarav Patel",
+      targetUserId: ADVOCATE_UID,
+      targetName: "Adv. Meera Desai",
+      category: "PAYMENT_ISSUE",
+      description: "Need invoice breakdown clarification.",
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    clientDb.collection("complaints").doc("cmp_001").update({
+      status: "RESOLVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("complaints").doc("cmp_001").update({
+      status: "RESOLVED",
+      adminNote: "Clarified with both parties.",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Audit logs: signed-in user can append own log, CANNOT read/update/delete; only Admin reads
+  await assertSucceeds(
+    clientDb.collection("audit_logs").doc("log_001").set({
+      actorId: CLIENT_UID,
+      actorEmail: "client@example.com",
+      actorRole: "CLIENT",
+      action: "ENQUIRY_SUBMITTED",
+      category: "ENQUIRY",
+      severity: "INFO",
+      targetId: "enq_pay_1",
+      details: "Submitted legal enquiry for Property law",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(clientDb.collection("audit_logs").get());
+  await assertFails(adminDb.collection("audit_logs").doc("log_001").delete());
+  await assertSucceeds(adminDb.collection("audit_logs").get());
+
+  // Reject tampered future timestamp on audit_logs
+  await assertFails(
+    clientDb.collection("audit_logs").doc("log_future").set({
+      actorId: CLIENT_UID,
+      actorEmail: "client@example.com",
+      actorRole: "CLIENT",
+      action: "TAMPERED_TIME",
+      category: "SECURITY",
+      severity: "HIGH",
+      details: "Future timestamp attack",
+      createdAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Platform compliance config: only Admin writes; signed-in users can read compliance doc
+  await assertFails(
+    clientDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: true,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: true,
+      advocatePhotosPublic: true,
+      updatedBy: CLIENT_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: false,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: false,
+      complianceNotice: "BCI Rule 36 compliant mode active.",
+      updatedBy: ADMIN_EMAIL,
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(clientDb.collection("platform_config").doc("compliance").get());
+});
