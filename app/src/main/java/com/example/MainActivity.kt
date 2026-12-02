@@ -105,9 +105,11 @@ import com.example.ui.theme.NavyPrimary
 import com.example.viewmodel.HireAdvocateViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -145,22 +147,11 @@ fun HireAdvocateRootApp() {
     val preferences by preferencesManager.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-
-    var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
-
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = { autoSignInChecked = true },
-                onUnauthenticated = { autoSignInChecked = true },
-                scope = scope
-            )
-        } else {
-            autoSignInChecked = true
+    val firebaseReady = remember(context) {
+        try {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -173,6 +164,79 @@ fun HireAdvocateRootApp() {
         languageCode = preferences.languageCode
     ) {
         CompositionLocalProvider(LocalAppStrings provides appStrings) {
+            if (!firebaseReady) {
+                Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        BrandCrestBadge(sizeDp = 72)
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Text(
+                            text = "Firebase Setup Required in APK",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "This APK was built without app/google-services.json (for example, from GitHub Actions without the GOOGLE_SERVICES_JSON secret).\n\nTo fix: in your GitHub repository open Settings -> Secrets and variables -> Actions -> New repository secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json, then re-run Build Debug APK.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                return@CompositionLocalProvider
+            }
+
+            val currentUser by remember {
+                try {
+                    Firebase.auth.authStateFlow()
+                } catch (_: Exception) {
+                    flowOf(null)
+                }
+            }.collectAsStateWithLifecycle(
+                initialValue = try {
+                    Firebase.auth.currentUser
+                } catch (_: Exception) {
+                    null
+                }
+            )
+
+            var autoSignInChecked by remember {
+                mutableStateOf(
+                    try {
+                        Firebase.auth.currentUser != null
+                    } catch (_: Exception) {
+                        true
+                    }
+                )
+            }
+
+            LaunchedEffect(Unit) {
+                val signedIn = try {
+                    Firebase.auth.currentUser != null
+                } catch (_: Exception) {
+                    false
+                }
+                if (!signedIn) {
+                    attemptAutoSignIn(
+                        context = context,
+                        credentialManager = credentialManager,
+                        onAuthSuccess = { autoSignInChecked = true },
+                        onUnauthenticated = { autoSignInChecked = true },
+                        scope = scope
+                    )
+                } else {
+                    autoSignInChecked = true
+                }
+            }
+
             when {
                 !autoSignInChecked -> SplashLoadingScreen()
 
