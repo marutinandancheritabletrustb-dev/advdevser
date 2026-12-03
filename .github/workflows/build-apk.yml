@@ -49,13 +49,22 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
             echo "Restored debug.keystore from repository debug.keystore.base64."
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            CLEAN_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n \t')"
+            echo "DEBUG_KEYSTORE_BASE64 length: ${#CLEAN_B64} chars (expected ~3536)"
+            printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore
             echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
           else
-            echo "::error::debug.keystore.base64 is missing! Commit debug.keystore.base64 OR add its contents as a GitHub Actions secret named DEBUG_KEYSTORE_BASE64, then re-run."
+            echo "::error::debug.keystore.base64 is missing! Commit debug.keystore.base64 OR add its full contents as a GitHub Actions secret named DEBUG_KEYSTORE_BASE64, then re-run."
             exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:"
+          KS_BYTES="$(wc -c < debug.keystore)"
+          echo "Decoded debug.keystore size: ${KS_BYTES} bytes (expected ~2652)"
+          if ! KT_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1)"; then
+            echo "$KT_OUT"
+            echo "::error::debug.keystore is invalid or truncated! Re-copy the ENTIRE debug.keystore.base64 file from AI Studio (3536 characters starting with MIIKVg...) into the GitHub Secret DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          printf '%s\n' "$KT_OUT" | grep -E "SHA1:|SHA256:" || printf '%s\n' "$KT_OUT"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
