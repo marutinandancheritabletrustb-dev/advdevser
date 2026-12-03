@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
@@ -36,12 +37,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -219,6 +221,7 @@ fun LanguageSelectionScreen(
 fun AuthScreen(
     selectedLanguage: String,
     onChangeLanguage: (String) -> Unit,
+    onOpenManualRegister: (UserRole) -> Unit,
     onAuthSuccess: (FirebaseUser) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -310,20 +313,76 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
+            // Manual Registration Options (Dedicated Pages per Role)
+            Text(
+                text = "New to Hire Advocate? Register Manually",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Choose your account type to open its dedicated registration form. You can verify with Google Sign-In at the final step.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            ManualRegisterEntryCard(
+                title = "User / Client Registration",
+                subtitle = "Register manually to find nearby verified advocates & submit legal enquiries",
+                icon = Icons.Filled.Person,
+                tag = "auth_manual_register_client",
+                onClick = { onOpenManualRegister(UserRole.CLIENT) }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            ManualRegisterEntryCard(
+                title = "Advocate Registration",
+                subtitle = "Register with Bar Council enrollment, practice areas & office GPS location",
+                icon = Icons.Filled.Gavel,
+                tag = "auth_manual_register_advocate",
+                onClick = { onOpenManualRegister(UserRole.ADVOCATE) }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            ManualRegisterEntryCard(
+                title = "Agent Registration",
+                subtitle = "Register authorized agency / legal coordinator profile (BCI Rule 36 compliant)",
+                icon = Icons.Filled.Badge,
+                tag = "auth_manual_register_agent",
+                onClick = { onOpenManualRegister(UserRole.AGENT) }
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f))
+                Text(
+                    text = "  OR SIGN IN WITH GOOGLE  ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+
             Text(
                 text = strings.signInTitle,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = strings.signInSubtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier
@@ -345,7 +404,7 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             GoogleSignInButton(
                 label = strings.signInWithGoogle,
@@ -401,6 +460,67 @@ fun AuthScreen(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ManualRegisterEntryCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open $title",
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
@@ -426,24 +546,10 @@ fun RoleSelectionScreen(
     email: String,
     isAdmin: Boolean,
     onOpenAdminDirectly: () -> Unit,
-    onCompleteRole: (
-        role: UserRole,
-        displayName: String,
-        phone: String?,
-        city: String?,
-        state: String?,
-        agencyName: String?,
-        agentLicenseNote: String?
-    ) -> Unit
+    onSelectRoleToRegister: (UserRole) -> Unit,
+    onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var selectedRole by remember { mutableStateOf(UserRole.CLIENT) }
-    var fullName by remember { mutableStateOf(defaultName) }
-    var phone by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("Surat") }
-    var state by remember { mutableStateOf("Gujarat") }
-    var agencyName by remember { mutableStateOf("") }
-    var agentNote by remember { mutableStateOf("Authorized client coordinator — compliant with BCI Rule 36 (no commission).") }
 
     Box(
         modifier = Modifier
@@ -465,7 +571,7 @@ fun RoleSelectionScreen(
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "${strings.selectRoleSubtitle} ($email)",
+                text = "Signed in as $defaultName ($email). Select your account type to open its dedicated registration form.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -499,7 +605,7 @@ fun RoleSelectionScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Launch Admin Console immediately or finish profile setup below.",
+                                    text = "Launch Admin Console immediately or register a workspace profile below.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.8f)
                                 )
@@ -517,158 +623,40 @@ fun RoleSelectionScreen(
                 }
             }
 
-            RoleChoiceCard(
-                title = strings.roleClient,
+            ManualRegisterEntryCard(
+                title = "${strings.roleClient} Registration",
                 subtitle = strings.roleClientDesc,
                 icon = Icons.Filled.Person,
-                selected = selectedRole == UserRole.CLIENT,
                 tag = "role_client_card",
-                onClick = { selectedRole = UserRole.CLIENT }
+                onClick = { onSelectRoleToRegister(UserRole.CLIENT) }
             )
-            RoleChoiceCard(
-                title = strings.roleAdvocate,
+            ManualRegisterEntryCard(
+                title = "${strings.roleAdvocate} Registration",
                 subtitle = strings.roleAdvocateDesc,
                 icon = Icons.Filled.Gavel,
-                selected = selectedRole == UserRole.ADVOCATE,
                 tag = "role_advocate_card",
-                onClick = { selectedRole = UserRole.ADVOCATE }
+                onClick = { onSelectRoleToRegister(UserRole.ADVOCATE) }
             )
-            RoleChoiceCard(
-                title = strings.roleAgent,
+            ManualRegisterEntryCard(
+                title = "${strings.roleAgent} Registration",
                 subtitle = strings.roleAgentDesc,
                 icon = Icons.Filled.Badge,
-                selected = selectedRole == UserRole.AGENT,
                 tag = "role_agent_card",
-                onClick = { selectedRole = UserRole.AGENT }
+                onClick = { onSelectRoleToRegister(UserRole.AGENT) }
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = fullName,
-                onValueChange = { fullName = it },
-                label = { Text("Full Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it },
-                label = { Text("Mobile Number (Optional, e.g. +91 9876543210)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = city,
-                    onValueChange = { city = it },
-                    label = { Text("City") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = state,
-                    onValueChange = { state = it },
-                    label = { Text("State") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (selectedRole == UserRole.AGENT) {
-                OutlinedTextField(
-                    value = agencyName,
-                    onValueChange = { agencyName = it },
-                    label = { Text("Authorized Agency / Organization Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = agentNote,
-                    onValueChange = { agentNote = it },
-                    label = { Text("Authorization & BCI Rule 36 Compliance Declaration") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
 
             Spacer(modifier = Modifier.height(6.dp))
-            Button(
-                onClick = {
-                    onCompleteRole(
-                        selectedRole,
-                        fullName.trim().ifBlank { defaultName },
-                        phone.trim().takeIf { it.isNotBlank() },
-                        city.trim().takeIf { it.isNotBlank() },
-                        state.trim().takeIf { it.isNotBlank() },
-                        if (selectedRole == UserRole.AGENT) agencyName.trim() else null,
-                        if (selectedRole == UserRole.AGENT) agentNote.trim() else null
-                    )
-                },
-                enabled = fullName.trim().isNotEmpty(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("complete_role_setup_button")
-            ) {
-                Text("Continue as ${selectedRole.name}", style = MaterialTheme.typography.labelLarge)
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
+            BciComplianceBanner()
 
-@Composable
-private fun RoleChoiceCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    selected: Boolean,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag(tag),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(30.dp)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            TextButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("role_selection_sign_out")
+            ) {
+                Text("Use a different Google account (${strings.signOut})")
             }
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

@@ -314,7 +314,8 @@ class HireAdvocateRepository(
             val safeState = profile.state.trim().take(80)
             val safePin = profile.pinCode.trim().let { if (it.length >= 4) it else "395001" }.take(12)
 
-            if (isExisting) {
+            val docExists = isExisting || db.collection("advocates").document(advocateId).get().await().exists()
+            if (docExists) {
                 val updates = LinkedHashMap<String, Any>()
                 updates["fullName"] = profile.fullName.trim().take(120)
                 updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)

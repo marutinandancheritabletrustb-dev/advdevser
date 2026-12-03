@@ -85,15 +85,19 @@ import com.example.ui.components.LocationPickerDialog
 import com.example.ui.screens.AdvocateDashboardScreen
 import com.example.ui.screens.AdvocateDetailScreen
 import com.example.ui.screens.AdvocateProfileFormScreen
+import com.example.ui.screens.AdvocateRegistrationScreen
 import com.example.ui.screens.AgentDashboardScreen
+import com.example.ui.screens.AgentRegistrationScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClientHomeScreen
+import com.example.ui.screens.ClientRegistrationScreen
 import com.example.ui.screens.ClientWorkHubScreen
 import com.example.ui.screens.DiscoverAdvocatesScreen
 import com.example.ui.screens.EnquiryChatScreen
 import com.example.ui.screens.LanguageSelectionScreen
 import com.example.ui.screens.MessagesListScreen
 import com.example.ui.screens.PaymentsAndInvoicesScreen
+import com.example.ui.screens.PendingManualRegistration
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.RoleSelectionScreen
 import com.example.ui.screens.SplashLoadingScreen
@@ -209,6 +213,8 @@ fun HireAdvocateRootApp() {
             )
 
             var manualSignedInUser by remember { mutableStateOf<FirebaseUser?>(null) }
+            var preAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
+            var pendingManualRegistration by remember { mutableStateOf<PendingManualRegistration?>(null) }
 
             LaunchedEffect(currentUser) {
                 if (currentUser != null) {
@@ -263,11 +269,63 @@ fun HireAdvocateRootApp() {
                     )
                 }
 
+                activeUser == null && preAuthRegistrationRole != null -> {
+                    when (preAuthRegistrationRole!!) {
+                        UserRole.CLIENT -> ClientRegistrationScreen(
+                            isAuthenticated = false,
+                            defaultName = "",
+                            authenticatedEmail = null,
+                            selectedLanguage = preferences.languageCode,
+                            onBack = { preAuthRegistrationRole = null },
+                            onAuthenticatedSubmit = {},
+                            onGoogleAuthAndRegister = { user, reg ->
+                                pendingManualRegistration = reg
+                                preAuthRegistrationRole = null
+                                manualSignedInUser = user
+                                autoSignInChecked = true
+                            }
+                        )
+
+                        UserRole.ADVOCATE -> AdvocateRegistrationScreen(
+                            isAuthenticated = false,
+                            defaultName = "",
+                            authenticatedEmail = null,
+                            selectedLanguage = preferences.languageCode,
+                            onBack = { preAuthRegistrationRole = null },
+                            onAuthenticatedSubmit = {},
+                            onGoogleAuthAndRegister = { user, reg ->
+                                pendingManualRegistration = reg
+                                preAuthRegistrationRole = null
+                                manualSignedInUser = user
+                                autoSignInChecked = true
+                            }
+                        )
+
+                        UserRole.AGENT -> AgentRegistrationScreen(
+                            isAuthenticated = false,
+                            defaultName = "",
+                            authenticatedEmail = null,
+                            selectedLanguage = preferences.languageCode,
+                            onBack = { preAuthRegistrationRole = null },
+                            onAuthenticatedSubmit = {},
+                            onGoogleAuthAndRegister = { user, reg ->
+                                pendingManualRegistration = reg
+                                preAuthRegistrationRole = null
+                                manualSignedInUser = user
+                                autoSignInChecked = true
+                            }
+                        )
+                    }
+                }
+
                 activeUser == null -> {
                     AuthScreen(
                         selectedLanguage = preferences.languageCode,
                         onChangeLanguage = { code ->
                             scope.launch { preferencesManager.setLanguage(code) }
+                        },
+                        onOpenManualRegister = { role ->
+                            preAuthRegistrationRole = role
                         },
                         onAuthSuccess = { user ->
                             manualSignedInUser = user
@@ -283,7 +341,13 @@ fun HireAdvocateRootApp() {
                             user = activeUser,
                             preferencesManager = preferencesManager,
                             credentialManager = credentialManager,
-                            onSignedOut = { manualSignedInUser = null }
+                            pendingRegistration = pendingManualRegistration,
+                            onPendingRegistrationConsumed = { pendingManualRegistration = null },
+                            onSignedOut = {
+                                manualSignedInUser = null
+                                pendingManualRegistration = null
+                                preAuthRegistrationRole = null
+                            }
                         )
                     }
                 }
@@ -298,6 +362,8 @@ private fun AuthenticatedHireAdvocateShell(
     user: FirebaseUser,
     preferencesManager: PreferencesManager,
     credentialManager: CredentialManager,
+    pendingRegistration: PendingManualRegistration?,
+    onPendingRegistrationConsumed: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -347,9 +413,19 @@ private fun AuthenticatedHireAdvocateShell(
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val isSubmittingRegistration by vm.isSubmittingRegistration.collectAsStateWithLifecycle()
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var subScreen by remember { mutableStateOf<ActiveSubScreen>(ActiveSubScreen.None) }
     var showLocationPicker by remember { mutableStateOf(false) }
+    var postAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
+
+    LaunchedEffect(pendingRegistration, userProfileState) {
+        if (pendingRegistration != null && userProfileState is UiState.Success) {
+            vm.submitManualRegistration(pendingRegistration) {
+                onPendingRegistrationConsumed()
+            }
+        }
+    }
 
     LaunchedEffect(snackbarMsg) {
         val msg = snackbarMsg
@@ -423,16 +499,64 @@ private fun AuthenticatedHireAdvocateShell(
 
                 is UiState.Success -> {
                     val profile = pState.data
-                    if (profile == null) {
-                        RoleSelectionScreen(
-                            defaultName = vm.currentUserDisplayName,
-                            email = vm.currentUserEmail,
-                            isAdmin = isAdmin,
-                            onOpenAdminDirectly = { vm.setAdminMode(true) },
-                            onCompleteRole = { role, name, phone, city, state, agency, note ->
-                                vm.completeOnboardingRole(role, name, phone, city, state, agency, note)
-                            }
-                        )
+                    if (pendingRegistration != null || isSubmittingRegistration) {
+                        SplashLoadingScreen()
+                    } else if (profile == null) {
+                        when (postAuthRegistrationRole) {
+                            UserRole.CLIENT -> ClientRegistrationScreen(
+                                isAuthenticated = true,
+                                defaultName = vm.currentUserDisplayName,
+                                authenticatedEmail = vm.currentUserEmail,
+                                selectedLanguage = preferences.languageCode,
+                                isSubmitting = isSubmittingRegistration,
+                                onBack = { postAuthRegistrationRole = null },
+                                onAuthenticatedSubmit = { reg ->
+                                    vm.submitManualRegistration(reg) { ok ->
+                                        if (ok) postAuthRegistrationRole = null
+                                    }
+                                },
+                                onGoogleAuthAndRegister = { _, _ -> }
+                            )
+
+                            UserRole.ADVOCATE -> AdvocateRegistrationScreen(
+                                isAuthenticated = true,
+                                defaultName = vm.currentUserDisplayName,
+                                authenticatedEmail = vm.currentUserEmail,
+                                selectedLanguage = preferences.languageCode,
+                                isSubmitting = isSubmittingRegistration,
+                                onBack = { postAuthRegistrationRole = null },
+                                onAuthenticatedSubmit = { reg ->
+                                    vm.submitManualRegistration(reg) { ok ->
+                                        if (ok) postAuthRegistrationRole = null
+                                    }
+                                },
+                                onGoogleAuthAndRegister = { _, _ -> }
+                            )
+
+                            UserRole.AGENT -> AgentRegistrationScreen(
+                                isAuthenticated = true,
+                                defaultName = vm.currentUserDisplayName,
+                                authenticatedEmail = vm.currentUserEmail,
+                                selectedLanguage = preferences.languageCode,
+                                isSubmitting = isSubmittingRegistration,
+                                onBack = { postAuthRegistrationRole = null },
+                                onAuthenticatedSubmit = { reg ->
+                                    vm.submitManualRegistration(reg) { ok ->
+                                        if (ok) postAuthRegistrationRole = null
+                                    }
+                                },
+                                onGoogleAuthAndRegister = { _, _ -> }
+                            )
+
+                            null -> RoleSelectionScreen(
+                                defaultName = vm.currentUserDisplayName,
+                                email = vm.currentUserEmail,
+                                isAdmin = isAdmin,
+                                onOpenAdminDirectly = { vm.setAdminMode(true) },
+                                onSelectRoleToRegister = { role -> postAuthRegistrationRole = role },
+                                onSignOut = performSignOut
+                            )
+                        }
                     } else if (profile.accountStatus == "SUSPENDED" && !isAdmin) {
                         Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { inner ->
                             Column(

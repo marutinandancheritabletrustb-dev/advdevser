@@ -22,6 +22,7 @@ import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.VerificationDocument
 import com.example.data.VerificationStatus
+import com.example.ui.screens.PendingManualRegistration
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,6 +82,9 @@ class HireAdvocateViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _isSubmittingRegistration = MutableStateFlow(false)
+    val isSubmittingRegistration: StateFlow<Boolean> = _isSubmittingRegistration.asStateFlow()
 
     private val _searchFilters = MutableStateFlow(SearchFilters())
     val searchFilters: StateFlow<SearchFilters> = _searchFilters.asStateFlow()
@@ -380,6 +384,127 @@ class HireAdvocateViewModel(
             }
             res.onSuccess { showMessage("Account role set to ${role.name}") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save account profile") }
+        }
+    }
+
+    fun submitManualRegistration(
+        registration: PendingManualRegistration,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSubmittingRegistration.value = true
+            try {
+                preferencesManager.setLanguage(registration.preferredLanguage)
+                val existingUser = (userProfileState.value as? UiState.Success)?.data
+                val existingAdvocate = (myAdvocateProfileState.value as? UiState.Success)?.data
+
+                val userResult = when (registration) {
+                    is PendingManualRegistration.Client -> {
+                        if (existingUser == null) {
+                            repository.createUserProfile(
+                                displayName = registration.displayName.ifBlank { currentUserDisplayName },
+                                email = currentUserEmail,
+                                phone = registration.phone,
+                                role = UserRole.CLIENT,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = registration.city,
+                                district = registration.district,
+                                state = registration.state
+                            )
+                        } else {
+                            repository.updateUserProfile(
+                                displayName = registration.displayName.ifBlank { existingUser.displayName },
+                                phone = registration.phone,
+                                role = UserRole.CLIENT,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = registration.city,
+                                district = registration.district,
+                                state = registration.state
+                            )
+                        }
+                    }
+
+                    is PendingManualRegistration.Advocate -> {
+                        val adv = registration.advocateProfile
+                        val baseResult = if (existingUser == null) {
+                            repository.createUserProfile(
+                                displayName = registration.displayName.ifBlank { currentUserDisplayName },
+                                email = currentUserEmail,
+                                phone = registration.phone,
+                                role = UserRole.ADVOCATE,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = adv.city,
+                                district = adv.district,
+                                state = adv.state
+                            )
+                        } else {
+                            repository.updateUserProfile(
+                                displayName = registration.displayName.ifBlank { existingUser.displayName },
+                                phone = registration.phone,
+                                role = UserRole.ADVOCATE,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = adv.city,
+                                district = adv.district,
+                                state = adv.state
+                            )
+                        }
+                        if (baseResult.isSuccess) {
+                            repository.saveAdvocateProfile(
+                                advocateId = currentUserId,
+                                profile = adv.copy(userId = currentUserId),
+                                isExisting = existingAdvocate != null,
+                                isAdminAction = false
+                            )
+                        } else {
+                            baseResult
+                        }
+                    }
+
+                    is PendingManualRegistration.Agent -> {
+                        if (existingUser == null) {
+                            repository.createUserProfile(
+                                displayName = registration.displayName.ifBlank { currentUserDisplayName },
+                                email = currentUserEmail,
+                                phone = registration.phone,
+                                role = UserRole.AGENT,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = registration.city,
+                                district = registration.district,
+                                state = registration.state,
+                                agencyName = registration.agencyName,
+                                agentLicenseNote = registration.agentLicenseNote
+                            )
+                        } else {
+                            repository.updateUserProfile(
+                                displayName = registration.displayName.ifBlank { existingUser.displayName },
+                                phone = registration.phone,
+                                role = UserRole.AGENT,
+                                preferredLanguage = registration.preferredLanguage,
+                                city = registration.city,
+                                district = registration.district,
+                                state = registration.state,
+                                agencyName = registration.agencyName,
+                                agentLicenseNote = registration.agentLicenseNote
+                            )
+                        }
+                    }
+                }
+
+                userResult.onSuccess {
+                    val roleLabel = when (registration) {
+                        is PendingManualRegistration.Client -> "User / Client"
+                        is PendingManualRegistration.Advocate -> "Advocate (submitted for verification)"
+                        is PendingManualRegistration.Agent -> "Authorized Agent"
+                    }
+                    showMessage("Registration completed as $roleLabel.")
+                    onComplete(true)
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Could not complete registration.")
+                    onComplete(false)
+                }
+            } finally {
+                _isSubmittingRegistration.value = false
+            }
         }
     }
 
