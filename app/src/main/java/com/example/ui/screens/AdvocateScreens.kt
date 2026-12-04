@@ -82,7 +82,8 @@ fun AdvocateDashboardScreen(
     onUploadVerificationDoc: (title: String, docType: String, fileName: String, enrollmentRef: String) -> Unit,
     onRespondEnquiry: (enquiryId: String, status: EnquiryStatus, response: String, milestone: String, feeEstimateInr: Long?) -> Unit,
     onCreateInvoice: (enquiry: LegalEnquiry, amountInr: Long, description: String) -> Unit,
-    onOpenChat: (LegalEnquiry) -> Unit
+    onOpenChat: (LegalEnquiry) -> Unit,
+    onOpenWorkspace: (LegalEnquiry) -> Unit
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -281,14 +282,22 @@ fun AdvocateDashboardScreen(
                                     )
                                 }
                                 Text(formatShortDate(enq.updatedAt ?: enq.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Button(
+                                    onClick = { onOpenWorkspace(enq) },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("advocate_open_workspace_${enq.id}")
+                                ) {
+                                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Milestones, Agreement & Escrow Workspace")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                                     OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Chat")
                                     }
                                     if (!st.terminal()) {
-                                        Button(onClick = { respondTarget = enq }, modifier = Modifier.weight(1f)) {
+                                        OutlinedButton(onClick = { respondTarget = enq }, modifier = Modifier.weight(1f)) {
                                             Text("Respond / Stage")
                                         }
                                     }

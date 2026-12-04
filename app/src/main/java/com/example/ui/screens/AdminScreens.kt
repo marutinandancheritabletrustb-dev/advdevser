@@ -122,7 +122,7 @@ fun SuperAdminConsoleScreen(
     onToggleUserStatus: (UserProfile) -> Unit,
     onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
     onOnboardAdvocate: (AdvocateProfile) -> Unit,
-    onResolvePayment: (paymentId: String, status: PaymentStatus, note: String) -> Unit,
+    onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
     onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String) -> Unit,
     onSaveCompliance: (PlatformComplianceConfig) -> Unit,
     onExitAdminConsole: () -> Unit
@@ -758,7 +758,7 @@ private fun AdminVerificationsTab(
 @Composable
 private fun AdminPaymentsTab(
     paymentsState: UiState<List<PaymentRecord>>,
-    onResolvePayment: (paymentId: String, status: PaymentStatus, note: String) -> Unit
+    onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit
 ) {
     var filter by remember { mutableStateOf("ISSUES") }
     var resolveTarget by remember { mutableStateOf<PaymentRecord?>(null) }
@@ -775,7 +775,13 @@ private fun AdminPaymentsTab(
                 .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("ISSUES" to "Issues / Disputes", "ALL" to "All Records", "PENDING" to "Pending", "PAID" to "Paid", "RESOLVED" to "Resolved").forEach { (key, label) ->
+            listOf(
+                "ISSUES" to "Disputes / Refunds",
+                "ESCROW" to "In Escrow",
+                "ALL" to "All Records",
+                "RELEASED" to "Released / Paid",
+                "RESOLVED" to "Refunded / Resolved"
+            ).forEach { (key, label) ->
                 FilterChip(
                     selected = filter == key,
                     onClick = { filter = key },
@@ -791,8 +797,10 @@ private fun AdminPaymentsTab(
                 val filtered = paymentsState.data.filter { pay ->
                     when (filter) {
                         "ISSUES" -> pay.status in listOf("DISPUTED", "REFUND_REQUESTED")
+                        "ESCROW" -> pay.status == "ESCROW_FUNDED"
                         "ALL" -> true
-                        "RESOLVED" -> pay.status in listOf("RESOLVED", "REFUNDED")
+                        "RELEASED" -> pay.status in listOf("RELEASED", "PAID")
+                        "RESOLVED" -> pay.status in listOf("RESOLVED", "REFUNDED", "PARTIALLY_REFUNDED")
                         else -> pay.status == filter
                     }
                 }
@@ -800,7 +808,7 @@ private fun AdminPaymentsTab(
                     EmptyStateCard(
                         icon = Icons.Filled.Payments,
                         title = "No payment records in this view",
-                        subtitle = "Disputed invoices, refund requests, and engagement fee logs appear here for Super Admin resolution."
+                        subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration."
                     )
                 } else {
                     LazyColumn(
@@ -824,7 +832,7 @@ private fun AdminPaymentsTab(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("${pay.invoiceNumber} • ₹${pay.amountInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Surface(
                                             color = if (isIssue) ErrorCrimsonBg else VerifiedGreenBg,
                                             shape = RoundedCornerShape(6.dp)
@@ -837,11 +845,23 @@ private fun AdminPaymentsTab(
                                             )
                                         }
                                     }
-                                    Text("Client: ${pay.clientName} → Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
+                                    Text("Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
                                     Text(pay.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (!pay.paymentReference.isNullOrBlank()) {
-                                        Text("UTR / Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
+                                    if (pay.effectiveRefundedInr > 0L) {
+                                        Text(
+                                            "Refunded to Client: ₹${pay.effectiveRefundedInr} (${pay.creditNoteNumber ?: "Credit Note"})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
+                                    if (!pay.paymentReference.isNullOrBlank()) {
+                                        Text("Sandbox Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Text(
+                                        text = if (pay.verifyLedgerIntegrity()) "SHA-256 Ledger Verified" else "Pre-V2 Record",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VerifiedGreen
+                                    )
                                     if (!pay.issueNote.isNullOrBlank()) {
                                         Surface(color = ErrorCrimsonBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             Text(
@@ -853,14 +873,14 @@ private fun AdminPaymentsTab(
                                         }
                                     }
                                     if (!pay.adminResolutionNote.isNullOrBlank()) {
-                                        Text("Admin Resolution: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                        Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
                                     }
                                     Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Button(
                                         onClick = { resolveTarget = pay },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text("Resolve / Update Payment Status")
+                                        Text("Arbitrate Escrow / Update Status")
                                     }
                                 }
                             }
@@ -873,25 +893,47 @@ private fun AdminPaymentsTab(
 
     resolveTarget?.let { pay ->
         var nextStatus by remember { mutableStateOf(PaymentStatus.RESOLVED) }
+        var partialRefundText by remember { mutableStateOf((pay.effectiveTotalInr / 2L).coerceAtLeast(1L).toString()) }
         var note by remember { mutableStateOf(pay.adminResolutionNote ?: "") }
         AlertDialog(
             onDismissRequest = { resolveTarget = null },
-            title = { Text("Resolve Payment (${pay.invoiceNumber})") },
+            title = { Text("Arbitrate Escrow (${pay.invoiceNumber})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(PaymentStatus.RESOLVED, PaymentStatus.REFUNDED, PaymentStatus.PAID).forEach { st ->
+                    Text(
+                        text = "Gross Total: ₹${pay.effectiveTotalInr} • Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            PaymentStatus.RELEASED to "Release to Adv",
+                            PaymentStatus.REFUNDED to "Full Refund",
+                            PaymentStatus.PARTIALLY_REFUNDED to "Split Refund",
+                            PaymentStatus.RESOLVED to "Resolved"
+                        ).forEach { (st, lbl) ->
                             FilterChip(
                                 selected = nextStatus == st,
                                 onClick = { nextStatus = st },
-                                label = { Text(st.name) }
+                                label = { Text(lbl) }
                             )
                         }
+                    }
+                    if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) {
+                        OutlinedTextField(
+                            value = partialRefundText,
+                            onValueChange = { partialRefundText = it.filter { ch -> ch.isDigit() }.take(8) },
+                            label = { Text("Client Refund Share (₹1..₹${pay.effectiveTotalInr})") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("Admin Resolution Note *") },
+                        label = { Text("Binding Arbitration Order *") },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -900,10 +942,11 @@ private fun AdminPaymentsTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        onResolvePayment(pay.id, nextStatus, note.trim().ifBlank { "Reviewed and resolved by Super Admin." })
+                        val splitAmt = if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) partialRefundText.toLongOrNull() else null
+                        onResolvePayment(pay, nextStatus, note.trim().ifBlank { "Reviewed and arbitrated by Super Admin." }, splitAmt)
                         resolveTarget = null
                     }
-                ) { Text("Record Resolution") }
+                ) { Text("Seal Arbitration") }
             },
             dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
         )

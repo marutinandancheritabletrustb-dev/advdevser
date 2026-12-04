@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.OperationType
+import com.example.core.SecurityEngine
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -721,19 +722,270 @@ class HireAdvocateRepository(
         )
     }
 
+    // ==================== FREELANCING MILESTONES & DIGITAL AGREEMENTS ====================
+
+    fun observeMilestones(enquiryId: String, isAdmin: Boolean = false): Flow<List<EngagementMilestone>> = flow {
+        val uid = requireUserId()
+        val path = "enquiries/$enquiryId/milestones"
+        val baseRef = db.collection("enquiries").document(enquiryId).collection("milestones")
+        val query = if (isAdmin) baseRef else baseRef.whereArrayContains("participantUids", uid)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(EngagementMilestone::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.orderIndex }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun createMilestone(
+        enquiry: LegalEnquiry,
+        title: String,
+        scopeDescription: String,
+        amountInr: Long,
+        dueLabel: String,
+        maxRevisions: Int,
+        orderIndex: Int
+    ): Result<String> {
+        val milestoneId = "ms_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val path = "enquiries/${enquiry.id}/milestones/$milestoneId"
+        return try {
+            val uid = requireUserId()
+            require(title.trim().length >= 3) { "Milestone title must be at least 3 characters." }
+            require(scopeDescription.trim().length >= 5) { "Milestone scope must be at least 5 characters." }
+            require(amountInr in 1L..50000000L) { "Milestone fee must be between ₹1 and ₹5,00,00,000." }
+            val safeRevisions = maxRevisions.coerceIn(0, 10)
+            val safeOrder = orderIndex.coerceIn(1, 50)
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "clientId" to enquiry.clientId,
+                    "advocateId" to enquiry.advocateId,
+                    "orderIndex" to safeOrder,
+                    "title" to title.trim().take(140),
+                    "scopeDescription" to scopeDescription.trim().take(1500),
+                    "amountInr" to amountInr,
+                    "dueLabel" to dueLabel.trim().takeIf { it.isNotBlank() }?.take(80),
+                    "status" to MilestoneStatus.PROPOSED.wireValue,
+                    "revisionsUsed" to 0,
+                    "maxRevisions" to safeRevisions,
+                    "participantUids" to enquiry.participantUids,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("enquiries").document(enquiry.id)
+                .collection("milestones").document(milestoneId)
+                .set(payload).await()
+            recordAuditLog(
+                actorRole = if (uid == enquiry.advocateId) "ADVOCATE" else "ADMIN",
+                action = "MILESTONE_PROPOSED",
+                category = "ENQUIRY",
+                targetId = milestoneId,
+                details = "Proposed milestone '$title' (₹$amountInr, max $safeRevisions revisions) on ${enquiry.id}"
+            )
+            Result.success(milestoneId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProposedMilestone(enquiryId: String, milestoneId: String): Result<Unit> {
+        val path = "enquiries/$enquiryId/milestones/$milestoneId"
+        return try {
+            requireUserId()
+            db.collection("enquiries").document(enquiryId)
+                .collection("milestones").document(milestoneId)
+                .delete().await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "MILESTONE_REMOVED",
+                category = "ENQUIRY",
+                targetId = milestoneId,
+                details = "Removed proposed milestone $milestoneId before escrow funding"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun advocateUpdateMilestoneWork(
+        enquiryId: String,
+        milestoneId: String,
+        nextStatus: MilestoneStatus,
+        deliverableNote: String?,
+        deliverableFileName: String?
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId/milestones/$milestoneId"
+        return try {
+            requireUserId()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = nextStatus.wireValue
+            deliverableNote?.trim()?.takeIf { it.isNotBlank() }?.let { updates["deliverableNote"] = it.take(2000) }
+            deliverableFileName?.trim()?.takeIf { it.isNotBlank() }?.let { updates["deliverableFileName"] = it.take(200) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId)
+                .collection("milestones").document(milestoneId)
+                .update(updates).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "MILESTONE_${nextStatus.wireValue}",
+                category = "ENQUIRY",
+                targetId = milestoneId,
+                details = "Advocate updated milestone to ${nextStatus.label}: ${deliverableNote?.take(120) ?: "Work update"}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clientRequestMilestoneRevision(
+        enquiryId: String,
+        milestone: EngagementMilestone,
+        revisionFeedback: String
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId/milestones/${milestone.id}"
+        return try {
+            requireUserId()
+            require(revisionFeedback.trim().length >= 5) { "Please describe what needs revision (min 5 chars)." }
+            require(milestone.revisionsUsed < milestone.maxRevisions) {
+                "Maximum revision rounds (${milestone.maxRevisions}) reached for this milestone."
+            }
+            val nextRev = (milestone.revisionsUsed + 1L).toInt()
+            db.collection("enquiries").document(enquiryId)
+                .collection("milestones").document(milestone.id)
+                .update(
+                    mapOf(
+                        "status" to MilestoneStatus.REVISION_REQUESTED.wireValue,
+                        "revisionsUsed" to nextRev,
+                        "revisionFeedback" to revisionFeedback.trim().take(1000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "MILESTONE_REVISION_REQUESTED",
+                category = "ENQUIRY",
+                severity = "WARNING",
+                targetId = milestone.id,
+                details = "Client requested revision #$nextRev/${milestone.maxRevisions}: ${revisionFeedback.take(140)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun signDigitalAgreement(
+        enquiry: LegalEnquiry,
+        isAdvocateSigner: Boolean,
+        termsText: String,
+        totalFeeInr: Long,
+        maxRevisions: Int
+    ): Result<Unit> {
+        val path = "enquiries/${enquiry.id}"
+        return try {
+            val uid = requireUserId()
+            val safeTerms = termsText.trim().ifBlank {
+                "Standard BCI Rule 36 Compliant Engagement Agreement for ${enquiry.subject}. Milestones are held in Sandbox Escrow Vault and released upon deliverable review."
+            }.take(2500)
+            val currentAgreement = AgreementStatus.fromWire(enquiry.agreementStatus)
+            val nextStatus = when {
+                isAdvocateSigner && (currentAgreement == AgreementStatus.CLIENT_SIGNED || currentAgreement == AgreementStatus.DUAL_SIGNED) ->
+                    AgreementStatus.DUAL_SIGNED
+                !isAdvocateSigner && (currentAgreement == AgreementStatus.ADVOCATE_SIGNED || currentAgreement == AgreementStatus.DUAL_SIGNED) ->
+                    AgreementStatus.DUAL_SIGNED
+                isAdvocateSigner -> AgreementStatus.ADVOCATE_SIGNED
+                else -> AgreementStatus.CLIENT_SIGNED
+            }
+            val contractHash = SecurityEngine.computeAgreementHash(
+                enquiryId = enquiry.id,
+                clientId = enquiry.clientId,
+                advocateId = enquiry.advocateId,
+                subject = enquiry.subject,
+                totalFeeInr = totalFeeInr.coerceAtLeast(0L),
+                maxRevisions = maxRevisions.coerceIn(0, 10)
+            )
+            val updates = LinkedHashMap<String, Any>()
+            updates["agreementStatus"] = nextStatus.wireValue
+            updates["agreementHash"] = contractHash
+            if (isAdvocateSigner) {
+                updates["agreementTerms"] = safeTerms
+                updates["maxRevisions"] = maxRevisions.coerceIn(0, 10)
+                updates["advocateSignedAt"] = FieldValue.serverTimestamp()
+                if (nextStatus == AgreementStatus.DUAL_SIGNED) {
+                    updates["status"] = EnquiryStatus.CONFIRMED.wireValue
+                } else if (EnquiryStatus.fromWire(enquiry.status).stepIndex < EnquiryStatus.DISCUSSION.stepIndex) {
+                    updates["status"] = EnquiryStatus.DISCUSSION.wireValue
+                }
+            } else {
+                updates["clientSignedAt"] = FieldValue.serverTimestamp()
+                if (nextStatus == AgreementStatus.DUAL_SIGNED) {
+                    updates["status"] = EnquiryStatus.CONFIRMED.wireValue
+                }
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiry.id).update(updates).await()
+            recordAuditLog(
+                actorRole = if (isAdvocateSigner) "ADVOCATE" else "CLIENT",
+                action = "DIGITAL_AGREEMENT_${nextStatus.wireValue}",
+                category = "SECURITY",
+                targetId = enquiry.id,
+                details = "Digital engagement agreement signed by ${if (isAdvocateSigner) "Advocate" else "Client"} ($uid). Seal: ${SecurityEngine.shortHash(contractHash)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== TWO-WAY SANDBOX ESCROW PAYMENTS & REFUNDS ====================
+
     suspend fun createPaymentRecord(
         enquiry: LegalEnquiry,
         amountInr: Long,
         description: String,
-        actorRole: String
-    ): Result<Unit> {
+        actorRole: String,
+        applyGst18: Boolean = false,
+        milestoneId: String? = null,
+        milestoneTitle: String? = null
+    ): Result<String> {
         val paymentId = "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "payments/$paymentId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(amountInr in 1L..50000000L) { "Fee amount must be between ₹1 and ₹5,00,00,000." }
             require(description.trim().length >= 3) { "Invoice description is required." }
+            val gst = SecurityEngine.computeGstBreakdown(amountInr, applyGst18)
             val invNum = "INV-${(100000..999999).random()}"
+            val initialHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = paymentId,
+                enquiryId = enquiry.id,
+                milestoneId = milestoneId,
+                totalAmountInr = gst.totalAmountInr,
+                refundedAmountInr = 0L,
+                status = PaymentStatus.PENDING.wireValue,
+                actorUid = uid,
+                previousHash = "GENESIS"
+            )
             val payload = sanitizeMap(
                 mapOf(
                     "enquiryId" to enquiry.id,
@@ -742,9 +994,21 @@ class HireAdvocateRepository(
                     "advocateId" to enquiry.advocateId,
                     "advocateName" to enquiry.advocateName,
                     "invoiceNumber" to invNum,
-                    "amountInr" to amountInr,
+                    "amountInr" to gst.totalAmountInr,
+                    "baseAmountInr" to gst.baseAmountInr,
+                    "gstRatePercent" to gst.gstRatePercent,
+                    "gstAmountInr" to gst.gstAmountInr,
+                    "totalAmountInr" to gst.totalAmountInr,
+                    "refundedAmountInr" to 0L,
+                    "direction" to "CLIENT_TO_ADVOCATE",
+                    "milestoneId" to milestoneId?.takeIf { it.isNotBlank() },
+                    "milestoneTitle" to milestoneTitle?.trim()?.takeIf { it.isNotBlank() }?.take(140),
                     "description" to description.trim().take(500),
-                    "status" to "PENDING",
+                    "status" to PaymentStatus.PENDING.wireValue,
+                    "sandboxMode" to true,
+                    "ledgerHash" to initialHash,
+                    "previousLedgerHash" to "GENESIS",
+                    "lastActorUid" to uid,
                     "participantUids" to enquiry.participantUids,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -756,9 +1020,9 @@ class HireAdvocateRepository(
                 action = "FEE_INVOICE_CREATED",
                 category = "PAYMENT",
                 targetId = paymentId,
-                details = "Created $invNum for ₹$amountInr (${enquiry.subject.take(60)})"
+                details = "Created $invNum (Base ₹${gst.baseAmountInr} + GST ₹${gst.gstAmountInr} = ₹${gst.totalAmountInr}, Sandbox). Hash ${SecurityEngine.shortHash(initialHash)}"
             )
-            Result.success(Unit)
+            Result.success(paymentId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -767,29 +1031,332 @@ class HireAdvocateRepository(
         }
     }
 
+    suspend fun clientFundEscrowForMilestone(
+        enquiry: LegalEnquiry,
+        milestone: EngagementMilestone,
+        applyGst18: Boolean,
+        paymentMethod: SandboxPaymentMethod
+    ): Result<String> {
+        val paymentId = "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payments/$paymentId"
+        return try {
+            val uid = requireUserId()
+            require(uid == enquiry.clientId) { "Only the client can fund escrow for this milestone." }
+            val gst = SecurityEngine.computeGstBreakdown(milestone.amountInr, applyGst18)
+            val invNum = "ESC-${(100000..999999).random()}"
+            val sandboxRef = "SBX-${paymentMethod.wireValue.takeLast(4)}-${(100000..999999).random()}"
+            val hash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = paymentId,
+                enquiryId = enquiry.id,
+                milestoneId = milestone.id,
+                totalAmountInr = gst.totalAmountInr,
+                refundedAmountInr = 0L,
+                status = PaymentStatus.ESCROW_FUNDED.wireValue,
+                actorUid = uid,
+                previousHash = "GENESIS"
+            )
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "clientId" to enquiry.clientId,
+                    "clientName" to enquiry.clientName,
+                    "advocateId" to enquiry.advocateId,
+                    "advocateName" to enquiry.advocateName,
+                    "invoiceNumber" to invNum,
+                    "amountInr" to gst.totalAmountInr,
+                    "baseAmountInr" to gst.baseAmountInr,
+                    "gstRatePercent" to gst.gstRatePercent,
+                    "gstAmountInr" to gst.gstAmountInr,
+                    "totalAmountInr" to gst.totalAmountInr,
+                    "refundedAmountInr" to 0L,
+                    "direction" to "CLIENT_TO_ADVOCATE",
+                    "milestoneId" to milestone.id,
+                    "milestoneTitle" to milestone.title.take(140),
+                    "description" to "Escrow Vault: ${milestone.title} (${milestone.scopeDescription.take(180)})".take(500),
+                    "status" to PaymentStatus.ESCROW_FUNDED.wireValue,
+                    "paymentMethod" to paymentMethod.wireValue,
+                    "paymentReference" to sandboxRef,
+                    "sandboxMode" to true,
+                    "ledgerHash" to hash,
+                    "previousLedgerHash" to "GENESIS",
+                    "lastActorUid" to uid,
+                    "escrowFundedAt" to FieldValue.serverTimestamp(),
+                    "participantUids" to enquiry.participantUids,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payments").document(paymentId).set(payload).await()
+            db.collection("enquiries").document(enquiry.id)
+                .collection("milestones").document(milestone.id)
+                .update(
+                    mapOf(
+                        "status" to MilestoneStatus.ESCROW_FUNDED.wireValue,
+                        "paymentId" to paymentId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "ESCROW_FUNDED_SANDBOX",
+                category = "PAYMENT",
+                targetId = paymentId,
+                details = "Client funded Sandbox Escrow $invNum (₹${gst.totalAmountInr}) via ${paymentMethod.label} for '${milestone.title}'. Seal ${SecurityEngine.shortHash(hash)}"
+            )
+            Result.success(paymentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clientFundPendingInvoiceEscrow(
+        payment: PaymentRecord,
+        paymentMethod: SandboxPaymentMethod
+    ): Result<Unit> {
+        val path = "payments/${payment.id}"
+        return try {
+            val uid = requireUserId()
+            val sandboxRef = "SBX-${paymentMethod.wireValue.takeLast(4)}-${(100000..999999).random()}"
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = payment.effectiveTotalInr,
+                refundedAmountInr = payment.effectiveRefundedInr,
+                status = PaymentStatus.ESCROW_FUNDED.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("payments").document(payment.id).update(
+                mapOf(
+                    "status" to PaymentStatus.ESCROW_FUNDED.wireValue,
+                    "paymentMethod" to paymentMethod.wireValue,
+                    "paymentReference" to sandboxRef,
+                    "sandboxMode" to true,
+                    "escrowFundedAt" to FieldValue.serverTimestamp(),
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "lastActorUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                runCatching {
+                    db.collection("enquiries").document(payment.enquiryId)
+                        .collection("milestones").document(msId)
+                        .update(
+                            mapOf(
+                                "status" to MilestoneStatus.ESCROW_FUNDED.wireValue,
+                                "paymentId" to payment.id,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "PAYMENT_ESCROW_FUNDED",
+                category = "PAYMENT",
+                targetId = payment.id,
+                details = "Client locked ₹${payment.effectiveTotalInr} in Sandbox Escrow via ${paymentMethod.label} ($sandboxRef). Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clientReleaseEscrow(payment: PaymentRecord): Result<Unit> {
+        val path = "payments/${payment.id}"
+        return try {
+            val uid = requireUserId()
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = payment.effectiveTotalInr,
+                refundedAmountInr = payment.effectiveRefundedInr,
+                status = PaymentStatus.RELEASED.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("payments").document(payment.id).update(
+                mapOf(
+                    "status" to PaymentStatus.RELEASED.wireValue,
+                    "releasedAt" to FieldValue.serverTimestamp(),
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "lastActorUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                runCatching {
+                    db.collection("enquiries").document(payment.enquiryId)
+                        .collection("milestones").document(msId)
+                        .update(
+                            mapOf(
+                                "status" to MilestoneStatus.APPROVED.wireValue,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "ESCROW_RELEASED_TO_ADVOCATE",
+                category = "PAYMENT",
+                targetId = payment.id,
+                details = "Client released ₹${payment.effectiveTotalInr} from Escrow Vault to ${payment.advocateName}. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun advocateIssueRefundToClient(
+        payment: PaymentRecord,
+        refundAmountInr: Long,
+        refundReason: String
+    ): Result<Unit> {
+        val path = "payments/${payment.id}"
+        return try {
+            val uid = requireUserId()
+            val total = payment.effectiveTotalInr
+            require(refundAmountInr in 1L..total) { "Refund amount must be between ₹1 and ₹$total." }
+            require(refundReason.trim().length >= 5) { "Please state a clear refund reason (min 5 chars)." }
+            val nextStatus = if (refundAmountInr >= total) PaymentStatus.REFUNDED else PaymentStatus.PARTIALLY_REFUNDED
+            val creditNote = "CN-${(100000..999999).random()}"
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = total,
+                refundedAmountInr = refundAmountInr,
+                status = nextStatus.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("payments").document(payment.id).update(
+                mapOf(
+                    "status" to nextStatus.wireValue,
+                    "direction" to "ADVOCATE_TO_CLIENT",
+                    "refundedAmountInr" to refundAmountInr,
+                    "refundReason" to refundReason.trim().take(600),
+                    "creditNoteNumber" to creditNote,
+                    "paymentMethod" to SandboxPaymentMethod.SANDBOX_ESCROW_REFUND.wireValue,
+                    "refundedAt" to FieldValue.serverTimestamp(),
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "lastActorUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (nextStatus == PaymentStatus.REFUNDED) {
+                payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                    runCatching {
+                        db.collection("enquiries").document(payment.enquiryId)
+                            .collection("milestones").document(msId)
+                            .update(
+                                mapOf(
+                                    "status" to MilestoneStatus.REFUNDED.wireValue,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
+            }
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "ADVOCATE_REFUND_${nextStatus.wireValue}",
+                category = "PAYMENT",
+                severity = "WARNING",
+                targetId = payment.id,
+                details = "Advocate issued $creditNote refund of ₹$refundAmountInr to ${payment.clientName}: ${refundReason.take(120)}. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun clientUpdatePayment(
-        paymentId: String,
+        payment: PaymentRecord,
         newStatus: PaymentStatus,
         paymentReference: String? = null,
         issueNote: String? = null
     ): Result<Unit> {
-        val path = "payments/$paymentId"
+        val path = "payments/${payment.id}"
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = payment.effectiveTotalInr,
+                refundedAmountInr = payment.effectiveRefundedInr,
+                status = newStatus.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
             val updates = LinkedHashMap<String, Any>()
             updates["status"] = newStatus.wireValue
-            paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
-            issueNote?.trim()?.takeIf { it.isNotBlank() }?.let { updates["issueNote"] = it.take(600) }
+            updates["previousLedgerHash"] = prevHash
+            updates["ledgerHash"] = nextHash
+            updates["lastActorUid"] = uid
+            if (newStatus == PaymentStatus.PAID || newStatus == PaymentStatus.ESCROW_FUNDED) {
+                paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
+                updates["paymentMethod"] = SandboxPaymentMethod.MANUAL_REFERENCE.wireValue
+                updates["sandboxMode"] = true
+                updates["escrowFundedAt"] = FieldValue.serverTimestamp()
+            } else {
+                issueNote?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    updates["issueNote"] = it.take(600)
+                    updates["refundReason"] = it.take(600)
+                }
+            }
             updates["updatedAt"] = FieldValue.serverTimestamp()
-            db.collection("payments").document(paymentId).update(updates).await()
+            db.collection("payments").document(payment.id).update(updates).await()
+            if (newStatus == PaymentStatus.DISPUTED || newStatus == PaymentStatus.REFUND_REQUESTED) {
+                payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                    runCatching {
+                        db.collection("enquiries").document(payment.enquiryId)
+                            .collection("milestones").document(msId)
+                            .update(
+                                mapOf(
+                                    "status" to MilestoneStatus.DISPUTED.wireValue,
+                                    "revisionFeedback" to (issueNote?.trim()?.take(1000) ?: "Escrow dispute opened by client"),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
+            }
             val sev = if (newStatus == PaymentStatus.DISPUTED || newStatus == PaymentStatus.REFUND_REQUESTED) "WARNING" else "INFO"
             recordAuditLog(
                 actorRole = "CLIENT",
                 action = "PAYMENT_${newStatus.wireValue}",
                 category = "PAYMENT",
                 severity = sev,
-                targetId = paymentId,
-                details = issueNote?.take(200) ?: "Client updated payment status to ${newStatus.label}"
+                targetId = payment.id,
+                details = "${issueNote?.take(160) ?: "Client updated payment status to ${newStatus.label}"}. Seal ${SecurityEngine.shortHash(nextHash)}"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -801,24 +1368,38 @@ class HireAdvocateRepository(
     }
 
     suspend fun advocateAcknowledgePayment(
-        paymentId: String,
+        payment: PaymentRecord,
         paymentReference: String? = null
     ): Result<Unit> {
-        val path = "payments/$paymentId"
+        val path = "payments/${payment.id}"
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = payment.effectiveTotalInr,
+                refundedAmountInr = payment.effectiveRefundedInr,
+                status = PaymentStatus.PAID.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
             val updates = LinkedHashMap<String, Any>()
             updates["status"] = PaymentStatus.PAID.wireValue
             paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
+            updates["previousLedgerHash"] = prevHash
+            updates["ledgerHash"] = nextHash
+            updates["lastActorUid"] = uid
             updates["updatedAt"] = FieldValue.serverTimestamp()
-            db.collection("payments").document(paymentId).update(updates).await()
+            db.collection("payments").document(payment.id).update(updates).await()
             recordAuditLog(
                 actorRole = "ADVOCATE",
                 action = "PAYMENT_ACKNOWLEDGED_PAID",
                 category = "PAYMENT",
                 severity = "INFO",
-                targetId = paymentId,
-                details = "Advocate acknowledged payment receipt (${paymentReference ?: "Direct receipt"})"
+                targetId = payment.id,
+                details = "Advocate acknowledged payment receipt (${paymentReference ?: "Direct receipt"}). Seal ${SecurityEngine.shortHash(nextHash)}"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1053,27 +1634,74 @@ class HireAdvocateRepository(
     }
 
     suspend fun adminResolvePayment(
-        paymentId: String,
+        payment: PaymentRecord,
         newStatus: PaymentStatus,
-        resolutionNote: String
+        resolutionNote: String,
+        refundAmountInr: Long? = null
     ): Result<Unit> {
-        val path = "payments/$paymentId"
+        val path = "payments/${payment.id}"
         return try {
-            requireUserId()
-            db.collection("payments").document(paymentId).update(
-                mapOf(
-                    "status" to newStatus.wireValue,
-                    "adminResolutionNote" to resolutionNote.trim().take(600),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val uid = requireUserId()
+            val total = payment.effectiveTotalInr
+            val finalRefund = when (newStatus) {
+                PaymentStatus.REFUNDED -> total
+                PaymentStatus.PARTIALLY_REFUNDED -> (refundAmountInr ?: (total / 2L)).coerceIn(1L, total)
+                else -> payment.effectiveRefundedInr
+            }
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = total,
+                refundedAmountInr = finalRefund,
+                status = newStatus.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = newStatus.wireValue
+            updates["adminResolutionNote"] = resolutionNote.trim().take(600)
+            updates["previousLedgerHash"] = prevHash
+            updates["ledgerHash"] = nextHash
+            updates["lastActorUid"] = uid
+            if (newStatus == PaymentStatus.REFUNDED || newStatus == PaymentStatus.PARTIALLY_REFUNDED) {
+                updates["direction"] = "ADVOCATE_TO_CLIENT"
+                updates["refundedAmountInr"] = finalRefund
+                updates["refundReason"] = resolutionNote.trim().take(600)
+                updates["creditNoteNumber"] = "CN-ADM-${(10000..99999).random()}"
+                updates["refundedAt"] = FieldValue.serverTimestamp()
+            } else if (newStatus == PaymentStatus.RELEASED) {
+                updates["releasedAt"] = FieldValue.serverTimestamp()
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("payments").document(payment.id).update(updates).await()
+            payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                val msNext = when (newStatus) {
+                    PaymentStatus.REFUNDED -> MilestoneStatus.REFUNDED.wireValue
+                    PaymentStatus.RELEASED, PaymentStatus.RESOLVED -> MilestoneStatus.APPROVED.wireValue
+                    else -> null
+                }
+                if (msNext != null) {
+                    runCatching {
+                        db.collection("enquiries").document(payment.enquiryId)
+                            .collection("milestones").document(msId)
+                            .update(
+                                mapOf(
+                                    "status" to msNext,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
+            }
             recordAuditLog(
                 actorRole = "ADMIN",
-                action = "PAYMENT_ISSUE_${newStatus.wireValue}",
+                action = "ADMIN_ARBITRATION_${newStatus.wireValue}",
                 category = "PAYMENT",
-                severity = "INFO",
-                targetId = paymentId,
-                details = "Admin updated payment $paymentId to ${newStatus.label}: ${resolutionNote.take(180)}"
+                severity = "HIGH",
+                targetId = payment.id,
+                details = "Admin arbitrated ${payment.invoiceNumber} -> ${newStatus.label} (Refund ₹$finalRefund): ${resolutionNote.take(140)}. Seal ${SecurityEngine.shortHash(nextHash)}"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {

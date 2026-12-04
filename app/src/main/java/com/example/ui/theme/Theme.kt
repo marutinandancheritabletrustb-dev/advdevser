@@ -13,15 +13,15 @@ import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
     primary = NavyPrimary,
-    onPrimary = Color.White,
+    onPrimary = Color(0xFFFFFDF8),
     primaryContainer = NavyContainer,
     onPrimaryContainer = OnNavyContainer,
     secondary = GoldAccent,
-    onSecondary = Color(0xFF1F1600),
+    onSecondary = Color(0xFF1F1400),
     secondaryContainer = GoldContainer,
     onSecondaryContainer = OnGoldContainer,
     tertiary = SlateSecondary,
-    onTertiary = Color.White,
+    onTertiary = Color(0xFFFFFDF8),
     tertiaryContainer = SlateContainer,
     onTertiaryContainer = OnSlateContainer,
     background = BackgroundLight,
@@ -31,6 +31,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = TextSecondaryLight,
     outline = OutlineLight,
+    outlineVariant = OutlineGoldLight,
     error = ErrorCrimson,
     onError = Color.White,
     errorContainer = ErrorCrimsonBg,
@@ -57,6 +58,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = TextSecondaryDark,
     outline = OutlineDark,
+    outlineVariant = OutlineGoldDark,
     error = Color(0xFFFF8A80),
     onError = Color(0xFF490000),
     errorContainer = Color(0xFF691212),
@@ -64,11 +66,11 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 val HireAdvocateShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable

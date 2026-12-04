@@ -104,12 +104,44 @@
         "advocateResponse": { "type": "string" },
         "milestoneSummary": { "type": "string" },
         "feeEstimateInr": { "type": "integer" },
+        "agreementStatus": { "type": "string", "enum": ["DRAFT", "ADVOCATE_SIGNED", "CLIENT_SIGNED", "DUAL_SIGNED"] },
+        "agreementTerms": { "type": "string" },
+        "agreementHash": { "type": "string" },
+        "maxRevisions": { "type": "integer" },
+        "advocateSignedAt": { "type": "string", "format": "date-time" },
+        "clientSignedAt": { "type": "string", "format": "date-time" },
         "consentDeclared": { "type": "boolean" },
         "participantUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["clientId", "clientName", "advocateId", "advocateName", "subject", "practiceArea", "description", "state", "district", "preferredChannel", "status", "consentDeclared", "participantUids", "createdAt", "updatedAt"]
+    },
+    "EngagementMilestone": {
+      "title": "EngagementMilestone",
+      "description": "Freelancing milestone proposal, deliverable submission, bounded revision tracking, and escrow funding linkage under an enquiry.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "orderIndex": { "type": "integer" },
+        "title": { "type": "string" },
+        "scopeDescription": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "dueLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PROPOSED", "ESCROW_FUNDED", "IN_PROGRESS", "DELIVERED", "REVISION_REQUESTED", "APPROVED", "DISPUTED", "REFUNDED"] },
+        "deliverableNote": { "type": "string" },
+        "deliverableFileName": { "type": "string" },
+        "revisionsUsed": { "type": "integer" },
+        "maxRevisions": { "type": "integer" },
+        "revisionFeedback": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "clientId", "advocateId", "orderIndex", "title", "scopeDescription", "amountInr", "status", "revisionsUsed", "maxRevisions", "participantUids", "createdAt", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
@@ -131,7 +163,7 @@
     },
     "PaymentRecord": {
       "title": "PaymentRecord",
-      "description": "Approved engagement fee record, invoice reference, and payment issue dispute tracking.",
+      "description": "Two-way sandbox escrow vault ledger, GST invoice (SAC 998211), credit notes, refunds, disputes, and tamper-evident SHA-256 chain.",
       "type": "object",
       "properties": {
         "enquiryId": { "type": "string" },
@@ -142,7 +174,25 @@
         "invoiceNumber": { "type": "string" },
         "amountInr": { "type": "integer" },
         "description": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING", "PAID", "DISPUTED", "REFUND_REQUESTED", "REFUNDED", "RESOLVED"] },
+        "status": { "type": "string", "enum": ["PENDING", "ESCROW_FUNDED", "RELEASED", "PAID", "PARTIALLY_REFUNDED", "DISPUTED", "REFUND_REQUESTED", "REFUNDED", "RESOLVED"] },
+        "milestoneId": { "type": "string" },
+        "milestoneTitle": { "type": "string" },
+        "direction": { "type": "string", "enum": ["CLIENT_TO_ADVOCATE", "ADVOCATE_TO_CLIENT"] },
+        "baseAmountInr": { "type": "integer" },
+        "gstRatePercent": { "type": "integer", "enum": [0, 18] },
+        "gstAmountInr": { "type": "integer" },
+        "totalAmountInr": { "type": "integer" },
+        "refundedAmountInr": { "type": "integer" },
+        "refundReason": { "type": "string" },
+        "creditNoteNumber": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["SANDBOX_UPI", "SANDBOX_CARD", "SANDBOX_NETBANKING", "SANDBOX_ESCROW_REFUND", "MANUAL_REFERENCE"] },
+        "sandboxMode": { "type": "boolean" },
+        "ledgerHash": { "type": "string" },
+        "previousLedgerHash": { "type": "string" },
+        "lastActorUid": { "type": "string" },
+        "escrowFundedAt": { "type": "string", "format": "date-time" },
+        "releasedAt": { "type": "string", "format": "date-time" },
+        "refundedAt": { "type": "string", "format": "date-time" },
         "paymentReference": { "type": "string" },
         "issueNote": { "type": "string" },
         "adminResolutionNote": { "type": "string" },
@@ -235,13 +285,17 @@
       "schema": { "$ref": "#/entities/LegalEnquiry" },
       "description": "Legal service requests and 8-stage assignments scoped to participantUids."
     },
+    "/enquiries/{enquiryId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/EngagementMilestone" },
+      "description": "Freelancing milestone proposals, deliverables, bounded revisions, and escrow linkage scoped to enquiry participants."
+    },
     "/enquiries/{enquiryId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Confidential 1-to-1 legal messages scoped to enquiry participants."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
-      "description": "Engagement fee records, invoices, and payment issue disputes."
+      "description": "Two-way sandbox escrow vault ledger, GST invoices, refunds, disputes, and SHA-256 chain."
     },
     "/complaints/{complaintId}": {
       "schema": { "$ref": "#/entities/ComplaintRecord" },

@@ -47,7 +47,8 @@ fun AgentDashboardScreen(
     enquiriesState: UiState<List<LegalEnquiry>>,
     complianceConfig: PlatformComplianceConfig,
     onDiscoverAdvocates: () -> Unit,
-    onOpenChat: (LegalEnquiry) -> Unit
+    onOpenChat: (LegalEnquiry) -> Unit,
+    onOpenWorkspace: (LegalEnquiry) -> Unit
 ) {
     val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
 
@@ -149,8 +150,13 @@ fun AgentDashboardScreen(
                         Text("Client: ${enq.clientName} • Advocate: ${enq.advocateName}", style = MaterialTheme.typography.bodySmall)
                         Text("${enq.practiceArea} • ${enq.district}, ${enq.state} • ${formatShortDate(enq.updatedAt ?: enq.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Open Confidential Communication")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { onOpenWorkspace(enq) }, modifier = Modifier.weight(1f)) {
+                                Text("Milestones")
+                            }
+                            OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
+                                Text("Chat")
+                            }
                         }
                     }
                 }

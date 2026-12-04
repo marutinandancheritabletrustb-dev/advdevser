@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +25,21 @@ data class AppPreferences(
     val manualState: String = "Gujarat",
     val manualLat: Double = 21.1702,
     val manualLng: Double = 72.8311,
-    val useGpsLocation: Boolean = false
-)
+    val useGpsLocation: Boolean = false,
+    // Local Device Security Settings (hashes never leave device)
+    val appLockEnabled: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    val screenshotProtectionEnabled: Boolean = true,
+    val appPinSalt: String = "",
+    val appPinHash: String = "",
+    val paymentPinSalt: String = "",
+    val paymentPinHash: String = "",
+    val failedPinAttempts: Int = 0,
+    val pinLockoutUntilMs: Long = 0L
+) {
+    val hasAppPin: Boolean get() = appPinSalt.isNotBlank() && appPinHash.isNotBlank()
+    val hasPaymentPin: Boolean get() = paymentPinSalt.isNotBlank() && paymentPinHash.isNotBlank()
+}
 
 class PreferencesManager(private val context: Context) {
     private object Keys {
@@ -36,6 +51,15 @@ class PreferencesManager(private val context: Context) {
         val MANUAL_LAT = doublePreferencesKey("manual_lat")
         val MANUAL_LNG = doublePreferencesKey("manual_lng")
         val USE_GPS = booleanPreferencesKey("use_gps")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val SCREENSHOT_PROTECTION = booleanPreferencesKey("screenshot_protection")
+        val APP_PIN_SALT = stringPreferencesKey("app_pin_salt")
+        val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
+        val PAYMENT_PIN_SALT = stringPreferencesKey("payment_pin_salt")
+        val PAYMENT_PIN_HASH = stringPreferencesKey("payment_pin_hash")
+        val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.hireAdvocateDataStore.data.map { prefs ->
@@ -47,7 +71,16 @@ class PreferencesManager(private val context: Context) {
             manualState = prefs[Keys.MANUAL_STATE] ?: "Gujarat",
             manualLat = prefs[Keys.MANUAL_LAT] ?: 21.1702,
             manualLng = prefs[Keys.MANUAL_LNG] ?: 72.8311,
-            useGpsLocation = prefs[Keys.USE_GPS] ?: false
+            useGpsLocation = prefs[Keys.USE_GPS] ?: false,
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            screenshotProtectionEnabled = prefs[Keys.SCREENSHOT_PROTECTION] ?: true,
+            appPinSalt = prefs[Keys.APP_PIN_SALT] ?: "",
+            appPinHash = prefs[Keys.APP_PIN_HASH] ?: "",
+            paymentPinSalt = prefs[Keys.PAYMENT_PIN_SALT] ?: "",
+            paymentPinHash = prefs[Keys.PAYMENT_PIN_HASH] ?: "",
+            failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+            pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L
         )
     }
 
@@ -71,6 +104,66 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.MANUAL_LAT] = lat
             prefs[Keys.MANUAL_LNG] = lng
             prefs[Keys.USE_GPS] = useGps
+        }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setBiometricEnabled(enabled: Boolean) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.BIOMETRIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setScreenshotProtectionEnabled(enabled: Boolean) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.SCREENSHOT_PROTECTION] = enabled
+        }
+    }
+
+    suspend fun saveAppPin(record: PinHashRecord) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.APP_PIN_SALT] = record.saltBase64
+            prefs[Keys.APP_PIN_HASH] = record.hashBase64
+            prefs[Keys.APP_LOCK_ENABLED] = true
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun savePaymentPin(record: PinHashRecord) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.PAYMENT_PIN_SALT] = record.saltBase64
+            prefs[Keys.PAYMENT_PIN_HASH] = record.hashBase64
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun recordPinFailure(currentAttempts: Int) {
+        val next = currentAttempts + 1
+        val now = System.currentTimeMillis()
+        val lockoutUntil = when {
+            next >= SecurityEngine.MAX_PIN_ATTEMPTS_HARD -> now + SecurityEngine.LOCKOUT_HARD_MS
+            next >= SecurityEngine.MAX_PIN_ATTEMPTS_SOFT -> now + SecurityEngine.LOCKOUT_SOFT_MS
+            else -> 0L
+        }
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = next
+            if (lockoutUntil > 0L) {
+                prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = lockoutUntil
+            }
+        }
+    }
+
+    suspend fun resetPinFailures() {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
         }
     }
 }

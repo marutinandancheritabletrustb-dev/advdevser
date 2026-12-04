@@ -572,3 +572,358 @@ test("Payments, complaints, immutable audit logs, and compliance config enforce 
   );
   await assertSucceeds(clientDb.collection("platform_config").doc("compliance").get());
 });
+
+// ==================== 6. FREELANCING MILESTONES & DUAL-SIGNED DIGITAL AGREEMENT ====================
+
+test("Freelancing milestones enforce role locks, bounded revisions, and dual-signed agreement anti-forgery", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+    await ctx.firestore().collection("enquiries").doc("enq_work_1").set(makeEnquiryPayload());
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  const now = pastDate(5000);
+  const milestonePayload = {
+    enquiryId: "enq_work_1",
+    clientId: CLIENT_UID,
+    advocateId: ADVOCATE_UID,
+    orderIndex: 1,
+    title: "Title Deed Audit & Legal Opinion",
+    scopeDescription: "Review 30-year revenue records, 7/12 extracts, and deliver written title search opinion.",
+    amountInr: 10000,
+    dueLabel: "5 days",
+    status: "PROPOSED",
+    revisionsUsed: 0,
+    maxRevisions: 1,
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Client cannot create advocate milestone proposals directly
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").set(milestonePayload)
+  );
+
+  // Advocate creates PROPOSED milestone
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").set(milestonePayload)
+  );
+
+  // Scoped participant query succeeds; outsider denied
+  await assertSucceeds(
+    clientDb
+      .collection("enquiries")
+      .doc("enq_work_1")
+      .collection("milestones")
+      .where("participantUids", "array-contains", CLIENT_UID)
+      .get()
+  );
+  await assertFails(
+    otherDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").get()
+  );
+
+  // Client funds milestone into ESCROW_FUNDED (amount immutable)
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "ESCROW_FUNDED",
+      amountInr: 500, // tampered!
+      paymentId: "pay_ms_001",
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "ESCROW_FUNDED",
+      paymentId: "pay_ms_001",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Advocate CANNOT self-approve or alter amount after funding
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "APPROVED",
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "DELIVERED",
+      amountInr: 25000,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Advocate submits deliverable
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "DELIVERED",
+      deliverableNote: "Completed 30-year title audit report with encumbrance findings.",
+      deliverableFileName: "title_opinion_v1.pdf",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Client requests revision #1 (within maxRevisions == 1)
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "REVISION_REQUESTED",
+      revisionsUsed: 1,
+      revisionFeedback: "Please also verify mutation entry #412.",
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Advocate re-delivers
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "DELIVERED",
+      deliverableNote: "Updated opinion with mutation entry #412 verification.",
+      deliverableFileName: "title_opinion_v2.pdf",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Client exceeding maxRevisions cap (revisionsUsed = 2 > maxRevisions = 1) is DENIED
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "REVISION_REQUESTED",
+      revisionsUsed: 2,
+      revisionFeedback: "Second revision beyond cap.",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Client approves milestone
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_work_1").collection("milestones").doc("ms_001").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Dual-signed Digital Agreement: Advocate cannot forge clientSignedAt
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_work_1").update({
+      agreementStatus: "DUAL_SIGNED",
+      advocateSignedAt: pastDate(1100),
+      clientSignedAt: pastDate(1100),
+      updatedAt: pastDate(1100),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_work_1").update({
+      agreementStatus: "ADVOCATE_SIGNED",
+      agreementTerms: "Scope: Title audit. Max revisions: 1.",
+      agreementHash: "a".repeat(64),
+      maxRevisions: 1,
+      advocateSignedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Client cannot forge advocateSignedAt, but CAN counter-sign clientSignedAt -> DUAL_SIGNED
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_work_1").update({
+      agreementStatus: "DUAL_SIGNED",
+      advocateSignedAt: pastDate(800),
+      clientSignedAt: pastDate(800),
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_work_1").update({
+      agreementStatus: "DUAL_SIGNED",
+      agreementHash: "b".repeat(64),
+      clientSignedAt: pastDate(700),
+      updatedAt: pastDate(700),
+    })
+  );
+});
+
+// ==================== 7. TWO-WAY SANDBOX ESCROW VAULT & ANTI-TAMPERING ====================
+
+test("Two-way escrow vault enforces exact milestone funding, blocks self-release/self-refund/tampering, and supports refunds & arbitration", async () => {
+  const seedNow = pastDate(6000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+    await ctx.firestore().collection("enquiries").doc("enq_esc_1").set(makeEnquiryPayload());
+    await ctx.firestore().collection("enquiries").doc("enq_esc_1").collection("milestones").doc("ms_esc_1").set({
+      enquiryId: "enq_esc_1",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      orderIndex: 1,
+      title: "Drafting Bail Application",
+      scopeDescription: "Draft and finalize bail petition with annexures.",
+      amountInr: 10000,
+      status: "PROPOSED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: seedNow,
+      updatedAt: seedNow,
+    });
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const now = pastDate(5000);
+  const validEscrowPayment = {
+    enquiryId: "enq_esc_1",
+    milestoneId: "ms_esc_1",
+    milestoneTitle: "Drafting Bail Application",
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    invoiceNumber: "INV-2026-ESC01",
+    amountInr: 11800,
+    baseAmountInr: 10000,
+    gstRatePercent: 18,
+    gstAmountInr: 1800,
+    totalAmountInr: 11800,
+    refundedAmountInr: 0,
+    direction: "CLIENT_TO_ADVOCATE",
+    paymentMethod: "SANDBOX_UPI",
+    sandboxMode: true,
+    paymentReference: "SBX-UPI-123456",
+    description: "Milestone 1: Drafting Bail Application",
+    status: "ESCROW_FUNDED",
+    ledgerHash: "c".repeat(64),
+    previousLedgerHash: "GENESIS",
+    lastActorUid: CLIENT_UID,
+    escrowFundedAt: now,
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Client funding with mismatched baseAmountInr vs milestone.amountInr is DENIED
+  await assertFails(
+    clientDb.collection("payments").doc("pay_esc_bad").set({
+      ...validEscrowPayment,
+      baseAmountInr: 100,
+      totalAmountInr: 118,
+      amountInr: 118,
+    })
+  );
+
+  // Client directly funding exact milestone amount into ESCROW_FUNDED SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_esc_1").set(validEscrowPayment)
+  );
+
+  // Advocate CANNOT self-release Escrow funds to themselves
+  await assertFails(
+    advDb.collection("payments").doc("pay_esc_1").update({
+      status: "RELEASED",
+      releasedAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Client CANNOT tamper totalAmountInr when releasing Escrow
+  await assertFails(
+    clientDb.collection("payments").doc("pay_esc_1").update({
+      status: "RELEASED",
+      amountInr: 1,
+      totalAmountInr: 1,
+      releasedAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Client CANNOT self-refund directly without Advocate or Admin
+  await assertFails(
+    clientDb.collection("payments").doc("pay_esc_1").update({
+      status: "REFUNDED",
+      refundedAmountInr: 11800,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Client releases Escrow to Advocate (Client -> Advocate)
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_esc_1").update({
+      status: "RELEASED",
+      releasedAt: pastDate(3500),
+      ledgerHash: "d".repeat(64),
+      previousLedgerHash: "c".repeat(64),
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Advocate refund exceeding totalAmountInr (15000 > 11800) is DENIED
+  await assertFails(
+    advDb.collection("payments").doc("pay_esc_1").update({
+      status: "REFUNDED",
+      direction: "ADVOCATE_TO_CLIENT",
+      refundedAmountInr: 15000,
+      refundReason: "Over-refund attack",
+      creditNoteNumber: "CN-2026-BAD",
+      paymentMethod: "SANDBOX_ESCROW_REFUND",
+      refundedAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Advocate issues valid Partial Refund back to Client with Credit Note (Advocate -> Client)
+  await assertSucceeds(
+    advDb.collection("payments").doc("pay_esc_1").update({
+      status: "PARTIALLY_REFUNDED",
+      direction: "ADVOCATE_TO_CLIENT",
+      refundedAmountInr: 4000,
+      refundReason: "Court filing waived; partial fee returned.",
+      creditNoteNumber: "CN-2026-001",
+      paymentMethod: "SANDBOX_ESCROW_REFUND",
+      refundedAt: pastDate(2500),
+      ledgerHash: "e".repeat(64),
+      previousLedgerHash: "d".repeat(64),
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Client opens dispute; Super Admin arbitrates full refund and seals terminal status
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_esc_1").update({
+      status: "DISPUTED",
+      issueNote: "Requesting review of remaining balance.",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_esc_1").update({
+      status: "REFUNDED",
+      direction: "ADVOCATE_TO_CLIENT",
+      refundedAmountInr: 11800,
+      refundReason: "Super Admin arbitration award",
+      creditNoteNumber: "CN-2026-ARB1",
+      adminResolutionNote: "Full refund awarded after deliverable audit.",
+      refundedAt: pastDate(1000),
+      ledgerHash: "f".repeat(64),
+      previousLedgerHash: "e".repeat(64),
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Terminal REFUNDED lock: neither client nor advocate can mutate afterwards
+  await assertFails(
+    advDb.collection("payments").doc("pay_esc_1").update({
+      status: "PARTIALLY_REFUNDED",
+      refundedAmountInr: 1000,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+

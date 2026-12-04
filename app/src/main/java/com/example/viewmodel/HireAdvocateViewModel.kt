@@ -12,12 +12,15 @@ import com.example.data.AuditLog
 import com.example.data.ChatMessage
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
+import com.example.data.MilestoneStatus
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PlatformComplianceConfig
+import com.example.data.SandboxPaymentMethod
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.VerificationDocument
@@ -221,6 +224,18 @@ class HireAdvocateViewModel(
                 }
             }
             .toSafeUiState("messages")
+
+    private val _selectedWorkspaceEnquiryId = MutableStateFlow<String?>(null)
+    val workspaceMilestonesState: StateFlow<UiState<List<EngagementMilestone>>> =
+        combine(_selectedWorkspaceEnquiryId, _isAdmin) { enqId, admin -> enqId to admin }
+            .flatMapLatest { (enqId, admin) ->
+                if (enqId.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeMilestones(enqId, admin)
+                }
+            }
+            .toSafeUiState("milestones")
 
     // Super Admin Real-Time Monitoring Streams (Activated ONLY when isAdmin == true)
     val adminUsersState: StateFlow<UiState<List<UserProfile>>> =
@@ -666,30 +681,160 @@ class HireAdvocateViewModel(
         }
     }
 
-    // ==================== PAYMENTS & COMPLAINTS ====================
+    // ==================== FREELANCING WORKSPACE: MILESTONES & DIGITAL AGREEMENT ====================
 
-    fun createInvoice(enquiry: LegalEnquiry, amountInr: Long, description: String) {
+    fun openMatterWorkspace(enquiryId: String) {
+        _selectedWorkspaceEnquiryId.value = enquiryId
+        _selectedEnquiryId.value = enquiryId
+    }
+
+    fun createMilestone(
+        enquiry: LegalEnquiry,
+        title: String,
+        scopeDescription: String,
+        amountInr: Long,
+        dueLabel: String,
+        maxRevisions: Int,
+        orderIndex: Int
+    ) {
+        viewModelScope.launch {
+            repository.createMilestone(enquiry, title, scopeDescription, amountInr, dueLabel, maxRevisions, orderIndex)
+                .onSuccess { showMessage("Milestone '$title' added to proposal.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to create milestone") }
+        }
+    }
+
+    fun deleteProposedMilestone(enquiryId: String, milestoneId: String) {
+        viewModelScope.launch {
+            repository.deleteProposedMilestone(enquiryId, milestoneId)
+                .onSuccess { showMessage("Proposed milestone removed.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove milestone") }
+        }
+    }
+
+    fun advocateUpdateMilestoneWork(
+        enquiryId: String,
+        milestoneId: String,
+        nextStatus: MilestoneStatus,
+        deliverableNote: String?,
+        deliverableFileName: String?
+    ) {
+        viewModelScope.launch {
+            repository.advocateUpdateMilestoneWork(enquiryId, milestoneId, nextStatus, deliverableNote, deliverableFileName)
+                .onSuccess { showMessage("Milestone updated: ${nextStatus.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update milestone") }
+        }
+    }
+
+    fun clientRequestMilestoneRevision(
+        enquiryId: String,
+        milestone: EngagementMilestone,
+        revisionFeedback: String
+    ) {
+        viewModelScope.launch {
+            repository.clientRequestMilestoneRevision(enquiryId, milestone, revisionFeedback)
+                .onSuccess { showMessage("Revision request sent to Advocate.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not request revision") }
+        }
+    }
+
+    fun signDigitalAgreement(
+        enquiry: LegalEnquiry,
+        isAdvocateSigner: Boolean,
+        termsText: String,
+        totalFeeInr: Long,
+        maxRevisions: Int
+    ) {
+        viewModelScope.launch {
+            repository.signDigitalAgreement(enquiry, isAdvocateSigner, termsText, totalFeeInr, maxRevisions)
+                .onSuccess { showMessage("Digital Engagement Agreement signed & sealed with SHA-256.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to sign digital agreement") }
+        }
+    }
+
+    // ==================== TWO-WAY SANDBOX ESCROW PAYMENTS & COMPLAINTS ====================
+
+    fun createInvoice(
+        enquiry: LegalEnquiry,
+        amountInr: Long,
+        description: String,
+        applyGst18: Boolean = false,
+        milestoneId: String? = null,
+        milestoneTitle: String? = null
+    ) {
         viewModelScope.launch {
             val role = (userProfileState.value as? UiState.Success)?.data?.role ?: "ADVOCATE"
-            repository.createPaymentRecord(enquiry, amountInr, description, role)
-                .onSuccess { showMessage("Engagement fee invoice recorded.") }
+            repository.createPaymentRecord(enquiry, amountInr, description, role, applyGst18, milestoneId, milestoneTitle)
+                .onSuccess { showMessage("Pro GST Invoice recorded (Sandbox Mode).") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to record invoice") }
         }
     }
 
-    fun updatePaymentByClient(paymentId: String, status: PaymentStatus, reference: String?, issueNote: String?) {
+    fun fundMilestoneEscrow(
+        enquiry: LegalEnquiry,
+        milestone: EngagementMilestone,
+        applyGst18: Boolean,
+        paymentMethod: SandboxPaymentMethod
+    ) {
         viewModelScope.launch {
-            repository.clientUpdatePayment(paymentId, status, reference, issueNote)
-                .onSuccess { showMessage("Payment record updated: ${status.label}") }
+            repository.clientFundEscrowForMilestone(enquiry, milestone, applyGst18, paymentMethod)
+                .onSuccess { showMessage("Sandbox Escrow funded! ₹0 real charge — funds locked safely in Vault.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not fund escrow") }
+        }
+    }
+
+    fun fundPendingInvoiceEscrow(payment: PaymentRecord, paymentMethod: SandboxPaymentMethod) {
+        viewModelScope.launch {
+            repository.clientFundPendingInvoiceEscrow(payment, paymentMethod)
+                .onSuccess { showMessage("Escrow Vault funded (Sandbox) & sealed with SHA-256.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not fund escrow") }
+        }
+    }
+
+    fun releaseEscrowToAdvocate(payment: PaymentRecord) {
+        viewModelScope.launch {
+            repository.clientReleaseEscrow(payment)
+                .onSuccess { showMessage("Escrow released to ${payment.advocateName} & ledger sealed.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not release escrow") }
+        }
+    }
+
+    fun issueAdvocateRefundToClient(payment: PaymentRecord, refundAmountInr: Long, refundReason: String) {
+        viewModelScope.launch {
+            repository.advocateIssueRefundToClient(payment, refundAmountInr, refundReason)
+                .onSuccess { showMessage("Refund of ₹$refundAmountInr issued to ${payment.clientName} with Credit Note.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not issue refund") }
+        }
+    }
+
+    fun updatePaymentByClient(payment: PaymentRecord, status: PaymentStatus, reference: String?, issueNote: String?) {
+        viewModelScope.launch {
+            repository.clientUpdatePayment(payment, status, reference, issueNote)
+                .onSuccess { showMessage("Payment updated: ${status.label}") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to update payment") }
         }
     }
 
-    fun acknowledgePaymentByAdvocate(paymentId: String, reference: String?) {
+    fun acknowledgePaymentByAdvocate(payment: PaymentRecord, reference: String?) {
         viewModelScope.launch {
-            repository.advocateAcknowledgePayment(paymentId, reference)
+            repository.advocateAcknowledgePayment(payment, reference)
                 .onSuccess { showMessage("Invoice marked as Paid (Received).") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to mark invoice as paid") }
+        }
+    }
+
+    fun logSecurityAuditEvent(action: String, details: String, severity: String = "INFO") {
+        viewModelScope.launch {
+            val role = if (_adminModeActive.value && _isAdmin.value) "ADMIN"
+            else (userProfileState.value as? UiState.Success)?.data?.role ?: "CLIENT"
+            repository.recordAuditLog(
+                actorRole = role,
+                action = action,
+                category = "SECURITY",
+                severity = severity,
+                targetId = currentUserId,
+                details = details
+            )
         }
     }
 
@@ -742,12 +887,17 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun adminResolvePayment(paymentId: String, status: PaymentStatus, note: String) {
+    fun adminResolvePayment(
+        payment: PaymentRecord,
+        status: PaymentStatus,
+        note: String,
+        refundAmountInr: Long? = null
+    ) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
-            repository.adminResolvePayment(paymentId, status, note)
-                .onSuccess { showMessage("Payment updated to ${status.label}") }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to resolve payment") }
+            repository.adminResolvePayment(payment, status, note, refundAmountInr)
+                .onSuccess { showMessage("Arbitration complete: ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to arbitrate payment") }
         }
     }
 

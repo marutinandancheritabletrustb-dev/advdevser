@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import com.example.core.SecurityEngine
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -21,10 +22,10 @@ enum class EnquiryStatus(val wireValue: String, val label: String, val stepIndex
     SUBMITTED("SUBMITTED", "Enquiry Submitted", 0),
     UNDER_REVIEW("UNDER_REVIEW", "Under Review", 1),
     MATCHING("MATCHING", "Professional Matching", 2),
-    RESPONSE_RECEIVED("RESPONSE_RECEIVED", "Response Received", 3),
-    DISCUSSION("DISCUSSION", "Engagement Discussion", 4),
-    CONFIRMED("CONFIRMED", "Engagement Confirmed", 5),
-    IN_PROGRESS("IN_PROGRESS", "In Progress", 6),
+    RESPONSE_RECEIVED("RESPONSE_RECEIVED", "Proposal Received", 3),
+    DISCUSSION("DISCUSSION", "Scope & Terms", 4),
+    CONFIRMED("CONFIRMED", "Agreement Signed", 5),
+    IN_PROGRESS("IN_PROGRESS", "Milestones Active", 6),
     COMPLETED("COMPLETED", "Completed", 7),
     CLOSED("CLOSED", "Closed", 7);
 
@@ -33,6 +34,34 @@ enum class EnquiryStatus(val wireValue: String, val label: String, val stepIndex
     companion object {
         fun fromWire(raw: String?): EnquiryStatus =
             entries.firstOrNull { it.wireValue == raw } ?: SUBMITTED
+    }
+}
+
+enum class AgreementStatus(val wireValue: String, val label: String) {
+    DRAFT("DRAFT", "Draft Agreement"),
+    ADVOCATE_SIGNED("ADVOCATE_SIGNED", "Signed by Advocate"),
+    CLIENT_SIGNED("CLIENT_SIGNED", "Signed by Client"),
+    DUAL_SIGNED("DUAL_SIGNED", "Dual-Signed & Sealed");
+
+    companion object {
+        fun fromWire(raw: String?): AgreementStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: DRAFT
+    }
+}
+
+enum class MilestoneStatus(val wireValue: String, val label: String) {
+    PROPOSED("PROPOSED", "Proposed"),
+    ESCROW_FUNDED("ESCROW_FUNDED", "Escrow Funded"),
+    IN_PROGRESS("IN_PROGRESS", "In Progress"),
+    DELIVERED("DELIVERED", "Deliverable Ready"),
+    REVISION_REQUESTED("REVISION_REQUESTED", "Revision Requested"),
+    APPROVED("APPROVED", "Approved & Released"),
+    DISPUTED("DISPUTED", "In Dispute"),
+    REFUNDED("REFUNDED", "Refunded");
+
+    companion object {
+        fun fromWire(raw: String?): MilestoneStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: PROPOSED
     }
 }
 
@@ -48,16 +77,34 @@ enum class VerificationStatus(val wireValue: String, val label: String) {
 }
 
 enum class PaymentStatus(val wireValue: String, val label: String) {
-    PENDING("PENDING", "Pending"),
-    PAID("PAID", "Paid"),
-    DISPUTED("DISPUTED", "Payment Issue / Disputed"),
+    PENDING("PENDING", "Awaiting Funding"),
+    ESCROW_FUNDED("ESCROW_FUNDED", "Held in Escrow Vault"),
+    RELEASED("RELEASED", "Released to Advocate"),
+    PAID("PAID", "Paid (Direct)"),
+    PARTIALLY_REFUNDED("PARTIALLY_REFUNDED", "Partially Refunded"),
+    DISPUTED("DISPUTED", "Escrow Disputed"),
     REFUND_REQUESTED("REFUND_REQUESTED", "Refund Requested"),
-    REFUNDED("REFUNDED", "Refunded"),
-    RESOLVED("RESOLVED", "Issue Resolved");
+    REFUNDED("REFUNDED", "Refunded to Client"),
+    RESOLVED("RESOLVED", "Arbitrated & Resolved");
+
+    fun isTerminal(): Boolean = this == REFUNDED || this == RESOLVED
 
     companion object {
         fun fromWire(raw: String?): PaymentStatus =
             entries.firstOrNull { it.wireValue == raw } ?: PENDING
+    }
+}
+
+enum class SandboxPaymentMethod(val wireValue: String, val label: String, val subtitle: String) {
+    SANDBOX_UPI("SANDBOX_UPI", "Test UPI (Instant)", "Simulated VPA: testclient@okaxis • ₹0 real charge"),
+    SANDBOX_CARD("SANDBOX_CARD", "Test Corporate Card", "Simulated Visa •••• 4242 • ₹0 real charge"),
+    SANDBOX_NETBANKING("SANDBOX_NETBANKING", "Test NetBanking / NEFT", "Simulated IMPS/NEFT Vault • ₹0 real charge"),
+    SANDBOX_ESCROW_REFUND("SANDBOX_ESCROW_REFUND", "Escrow Refund Credit Note", "Advocate -> Client Test Reversal"),
+    MANUAL_REFERENCE("MANUAL_REFERENCE", "Direct Chamber Receipt", "Offline UTR / Cheque Reference");
+
+    companion object {
+        fun fromWire(raw: String?): SandboxPaymentMethod =
+            entries.firstOrNull { it.wireValue == raw } ?: SANDBOX_UPI
     }
 }
 
@@ -170,7 +217,37 @@ data class LegalEnquiry(
     val advocateResponse: String? = null,
     val milestoneSummary: String? = null,
     val feeEstimateInr: Long? = null,
+    val agreementStatus: String? = null,
+    val agreementTerms: String? = null,
+    val agreementHash: String? = null,
+    val maxRevisions: Long? = null,
+    val advocateSignedAt: Timestamp? = null,
+    val clientSignedAt: Timestamp? = null,
     val consentDeclared: Boolean = true,
+    val participantUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class EngagementMilestone(
+    @DocumentId val id: String = "",
+    val enquiryId: String = "",
+    val clientId: String = "",
+    val advocateId: String = "",
+    val orderIndex: Long = 1L,
+    val title: String = "",
+    val scopeDescription: String = "",
+    val amountInr: Long = 0L,
+    val dueLabel: String? = null,
+    val status: String = "PROPOSED",
+    val deliverableNote: String? = null,
+    val deliverableFileName: String? = null,
+    val revisionsUsed: Long = 0L,
+    val maxRevisions: Long = 2L,
+    val revisionFeedback: String? = null,
+    val paymentId: String? = null,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -205,13 +282,53 @@ data class PaymentRecord(
     val amountInr: Long = 0L,
     val description: String = "",
     val status: String = "PENDING",
+    val milestoneId: String? = null,
+    val milestoneTitle: String? = null,
+    val direction: String? = "CLIENT_TO_ADVOCATE",
+    val baseAmountInr: Long? = null,
+    val gstRatePercent: Long? = null,
+    val gstAmountInr: Long? = null,
+    val totalAmountInr: Long? = null,
+    val refundedAmountInr: Long? = null,
+    val refundReason: String? = null,
+    val creditNoteNumber: String? = null,
+    val paymentMethod: String? = null,
+    val sandboxMode: Boolean? = true,
+    val ledgerHash: String? = null,
+    val previousLedgerHash: String? = null,
+    val lastActorUid: String? = null,
+    val escrowFundedAt: Timestamp? = null,
+    val releasedAt: Timestamp? = null,
+    val refundedAt: Timestamp? = null,
     val paymentReference: String? = null,
     val issueNote: String? = null,
     val adminResolutionNote: String? = null,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectiveBaseInr: Long get() = baseAmountInr ?: amountInr
+    val effectiveGstInr: Long get() = gstAmountInr ?: 0L
+    val effectiveTotalInr: Long get() = totalAmountInr ?: amountInr
+    val effectiveRefundedInr: Long get() = refundedAmountInr ?: 0L
+    val netReleasedInr: Long get() = (effectiveTotalInr - effectiveRefundedInr).coerceAtLeast(0L)
+
+    fun verifyLedgerIntegrity(): Boolean {
+        val recorded = ledgerHash ?: return false
+        val actor = lastActorUid ?: return false
+        val expected = SecurityEngine.computePaymentLedgerHash(
+            paymentId = id,
+            enquiryId = enquiryId,
+            milestoneId = milestoneId,
+            totalAmountInr = effectiveTotalInr,
+            refundedAmountInr = effectiveRefundedInr,
+            status = status,
+            actorUid = actor,
+            previousHash = previousLedgerHash
+        )
+        return recorded.equals(expected, ignoreCase = true)
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -254,8 +371,7 @@ data class PlatformComplianceConfig(
     val publicRatingsEnabled: Boolean = false,
     val agentCommissionEnabled: Boolean = false,
     val advocatePhotosPublic: Boolean = false,
-    val complianceNotice: String = "BCI Rule 36 compliance mode active. Paid ranking, solicitation, public star ratings, and referral commissions remain disabled pending legal counsel approval.",
-    val updatedBy: String = "system",
-    @ServerTimestamp val createdAt: Timestamp? = null,
+    val complianceNotice: String = "Operates strictly as a BCI Rule 36 compliant factual information, milestone collaboration, and sandbox fee tracking platform. No solicitation, advertising, paid ranking, or real money payment processing during testing.",
+    val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

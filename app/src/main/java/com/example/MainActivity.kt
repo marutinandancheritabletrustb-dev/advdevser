@@ -1,5 +1,8 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,6 +79,7 @@ import com.example.auth.signOut
 import com.example.core.AppPreferences
 import com.example.core.LocalAppStrings
 import com.example.core.PreferencesManager
+import com.example.core.SecurityEngine
 import com.example.core.stringsForLanguage
 import com.example.data.AdvocateProfile
 import com.example.data.HireAdvocateRepository
@@ -88,21 +93,27 @@ import com.example.ui.screens.AdvocateProfileFormScreen
 import com.example.ui.screens.AdvocateRegistrationScreen
 import com.example.ui.screens.AgentDashboardScreen
 import com.example.ui.screens.AgentRegistrationScreen
+import com.example.ui.screens.AppLockOverlayScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ClientHomeScreen
 import com.example.ui.screens.ClientRegistrationScreen
 import com.example.ui.screens.ClientWorkHubScreen
 import com.example.ui.screens.DiscoverAdvocatesScreen
 import com.example.ui.screens.EnquiryChatScreen
+import com.example.ui.screens.EscrowPaymentHubScreen
 import com.example.ui.screens.LanguageSelectionScreen
+import com.example.ui.screens.MatterWorkspaceScreen
 import com.example.ui.screens.MessagesListScreen
-import com.example.ui.screens.PaymentsAndInvoicesScreen
 import com.example.ui.screens.PendingManualRegistration
+import com.example.ui.screens.PinAuthModal
+import com.example.ui.screens.PinDialogPurpose
 import com.example.ui.screens.ProfileAndSettingsScreen
 import com.example.ui.screens.RoleSelectionScreen
+import com.example.ui.screens.SecurityCenterScreen
 import com.example.ui.screens.SplashLoadingScreen
 import com.example.ui.screens.SubmitLegalEnquiryScreen
 import com.example.ui.screens.SuperAdminConsoleScreen
+import com.example.ui.theme.EscrowEmerald
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.HireAdvocateTheme
 import com.example.ui.theme.NavyPrimary
@@ -134,14 +145,28 @@ private enum class MainTab(val icon: ImageVector) {
     PROFILE(Icons.Filled.Person)
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 private sealed interface ActiveSubScreen {
     data object None : ActiveSubScreen
     data class AdvocateDetail(val advocate: AdvocateProfile) : ActiveSubScreen
     data class SubmitEnquiry(val advocate: AdvocateProfile) : ActiveSubScreen
     data class Chat(val enquiry: LegalEnquiry) : ActiveSubScreen
+    data class MatterWorkspace(val enquiryId: String) : ActiveSubScreen
     data object Payments : ActiveSubScreen
+    data object SecurityCenter : ActiveSubScreen
     data object EditAdvocateProfile : ActiveSubScreen
 }
+
+private data class PendingPaymentPinAction(
+    val title: String,
+    val subtitle: String,
+    val onAuthorized: () -> Unit
+)
 
 @Composable
 fun HireAdvocateRootApp() {
@@ -150,6 +175,14 @@ fun HireAdvocateRootApp() {
     val preferencesManager = remember(context) { PreferencesManager(context.applicationContext) }
     val preferences by preferencesManager.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    // Apply Android FLAG_SECURE dynamically to shield legal documents & payment PINs from screenshots/recents
+    LaunchedEffect(preferences.screenshotProtectionEnabled) {
+        SecurityEngine.applyScreenshotProtection(
+            activity = context.findActivity(),
+            enabled = preferences.screenshotProtectionEnabled
+        )
+    }
 
     val firebaseReady = remember(context) {
         try {
@@ -403,6 +436,7 @@ private fun AuthenticatedHireAdvocateShell(
     val myEnquiriesState by vm.myEnquiriesState.collectAsStateWithLifecycle()
     val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
+    val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
 
     // Admin streams (active only when isAdmin == true)
     val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
@@ -418,6 +452,14 @@ private fun AuthenticatedHireAdvocateShell(
     var subScreen by remember { mutableStateOf<ActiveSubScreen>(ActiveSubScreen.None) }
     var showLocationPicker by remember { mutableStateOf(false) }
     var postAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
+
+    // Vault Lock & Payment Confirmation PIN gate states
+    var sessionUnlocked by remember { mutableStateOf(false) }
+    var pendingPinAction by remember { mutableStateOf<PendingPaymentPinAction?>(null) }
+
+    val requestPaymentPin: (String, String, () -> Unit) -> Unit = { title, subtitle, onAuthorized ->
+        pendingPinAction = PendingPaymentPinAction(title, subtitle, onAuthorized)
+    }
 
     LaunchedEffect(pendingRegistration, userProfileState) {
         if (pendingRegistration != null && userProfileState is UiState.Success) {
@@ -451,9 +493,34 @@ private fun AuthenticatedHireAdvocateShell(
         }
     }
 
+    val openMatterWorkspace: (LegalEnquiry) -> Unit = { enq ->
+        vm.openMatterWorkspace(enq.id)
+        subScreen = ActiveSubScreen.MatterWorkspace(enq.id)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Super Admin Console Full-Screen Mode
-        if (adminModeActive && isAdmin) {
+        // 0. App Lock Vault Overlay (Biometric / Device Credential / 4-digit Salted PBKDF2 PIN)
+        if (preferences.appLockEnabled && preferences.hasAppPin && !sessionUnlocked) {
+            AppLockOverlayScreen(
+                preferences = preferences,
+                onUnlocked = {
+                    sessionUnlocked = true
+                    vm.logSecurityAuditEvent("APP_VAULT_UNLOCKED", "User unlocked local Security Vault.")
+                },
+                onPinFailed = { currentAttempts ->
+                    scope.launch { preferencesManager.recordPinFailure(currentAttempts) }
+                    vm.logSecurityAuditEvent(
+                        "APP_PIN_FAILED",
+                        "Incorrect App Vault PIN attempt #${currentAttempts + 1}.",
+                        severity = "WARNING"
+                    )
+                },
+                onPinVerifiedReset = {
+                    scope.launch { preferencesManager.resetPinFailures() }
+                }
+            )
+        } else if (adminModeActive && isAdmin) {
+            // 1. Super Admin Console Full-Screen Mode
             SuperAdminConsoleScreen(
                 adminEmail = vm.currentUserEmail,
                 usersState = adminUsersState,
@@ -466,7 +533,7 @@ private fun AuthenticatedHireAdvocateShell(
                 onToggleUserStatus = { vm.adminToggleUserStatus(it) },
                 onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
                 onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
-                onResolvePayment = { id, st, note -> vm.adminResolvePayment(id, st, note) },
+                onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
                 onUpdateComplaint = { id, st, note -> vm.adminUpdateComplaint(id, st, note) },
                 onSaveCompliance = { vm.adminSaveCompliance(it) },
                 onExitAdminConsole = { vm.setAdminMode(false) }
@@ -660,17 +727,129 @@ private fun AuthenticatedHireAdvocateShell(
                                 )
                             }
 
+                            is ActiveSubScreen.MatterWorkspace -> {
+                                val allEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty()
+                                val liveEnquiry = allEnquiries.firstOrNull { it.id == active.enquiryId }
+                                val matterPayments = (myPaymentsState as? UiState.Success)
+                                    ?.data
+                                    .orEmpty()
+                                    .filter { it.enquiryId == active.enquiryId }
+                                if (liveEnquiry == null) {
+                                    BackHandler { subScreen = ActiveSubScreen.None }
+                                    SplashLoadingScreen()
+                                } else {
+                                    MatterWorkspaceScreen(
+                                        enquiry = liveEnquiry,
+                                        currentUserId = vm.currentUserId,
+                                        milestonesState = workspaceMilestonesState,
+                                        matterPayments = matterPayments,
+                                        onBack = { subScreen = ActiveSubScreen.None },
+                                        onOpenChat = {
+                                            vm.openChatForEnquiry(liveEnquiry.id)
+                                            subScreen = ActiveSubScreen.Chat(liveEnquiry)
+                                        },
+                                        onOpenPaymentsHub = { subScreen = ActiveSubScreen.Payments },
+                                        onCreateMilestone = { title, scopeDesc, amt, due, maxRev, orderIdx ->
+                                            vm.createMilestone(liveEnquiry, title, scopeDesc, amt, due, maxRev, orderIdx)
+                                        },
+                                        onDeleteMilestone = { mId ->
+                                            vm.deleteProposedMilestone(liveEnquiry.id, mId)
+                                        },
+                                        onAdvocateUpdateMilestone = { mId, nextSt, note, file ->
+                                            vm.advocateUpdateMilestoneWork(liveEnquiry.id, mId, nextSt, note, file)
+                                        },
+                                        onClientRequestRevision = { milestone, feedback ->
+                                            vm.clientRequestMilestoneRevision(liveEnquiry.id, milestone, feedback)
+                                        },
+                                        onFundMilestoneEscrow = { milestone, applyGst18, method ->
+                                            vm.fundMilestoneEscrow(liveEnquiry, milestone, applyGst18, method)
+                                        },
+                                        onReleaseMilestoneEscrow = { payment ->
+                                            vm.releaseEscrowToAdvocate(payment)
+                                        },
+                                        onSignAgreement = { isAdv, terms, totalFee, maxRev ->
+                                            vm.signDigitalAgreement(liveEnquiry, isAdv, terms, totalFee, maxRev)
+                                        },
+                                        onRequirePaymentPin = requestPaymentPin
+                                    )
+                                }
+                            }
+
                             is ActiveSubScreen.Payments -> {
-                                PaymentsAndInvoicesScreen(
+                                EscrowPaymentHubScreen(
                                     paymentsState = myPaymentsState,
+                                    enquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                                    currentRole = UserRole.fromWire(profile.role),
                                     currentUserId = vm.currentUserId,
-                                    onClientUpdatePayment = { id, status, ref, issueNote ->
-                                        vm.updatePaymentByClient(id, status, ref, issueNote)
+                                    onBack = { subScreen = ActiveSubScreen.None },
+                                    onCreateInvoice = { enq, baseAmt, desc, applyGst18 ->
+                                        vm.createInvoice(enq, baseAmt, desc, applyGst18)
                                     },
-                                    onAdvocateAcknowledgePayment = { id, ref ->
-                                        vm.acknowledgePaymentByAdvocate(id, ref)
+                                    onFundPendingEscrow = { payment, method ->
+                                        vm.fundPendingInvoiceEscrow(payment, method)
                                     },
-                                    onBack = { subScreen = ActiveSubScreen.None }
+                                    onReleaseEscrow = { payment ->
+                                        vm.releaseEscrowToAdvocate(payment)
+                                    },
+                                    onIssueAdvocateRefund = { payment, refundAmt, reason ->
+                                        vm.issueAdvocateRefundToClient(payment, refundAmt, reason)
+                                    },
+                                    onClientDisputeOrRefundRequest = { payment, status, reason ->
+                                        vm.updatePaymentByClient(payment, status, payment.paymentReference, reason)
+                                    },
+                                    onAdvocateAcknowledgePaid = { payment, ref ->
+                                        vm.acknowledgePaymentByAdvocate(payment, ref)
+                                    },
+                                    onRequirePaymentPin = requestPaymentPin
+                                )
+                            }
+
+                            is ActiveSubScreen.SecurityCenter -> {
+                                SecurityCenterScreen(
+                                    preferences = preferences,
+                                    onBack = { subScreen = ActiveSubScreen.None },
+                                    onToggleAppLock = { enabled ->
+                                        scope.launch { preferencesManager.setAppLockEnabled(enabled) }
+                                        if (enabled) sessionUnlocked = true
+                                        vm.logSecurityAuditEvent(
+                                            "APP_LOCK_TOGGLED",
+                                            "App Vault Lock ${if (enabled) "enabled" else "disabled"}."
+                                        )
+                                    },
+                                    onSaveAppPin = { record ->
+                                        scope.launch { preferencesManager.saveAppPin(record) }
+                                        sessionUnlocked = true
+                                        vm.showMessage("App Vault PIN sealed with PBKDF2-HMAC-SHA256.")
+                                        vm.logSecurityAuditEvent("APP_PIN_UPDATED", "User created or rotated App Vault PIN.")
+                                    },
+                                    onToggleBiometric = { enabled ->
+                                        scope.launch { preferencesManager.setBiometricEnabled(enabled) }
+                                        vm.logSecurityAuditEvent(
+                                            "BIOMETRIC_TOGGLED",
+                                            "Biometric unlock ${if (enabled) "enabled" else "disabled"}."
+                                        )
+                                    },
+                                    onToggleScreenshotShield = { enabled ->
+                                        scope.launch { preferencesManager.setScreenshotProtectionEnabled(enabled) }
+                                        vm.showMessage(
+                                            if (enabled) "Screenshot & App Switcher Shield enabled."
+                                            else "Screenshot Shield disabled."
+                                        )
+                                        vm.logSecurityAuditEvent(
+                                            "SCREENSHOT_SHIELD_TOGGLED",
+                                            "FLAG_SECURE screenshot protection ${if (enabled) "enabled" else "disabled"}."
+                                        )
+                                    },
+                                    onSavePaymentPin = { record ->
+                                        scope.launch { preferencesManager.savePaymentPin(record) }
+                                        vm.showMessage("Payment Confirmation PIN sealed on device.")
+                                        vm.logSecurityAuditEvent("PAYMENT_PIN_UPDATED", "User created or rotated Payment Confirmation PIN.")
+                                    },
+                                    onLockNow = {
+                                        sessionUnlocked = false
+                                        subScreen = ActiveSubScreen.None
+                                        vm.logSecurityAuditEvent("APP_VAULT_LOCKED_MANUALLY", "User manually locked the app vault.")
+                                    }
                                 )
                             }
 
@@ -755,6 +934,16 @@ private fun AuthenticatedHireAdvocateShell(
                             }
                         },
                         actions = {
+                            IconButton(
+                                onClick = { subScreen = ActiveSubScreen.SecurityCenter },
+                                modifier = Modifier.testTag("topbar_security_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Open Security & Privacy Vault",
+                                    tint = if (preferences.screenshotProtectionEnabled || preferences.hasPaymentPin) EscrowEmerald else MaterialTheme.colorScheme.primary
+                                )
+                            }
                             IconButton(
                                 onClick = { showLocationPicker = true },
                                 modifier = Modifier.testTag("topbar_location_button")
@@ -865,7 +1054,8 @@ private fun AuthenticatedHireAdvocateShell(
                                 onOpenChat = { enq ->
                                     vm.openChatForEnquiry(enq.id)
                                     subScreen = ActiveSubScreen.Chat(enq)
-                                }
+                                },
+                                onOpenWorkspace = openMatterWorkspace
                             )
 
                             UserRole.AGENT -> AgentDashboardScreen(
@@ -876,7 +1066,8 @@ private fun AuthenticatedHireAdvocateShell(
                                 onOpenChat = { enq ->
                                     vm.openChatForEnquiry(enq.id)
                                     subScreen = ActiveSubScreen.Chat(enq)
-                                }
+                                },
+                                onOpenWorkspace = openMatterWorkspace
                             )
                         }
 
@@ -896,6 +1087,7 @@ private fun AuthenticatedHireAdvocateShell(
                                 vm.openChatForEnquiry(enq.id)
                                 subScreen = ActiveSubScreen.Chat(enq)
                             },
+                            onOpenWorkspace = openMatterWorkspace,
                             onClientAdvanceStatus = { id, st -> vm.clientAdvanceEnquiry(id, st) },
                             onOpenPayments = { subScreen = ActiveSubScreen.Payments }
                         )
@@ -929,6 +1121,7 @@ private fun AuthenticatedHireAdvocateShell(
                             onSelectLanguage = { vm.setLanguage(it) },
                             onToggleDarkTheme = { vm.setDarkTheme(it) },
                             onOpenLocationPicker = { showLocationPicker = true },
+                            onOpenSecurityCenter = { subScreen = ActiveSubScreen.SecurityCenter },
                             onOpenAdminConsole = { vm.setAdminMode(true) },
                             onFilePlatformComplaint = { cat, desc ->
                                 vm.submitComplaint("platform", "Hire Advocate Support", cat, desc)
@@ -952,6 +1145,42 @@ private fun AuthenticatedHireAdvocateShell(
                     }
                 }
             }
+        }
+
+        // Global Payment Confirmation PIN Gate (verifies existing PIN or creates one first-time seamlessly)
+        val pinAction = pendingPinAction
+        if (pinAction != null) {
+            PinAuthModal(
+                purpose = if (preferences.hasPaymentPin) PinDialogPurpose.VERIFY_PAYMENT_PIN else PinDialogPurpose.CREATE_PAYMENT_PIN,
+                actionTitle = if (preferences.hasPaymentPin) pinAction.title else "Create 4-Digit Payment PIN",
+                actionSubtitle = if (preferences.hasPaymentPin) pinAction.subtitle
+                else "Set a dedicated Payment PIN once to authorize Escrow funding, releases & refunds. Then your action continues automatically.",
+                preferences = preferences,
+                onDismiss = { pendingPinAction = null },
+                onPinCreated = { record ->
+                    scope.launch { preferencesManager.savePaymentPin(record) }
+                    vm.logSecurityAuditEvent("PAYMENT_PIN_CREATED", "Created Payment Confirmation PIN for escrow & refund actions.")
+                    val callback = pinAction.onAuthorized
+                    pendingPinAction = null
+                    callback()
+                },
+                onVerified = {
+                    val callback = pinAction.onAuthorized
+                    pendingPinAction = null
+                    callback()
+                },
+                onPinFailed = { currentAttempts ->
+                    scope.launch { preferencesManager.recordPinFailure(currentAttempts) }
+                    vm.logSecurityAuditEvent(
+                        "PAYMENT_PIN_FAILED",
+                        "Incorrect Payment PIN attempt #${currentAttempts + 1}.",
+                        severity = "WARNING"
+                    )
+                },
+                onPinVerifiedReset = {
+                    scope.launch { preferencesManager.resetPinFailures() }
+                }
+            )
         }
 
         SnackbarHost(

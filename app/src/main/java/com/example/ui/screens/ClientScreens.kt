@@ -1086,6 +1086,7 @@ fun SubmitLegalEnquiryScreen(
 fun ClientWorkHubScreen(
     enquiriesState: UiState<List<LegalEnquiry>>,
     onOpenChat: (LegalEnquiry) -> Unit,
+    onOpenWorkspace: (LegalEnquiry) -> Unit,
     onClientAdvanceStatus: (enquiryId: String, status: EnquiryStatus) -> Unit,
     onOpenPayments: () -> Unit
 ) {
@@ -1228,6 +1229,15 @@ fun ClientWorkHubScreen(
                                     }
 
                                     Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { onOpenWorkspace(enq) },
+                                        modifier = Modifier.fillMaxWidth().testTag("client_open_workspace_${enq.id}")
+                                    ) {
+                                        Icon(Icons.Filled.WorkHistory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Open Milestones, Agreement & Escrow")
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         OutlinedButton(
                                             onClick = { onOpenChat(enq) },
@@ -1238,7 +1248,7 @@ fun ClientWorkHubScreen(
                                             Text("Chat")
                                         }
                                         if (st == EnquiryStatus.RESPONSE_RECEIVED || st == EnquiryStatus.DISCUSSION) {
-                                            Button(
+                                            OutlinedButton(
                                                 onClick = { onClientAdvanceStatus(enq.id, EnquiryStatus.CONFIRMED) },
                                                 modifier = Modifier.weight(1f)
                                             ) {
@@ -1524,6 +1534,7 @@ fun ProfileAndSettingsScreen(
     onSelectLanguage: (String) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onOpenLocationPicker: () -> Unit,
+    onOpenSecurityCenter: () -> Unit,
     onOpenAdminConsole: () -> Unit,
     onFilePlatformComplaint: (category: String, description: String) -> Unit,
     onDeleteAccount: () -> Unit,
@@ -1562,13 +1573,40 @@ fun ProfileAndSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Super Admin Console", style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Text(
-                            "Manage all users, advocate verifications, payment issues, complaints & security audit logs.",
+                            "Manage all users, advocate verifications, escrow arbitration, complaints & security audit logs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = GoldAccent
                         )
                     }
                     Text("OPEN", color = GoldAccent, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+
+        // Security & Privacy Vault Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenSecurityCenter)
+                .testTag("settings_open_security_vault"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.2.dp, GoldAccent)
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Security & Privacy Vault", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Biometric / PIN App Lock, Screenshot Shield (FLAG_SECURE), Payment Confirmation PIN & SHA-256 Ledger.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("MANAGE", color = GoldAccent, fontWeight = FontWeight.Bold)
             }
         }
 
