@@ -46,22 +46,35 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 --decode > debug.keystore
-            echo "Restored debug.keystore from repository debug.keystore.base64."
+            RAW_B64="$(cat debug.keystore.base64)"
+            KS_SOURCE="repo:debug.keystore.base64"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            CLEAN_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=')"
-            echo "DEBUG_KEYSTORE_BASE64 length: ${#CLEAN_B64} chars"
-            printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore
-            echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
+            RAW_B64="$DEBUG_KEYSTORE_BASE64"
+            KS_SOURCE="secret:DEBUG_KEYSTORE_BASE64"
           else
-            echo "::error::debug.keystore.base64 is missing! Commit debug.keystore.base64 OR add its full contents as a GitHub Actions secret named DEBUG_KEYSTORE_BASE64, then re-run."
+            echo "::error::debug.keystore.base64 is missing! Add the full contents of debug.keystore.base64 as GitHub Actions secret DEBUG_KEYSTORE_BASE64, then re-run."
+            exit 1
+          fi
+          CLEAN_B64="$(printf '%s' "$RAW_B64" | tr -cd 'A-Za-z0-9+/=')"
+          # Handle accidental line-number prefix (e.g. "1MIIKVg...") from mobile code viewers
+          if [[ "$CLEAN_B64" != MII* && "$CLEAN_B64" != /u3* && "$CLEAN_B64" == *MIIK* ]]; then
+            PREFIX_PART="${CLEAN_B64%%MIIK*}"
+            if [ "${#PREFIX_PART}" -le 40 ]; then
+              CLEAN_B64="MIIK${CLEAN_B64#*MIIK}"
+            fi
+          fi
+          echo "Source: ${KS_SOURCE} | Base64 length: ${#CLEAN_B64} chars"
+          if ! printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore 2>/tmp/b64_err.txt; then
+            B64_ERR="$(tr '\n' ' ' < /tmp/b64_err.txt)"
+            echo "::error::Base64 decode failed (${KS_SOURCE}, len=${#CLEAN_B64}): ${B64_ERR}"
             exit 1
           fi
           KS_BYTES="$(wc -c < debug.keystore)"
-          echo "Decoded debug.keystore size: ${KS_BYTES} bytes (expected ~2652)"
+          echo "Decoded debug.keystore size: ${KS_BYTES} bytes"
           if ! KT_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1)"; then
             echo "$KT_OUT"
-            echo "::error::debug.keystore is invalid or truncated! Re-copy the ENTIRE debug.keystore.base64 file from AI Studio (3536 characters starting with MIIKVg...) into the GitHub Secret DEBUG_KEYSTORE_BASE64."
+            KT_SUMMARY="$(printf '%s' "$KT_OUT" | tr '\n' ' ' | cut -c1-220)"
+            echo "::error::Invalid debug.keystore (${KS_SOURCE}, b64_len=${#CLEAN_B64}, bytes=${KS_BYTES}): ${KT_SUMMARY}"
             exit 1
           fi
           printf '%s\n' "$KT_OUT" | grep -E "SHA1:|SHA256:" || printf '%s\n' "$KT_OUT"
