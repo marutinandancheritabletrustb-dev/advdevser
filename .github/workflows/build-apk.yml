@@ -46,11 +46,11 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 --decode > debug.keystore
             echo "Restored debug.keystore from repository debug.keystore.base64."
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            CLEAN_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n \t')"
-            echo "DEBUG_KEYSTORE_BASE64 length: ${#CLEAN_B64} chars (expected ~3536)"
+            CLEAN_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=')"
+            echo "DEBUG_KEYSTORE_BASE64 length: ${#CLEAN_B64} chars"
             printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore
             echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
           else
