@@ -45,39 +45,56 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            RAW_B64="$(cat debug.keystore.base64)"
-            KS_SOURCE="repo:debug.keystore.base64"
-          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            RAW_B64="$DEBUG_KEYSTORE_BASE64"
-            KS_SOURCE="secret:DEBUG_KEYSTORE_BASE64"
-          else
-            echo "::error::debug.keystore.base64 is missing! Add the full contents of debug.keystore.base64 as GitHub Actions secret DEBUG_KEYSTORE_BASE64, then re-run."
-            exit 1
-          fi
-          CLEAN_B64="$(printf '%s' "$RAW_B64" | tr -cd 'A-Za-z0-9+/=')"
-          # Handle accidental line-number prefix (e.g. "1MIIKVg...") from mobile code viewers
-          if [[ "$CLEAN_B64" != MII* && "$CLEAN_B64" != /u3* && "$CLEAN_B64" == *MIIK* ]]; then
-            PREFIX_PART="${CLEAN_B64%%MIIK*}"
-            if [ "${#PREFIX_PART}" -le 40 ]; then
-              CLEAN_B64="MIIK${CLEAN_B64#*MIIK}"
+          try_decode_ks() {
+            local LABEL="$1"
+            local RAW="$2"
+            local CLEAN
+            CLEAN="$(printf '%s' "$RAW" | tr -cd 'A-Za-z0-9+/=')"
+            if [[ "$CLEAN" != MII* && "$CLEAN" != /u3* && "$CLEAN" == *MIIK* ]]; then
+              local PREFIX="${CLEAN%%MIIK*}"
+              if [ "${#PREFIX}" -le 40 ]; then
+                CLEAN="MIIK${CLEAN#*MIIK}"
+              fi
+            fi
+            echo "Trying ${LABEL}: b64_len=${#CLEAN}"
+            if ! printf '%s' "$CLEAN" | base64 --decode > debug.keystore.tmp 2>/tmp/b64_err.txt; then
+              LAST_ERR="${LABEL} b64_err(len=${#CLEAN}): $(tr '\n' ' ' < /tmp/b64_err.txt | cut -c1-120)"
+              echo "$LAST_ERR"
+              return 1
+            fi
+            local BYTES
+            BYTES="$(wc -c < debug.keystore.tmp)"
+            if KT_OUT="$(keytool -list -v -keystore debug.keystore.tmp -storepass android -alias androiddebugkey 2>&1)"; then
+              mv debug.keystore.tmp debug.keystore
+              echo "SUCCESS from ${LABEL} (${BYTES} bytes)"
+              printf '%s\n' "$KT_OUT" | grep -E "SHA1:|SHA256:" || true
+              return 0
+            else
+              local SHORT_KT
+              SHORT_KT="$(printf '%s' "$KT_OUT" | tr '\n' ' ' | cut -c1-140)"
+              LAST_ERR="${LABEL}(len=${#CLEAN},b=${BYTES}): ${SHORT_KT}"
+              echo "$LAST_ERR"
+              rm -f debug.keystore.tmp
+              return 1
+            fi
+          }
+
+          LAST_ERR="No keystore source found"
+          RESTORED=0
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            if try_decode_ks "secret" "$DEBUG_KEYSTORE_BASE64"; then
+              RESTORED=1
             fi
           fi
-          echo "Source: ${KS_SOURCE} | Base64 length: ${#CLEAN_B64} chars"
-          if ! printf '%s' "$CLEAN_B64" | base64 --decode > debug.keystore 2>/tmp/b64_err.txt; then
-            B64_ERR="$(tr '\n' ' ' < /tmp/b64_err.txt)"
-            echo "::error::Base64 decode failed (${KS_SOURCE}, len=${#CLEAN_B64}): ${B64_ERR}"
+          if [ "$RESTORED" -eq 0 ] && [ -f debug.keystore.base64 ]; then
+            if try_decode_ks "repo" "$(cat debug.keystore.base64)"; then
+              RESTORED=1
+            fi
+          fi
+          if [ "$RESTORED" -eq 0 ]; then
+            echo "::error::${LAST_ERR}"
             exit 1
           fi
-          KS_BYTES="$(wc -c < debug.keystore)"
-          echo "Decoded debug.keystore size: ${KS_BYTES} bytes"
-          if ! KT_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1)"; then
-            echo "$KT_OUT"
-            KT_SUMMARY="$(printf '%s' "$KT_OUT" | tr '\n' ' ' | cut -c1-220)"
-            echo "::error::Invalid debug.keystore (${KS_SOURCE}, b64_len=${#CLEAN_B64}, bytes=${KS_BYTES}): ${KT_SUMMARY}"
-            exit 1
-          fi
-          printf '%s\n' "$KT_OUT" | grep -E "SHA1:|SHA256:" || printf '%s\n' "$KT_OUT"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
