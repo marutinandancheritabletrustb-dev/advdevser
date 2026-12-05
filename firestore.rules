@@ -156,7 +156,7 @@ service cloud.firestore {
 
     function isValidEnquiryMutableFields(d) {
       return d.status in ['SUBMITTED', 'UNDER_REVIEW', 'MATCHING', 'RESPONSE_RECEIVED', 'DISCUSSION', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED'] &&
-             isStr(d.description, 10, 2500) &&
+             isStr(d.description, 1, 2500) &&
              d.preferredChannel in ['IN_APP_CHAT', 'OFFICE_VISIT', 'PHONE_SCHEDULE'] &&
              isOptStr(d, 'advocateResponse', 1500) &&
              isOptStr(d, 'milestoneSummary', 800) &&
@@ -362,6 +362,22 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidAppNotification(d) {
+      return isStr(d.recipientId, 1, 128) &&
+             d.recipientRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isStr(d.senderId, 1, 128) &&
+             isStr(d.senderName, 1, 120) &&
+             d.category in ['PAYMENT', 'MILESTONE', 'AGREEMENT', 'ENQUIRY', 'CHAT', 'DOCUMENT', 'VERIFICATION', 'GRIEVANCE', 'ACCOUNT'] &&
+             isStr(d.title, 2, 160) &&
+             isStr(d.body, 2, 600) &&
+             isOptStr(d, 'enquiryId', 128) &&
+             isOptStr(d, 'paymentId', 128) &&
+             isOptStr(d, 'complaintId', 128) &&
+             d.read is bool &&
+             isValidTimestamp(d.createdAt) &&
+             isOptTs(d, 'readAt');
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Private User Accounts (PII isolated to owner or Super Admin)
@@ -489,17 +505,15 @@ service cloud.firestore {
                          (request.auth.uid in existing().participantUids &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['blockedByUids', 'updatedAt'])) ||
                          (!(existing().status in ['COMPLETED', 'CLOSED']) && (
-                           // Advocate responds, prepares proposal & signs agreement (cannot forge clientSignedAt)
+                           // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
                            (request.auth.uid == existing().advocateId &&
-                            sameOptionalField('clientSignedAt') &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'updatedAt'])) ||
-                           // Client or Agent advances engagement & counter-signs agreement (cannot forge advocateSignedAt)
-                           ((request.auth.uid == existing().clientId || (('agentId' in existing()) && existing().agentId == request.auth.uid)) &&
-                            sameOptionalField('advocateSignedAt') &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementHash', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
+                           // Client or Agent advances engagement & signs/counter-signs agreement (cannot modify advocateSignedAt)
+                           ((request.auth.uid == existing().clientId || existing().get('agentId', '') == request.auth.uid) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
                          )) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'milestoneSummary', 'advocateResponse', 'agreementStatus', 'blockedByUids', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'milestoneSummary', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
                        );
 
       allow delete: if isAdmin() && isValidId(enquiryId);
@@ -865,6 +879,38 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'grantedBy']);
 
       allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // 9. Real-Time Role-Scoped Notifications (Client, Advocate, Agent & Super Admin)
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        (resource != null && existing().recipientId == request.auth.uid) ||
+        (isAdmin() && (resource == null || existing().recipientId == 'ADMIN_BROADCAST' || existing().recipientId == request.auth.uid))
+      );
+      allow list: if isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        (isAdmin() && existing().recipientId == 'ADMIN_BROADCAST')
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidAppNotification(incoming()) &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().read == false &&
+                       incoming().keys().hasAll(['recipientId', 'recipientRole', 'senderId', 'senderName', 'category', 'title', 'body', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientId', 'recipientRole', 'senderId', 'senderName', 'category', 'title', 'body', 'enquiryId', 'paymentId', 'complaintId', 'read', 'createdAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       (existing().recipientId == request.auth.uid || (isAdmin() && existing().recipientId == 'ADMIN_BROADCAST')) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']) &&
+                       incoming().read is bool &&
+                       isOptTs(incoming(), 'readAt');
+
+      allow delete: if isSignedIn() && isValidId(notificationId) && (
+        existing().recipientId == request.auth.uid ||
+        (isAdmin() && existing().recipientId == 'ADMIN_BROADCAST')
+      );
     }
   }
 }

@@ -488,3 +488,42 @@ data class PlatformComplianceConfig(
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+enum class NotificationCategory(val wireValue: String, val label: String) {
+    PAYMENT("PAYMENT", "Payments & Escrow"),
+    MILESTONE("MILESTONE", "Milestones"),
+    AGREEMENT("AGREEMENT", "Digital Agreement"),
+    ENQUIRY("ENQUIRY", "Legal Matters"),
+    CHAT("CHAT", "Messages"),
+    DOCUMENT("DOCUMENT", "Case Docs"),
+    VERIFICATION("VERIFICATION", "Verification"),
+    GRIEVANCE("GRIEVANCE", "Grievance Desk"),
+    ACCOUNT("ACCOUNT", "Account & Security");
+
+    companion object {
+        fun fromWire(raw: String?): NotificationCategory =
+            entries.firstOrNull { it.wireValue == raw } ?: ENQUIRY
+    }
+}
+
+const val ADMIN_NOTIFICATION_RECIPIENT = "ADMIN_BROADCAST"
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val recipientId: String = "",
+    val recipientRole: String = "CLIENT",
+    val senderId: String = "",
+    val senderName: String = "",
+    val category: String = "ENQUIRY",
+    val title: String = "",
+    val body: String = "",
+    val enquiryId: String? = null,
+    val paymentId: String? = null,
+    val complaintId: String? = null,
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val readAt: Timestamp? = null
+)
+

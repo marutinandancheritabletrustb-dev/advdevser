@@ -340,6 +340,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "email", "grantedBy", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Real-time event notification delivered to a specific Client, Advocate, Agent, or Super Admin (ADMIN_BROADCAST).",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "recipientRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "category": { "type": "string", "enum": ["PAYMENT", "MILESTONE", "AGREEMENT", "ENQUIRY", "CHAT", "DOCUMENT", "VERIFICATION", "GRIEVANCE", "ACCOUNT"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "enquiryId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "complaintId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "recipientRole", "senderId", "senderName", "category", "title", "body", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -398,6 +419,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRoleDoc" },
       "description": "Authorized Super Admin registry."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Real-time notifications scoped strictly to recipientId (or ADMIN_BROADCAST for Super Admin)."
     }
   }
 }
