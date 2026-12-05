@@ -1187,7 +1187,7 @@ test("India legal compliance enforces DPDP consent ledger, BSA s.132 privilege i
       uploaderName: "Aarav Patel",
       uploaderRole: "CLIENT",
       title: "Privileged Court Filing Draft",
-      category: "DRAFT",
+      category: "PLEADING",
       fileName: "defense_brief.pdf",
       mimeType: "application/pdf",
       fileType: "PDF",
