@@ -30,12 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
 import com.example.data.PlatformComplianceConfig
 import com.example.data.UserProfile
 import com.example.ui.components.BciComplianceBanner
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatShortDate
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.NavyPrimary
@@ -66,14 +69,29 @@ fun AgentDashboardScreen(
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    Text("Authorized Agent Dashboard", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = userProfile?.agencyName?.takeIf { it.isNotBlank() } ?: (userProfile?.displayName ?: "Authorized Coordinator"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GoldAccent
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UserAvatar(
+                            name = userProfile?.displayName ?: "Agent",
+                            photoUrl = userProfile?.photoUrl,
+                            sizeDp = 52,
+                            showGoldRing = true
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Authorized Agent Dashboard", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = userProfile?.agencyName?.takeIf { it.isNotBlank() } ?: (userProfile?.displayName ?: "Authorized Coordinator"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = GoldAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Submit authorized client requirements and monitor enquiry milestones transparently.",
                         style = MaterialTheme.typography.bodySmall,
@@ -142,12 +160,24 @@ fun AgentDashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                UserAvatar(
+                                    name = enq.advocateName,
+                                    photoUrl = enq.advocatePhotoUrl,
+                                    sizeDp = 38,
+                                    showGoldRing = true
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Client: ${enq.clientName} • Adv: ${enq.advocateName}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
                                 Text(st.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                             }
                         }
-                        Text("Client: ${enq.clientName} • Advocate: ${enq.advocateName}", style = MaterialTheme.typography.bodySmall)
                         Text("${enq.practiceArea} • ${enq.district}, ${enq.state} • ${formatShortDate(enq.updatedAt ?: enq.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

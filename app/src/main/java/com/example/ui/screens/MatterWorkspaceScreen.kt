@@ -77,8 +77,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.ScrollableTabRow
+import com.example.core.EncodedAttachment
 import com.example.core.SecurityEngine
+import com.example.data.AdvocateReview
 import com.example.data.AgreementStatus
+import com.example.data.CaseDocument
+import com.example.data.DocumentCategory
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
@@ -86,6 +92,8 @@ import com.example.data.MilestoneStatus
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.SandboxPaymentMethod
+import com.example.ui.components.RateAdvocateDialog
+import com.example.ui.components.UserAvatar
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.ErrorCrimsonBg
 import com.example.ui.theme.EscrowEmerald
@@ -112,7 +120,10 @@ import com.example.viewmodel.UiState
 fun MatterWorkspaceScreen(
     enquiry: LegalEnquiry,
     currentUserId: String,
+    isAdmin: Boolean = false,
     milestonesState: UiState<List<EngagementMilestone>>,
+    documentsState: UiState<List<CaseDocument>> = UiState.Success(emptyList()),
+    existingReview: AdvocateReview? = null,
     matterPayments: List<PaymentRecord>,
     onBack: () -> Unit,
     onOpenChat: () -> Unit,
@@ -124,6 +135,10 @@ fun MatterWorkspaceScreen(
     onFundMilestoneEscrow: (milestone: EngagementMilestone, applyGst18: Boolean, method: SandboxPaymentMethod) -> Unit,
     onReleaseMilestoneEscrow: (payment: PaymentRecord) -> Unit,
     onSignAgreement: (isAdvocate: Boolean, terms: String, totalFeeInr: Long, maxRevisions: Int) -> Unit,
+    onUploadCaseDocument: (title: String, category: DocumentCategory, attachment: EncodedAttachment, notes: String?) -> Unit = { _, _, _, _ -> },
+    onDeleteCaseDocument: (docId: String) -> Unit = {},
+    onSubmitReview: (rating: Int, comment: String?) -> Unit = { _, _ -> },
+    onShowMessage: (String) -> Unit = {},
     onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -135,8 +150,10 @@ fun MatterWorkspaceScreen(
     var deliverableTarget by remember { mutableStateOf<EngagementMilestone?>(null) }
     var revisionTarget by remember { mutableStateOf<EngagementMilestone?>(null) }
     var fundTarget by remember { mutableStateOf<EngagementMilestone?>(null) }
+    var showRateDialog by remember { mutableStateOf(false) }
 
     val milestones = (milestonesState as? UiState.Success)?.data.orEmpty()
+    val caseDocs = (documentsState as? UiState.Success)?.data.orEmpty()
     val totalProposedInr = milestones.sumOf { it.amountInr }.takeIf { it > 0L } ?: (enquiry.feeEstimateInr ?: 0L)
     val agreementStatus = AgreementStatus.fromWire(enquiry.agreementStatus)
     val enquiryStatus = EnquiryStatus.fromWire(enquiry.status)
@@ -188,30 +205,40 @@ fun MatterWorkspaceScreen(
                     .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = enquiry.subject,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFFFFFDF8),
-                        fontWeight = FontWeight.Bold
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isAdvocate) "Client: ${enquiry.clientName}" else "Advocate: ${enquiry.advocateName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD6E2F5)
+                        UserAvatar(
+                            name = if (isAdvocate) enquiry.clientName else enquiry.advocateName,
+                            photoUrl = if (isAdvocate) enquiry.clientPhotoUrl else enquiry.advocatePhotoUrl,
+                            sizeDp = 42,
+                            showGoldRing = !isAdvocate
                         )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = enquiry.subject,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFFFFDF8),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
+                            Text(
+                                text = if (isAdvocate) "Client: ${enquiry.clientName}" else "Advocate: ${enquiry.advocateName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD6E2F5)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = GoldAccent.copy(alpha = 0.2f),
                             border = BorderStroke(1.dp, GoldAccent)
                         ) {
                             Text(
-                                text = "₹$totalProposedInr Scope",
+                                text = "₹$totalProposedInr",
                                 fontFamily = MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = GoldBright,
@@ -219,12 +246,61 @@ fun MatterWorkspaceScreen(
                             )
                         }
                     }
+
+                    // Post-completion Client Rating & Review Banner
+                    if (isClient && enquiryStatus.terminal()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = GoldAccent.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showRateDialog = true }
+                                .testTag("workspace_rate_advocate_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = "Rating",
+                                        tint = GoldBright,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (existingReview != null) {
+                                            "Your Rating: ${existingReview.rating}/5 ★ — Tap to edit feedback"
+                                        } else {
+                                            "Matter Completed! Rate ${enquiry.advocateName} & add optional comment"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFFFDF8),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = if (existingReview != null) "EDIT" else "RATE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldBright,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            TabRow(
+            ScrollableTabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.surface
+                containerColor = MaterialTheme.colorScheme.surface,
+                edgePadding = 8.dp
             ) {
                 Tab(
                     selected = selectedTab == 0,
@@ -235,12 +311,18 @@ fun MatterWorkspaceScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Agreement") },
-                    modifier = Modifier.testTag("workspace_tab_agreement")
+                    text = { Text("Case Docs (${caseDocs.size})") },
+                    modifier = Modifier.testTag("workspace_tab_documents")
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    text = { Text("Agreement") },
+                    modifier = Modifier.testTag("workspace_tab_agreement")
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     text = { Text("Escrow (${matterPayments.size})") },
                     modifier = Modifier.testTag("workspace_tab_escrow")
                 )
@@ -270,7 +352,16 @@ fun MatterWorkspaceScreen(
                     }
                 )
 
-                1 -> DigitalAgreementTabContent(
+                1 -> CaseDocumentsTabContent(
+                    documentsState = documentsState,
+                    currentUserId = currentUserId,
+                    isAdmin = isAdmin,
+                    onUploadDocument = onUploadCaseDocument,
+                    onDeleteDocument = onDeleteCaseDocument,
+                    onShowMessage = onShowMessage
+                )
+
+                2 -> DigitalAgreementTabContent(
                     enquiry = enquiry,
                     agreementStatus = agreementStatus,
                     totalFeeInr = totalProposedInr,
@@ -287,12 +378,25 @@ fun MatterWorkspaceScreen(
                     }
                 )
 
-                2 -> MatterEscrowTabContent(
+                3 -> MatterEscrowTabContent(
                     payments = matterPayments,
                     onOpenFullHub = onOpenPaymentsHub
                 )
             }
         }
+    }
+
+    if (showRateDialog) {
+        RateAdvocateDialog(
+            advocateName = enquiry.advocateName,
+            advocatePhotoUrl = enquiry.advocatePhotoUrl,
+            matterSubject = enquiry.subject,
+            existingReview = existingReview,
+            onSubmit = { rating, comment ->
+                onSubmitReview(rating, comment)
+            },
+            onDismiss = { showRateDialog = false }
+        )
     }
 
     if (showAddMilestoneDialog) {

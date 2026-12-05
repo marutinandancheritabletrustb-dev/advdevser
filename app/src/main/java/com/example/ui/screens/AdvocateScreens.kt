@@ -2,8 +2,10 @@ package com.example.ui.screens
 
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -52,22 +55,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.DocumentAttachmentHelper
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.LocalAppStrings
 import com.example.core.LocationHelper
 import com.example.data.AdvocateProfile
+import com.example.data.AdvocateReview
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
 import com.example.data.VerificationDocument
+import com.example.ui.components.AdvocateRatingSummaryPill
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerificationBadgeChip
 import com.example.ui.components.formatShortDate
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.NavyDark
+import com.example.ui.theme.NavyElevated
 import com.example.ui.theme.NavyPrimary
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -77,7 +87,10 @@ fun AdvocateDashboardScreen(
     myAdvocateState: UiState<AdvocateProfile?>,
     verificationDocs: List<VerificationDocument>,
     enquiriesState: UiState<List<LegalEnquiry>>,
+    myReviews: List<AdvocateReview> = emptyList(),
+    fallbackPhotoUrl: String? = null,
     onEditProfile: () -> Unit,
+    onUpdateProfilePhoto: (photoDataUri: String) -> Unit = {},
     onUpdateAvailability: (status: String, workingHours: String) -> Unit,
     onUploadVerificationDoc: (title: String, docType: String, fileName: String, enrollmentRef: String) -> Unit,
     onRespondEnquiry: (enquiryId: String, status: EnquiryStatus, response: String, milestone: String, feeEstimateInr: Long?) -> Unit,
@@ -86,10 +99,20 @@ fun AdvocateDashboardScreen(
     onOpenWorkspace: (LegalEnquiry) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     var respondTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
     var invoiceTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
     val advProfile = (myAdvocateState as? UiState.Success)?.data
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
+                    .onSuccess { dataUri -> onUpdateProfilePhoto(dataUri) }
+            }
+        }
+    }
 
     val certPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && advProfile != null) {
@@ -114,12 +137,41 @@ fun AdvocateDashboardScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                shape = RoundedCornerShape(18.dp)
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(20.dp)
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text("Advocate Workspace", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(NavyElevated, NavyPrimary, NavyDark)))
+                        .padding(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UserAvatar(
+                            name = advProfile?.fullName ?: "Advocate",
+                            photoUrl = advProfile?.photoUrl ?: fallbackPhotoUrl,
+                            sizeDp = 64,
+                            showGoldRing = true,
+                            availabilityStatus = advProfile?.availabilityStatus
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Advocate Workspace", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                            if (advProfile != null) {
+                                Text(advProfile.fullName, style = MaterialTheme.typography.titleSmall, color = GoldAccent)
+                                Text(
+                                    "${advProfile.enrollmentNumber} • ${advProfile.stateBarCouncil}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
                     if (advProfile == null) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             "Complete your Bar Council enrollment profile, office GPS location, and practice details to appear in nearby client discovery.",
                             style = MaterialTheme.typography.bodySmall,
@@ -130,18 +182,32 @@ fun AdvocateDashboardScreen(
                             Text("Complete Professional Profile")
                         }
                     } else {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(advProfile.fullName, style = MaterialTheme.typography.titleMedium, color = GoldAccent)
-                        Text(
-                            "${advProfile.enrollmentNumber} • ${advProfile.stateBarCouncil}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             VerificationBadgeChip(advProfile.verificationStatus)
-                            OutlinedButton(onClick = onEditProfile) {
+                            if (myReviews.isNotEmpty()) {
+                                AdvocateRatingSummaryPill(reviews = myReviews)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onEditProfile,
+                                border = BorderStroke(1.dp, GoldAccent),
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Text("Edit Profile", color = GoldAccent)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Photo", color = Color.White)
                             }
                         }
                         if (!advProfile.verificationNote.isNullOrBlank()) {
@@ -261,9 +327,22 @@ fun AdvocateDashboardScreen(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        UserAvatar(
+                                            name = enq.clientName,
+                                            photoUrl = enq.clientPhotoUrl,
+                                            sizeDp = 40
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text("Client: ${enq.clientName} • ${enq.practiceArea}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
                                         Text(
                                             st.label,
@@ -272,8 +351,7 @@ fun AdvocateDashboardScreen(
                                         )
                                     }
                                 }
-                                Text("Client: ${enq.clientName} • ${enq.practiceArea} • ${enq.district}, ${enq.state}", style = MaterialTheme.typography.bodySmall)
-                                Text(enq.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${enq.district}, ${enq.state} • ${enq.description}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (!enq.conflictParty.isNullOrBlank()) {
                                     Text(
                                         "Private Conflict Check Party: ${enq.conflictParty}",
@@ -288,7 +366,7 @@ fun AdvocateDashboardScreen(
                                 ) {
                                     Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Milestones, Agreement & Escrow Workspace")
+                                    Text("Milestones, Case Docs & Escrow Workspace")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                                     OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
@@ -309,6 +387,17 @@ fun AdvocateDashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Verified Client Ratings & Reviews Received
+        if (myReviews.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Verified Client Reviews (${myReviews.size})", style = MaterialTheme.typography.titleMedium)
+            }
+            items(myReviews, key = { it.id }) { rev ->
+                AdvocateReviewCard(review = rev)
             }
         }
     }
@@ -435,6 +524,7 @@ fun AdvocateProfileFormScreen(
     val scope = rememberCoroutineScope()
 
     var fullName by remember(existing) { mutableStateOf(existing?.fullName ?: if (defaultName.startsWith("Adv.")) defaultName else "Adv. $defaultName") }
+    var photoUrl by remember(existing) { mutableStateOf(existing?.photoUrl) }
     var enrollmentNumber by remember(existing) { mutableStateOf(existing?.enrollmentNumber ?: "G/") }
     var enrollmentDate by remember(existing) { mutableStateOf(existing?.enrollmentDate ?: "2018-08-15") }
     var stateBarCouncil by remember(existing) { mutableStateOf(existing?.stateBarCouncil ?: "Bar Council of Gujarat") }
@@ -454,6 +544,16 @@ fun AdvocateProfileFormScreen(
     var bio by remember(existing) { mutableStateOf(existing?.bioSummary ?: "") }
     var listedPublicly by remember(existing) { mutableStateOf(existing?.listedPublicly ?: true) }
     var gpsStatus by remember { mutableStateOf<String?>(null) }
+
+    val advPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
+                    .onSuccess { encoded -> photoUrl = encoded }
+                    .onFailure { err -> gpsStatus = err.localizedMessage }
+            }
+        }
+    }
 
     val selectedAreas = remember(existing) {
         mutableStateListOf<String>().apply {
@@ -511,6 +611,29 @@ fun AdvocateProfileFormScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            UserAvatar(
+                name = fullName,
+                photoUrl = photoUrl,
+                sizeDp = 64,
+                showGoldRing = true
+            )
+            OutlinedButton(
+                onClick = {
+                    advPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                modifier = Modifier.testTag("advocate_form_photo_button")
+            ) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (photoUrl.isNullOrBlank()) "Upload Portrait Photo" else "Change Portrait Photo")
+            }
+        }
 
         OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -634,6 +757,7 @@ fun AdvocateProfileFormScreen(
                     onSave(
                         AdvocateProfile(
                             fullName = fullName.trim(),
+                            photoUrl = photoUrl,
                             enrollmentNumber = enrollmentNumber.trim(),
                             enrollmentDate = enrollmentDate.trim(),
                             stateBarCouncil = stateBarCouncil.trim(),

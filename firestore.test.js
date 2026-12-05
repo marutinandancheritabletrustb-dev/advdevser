@@ -927,3 +927,192 @@ test("Two-way escrow vault enforces exact milestone funding, blocks self-release
   );
 });
 
+// ==================== 8. PROFILE PHOTOS, FAVORITES, CHAT BLOCKING, CASE DOCS & REVIEWS ====================
+
+test("Profile photos, favorite advocates, chat block freeze, real attachments, case docs vault, and post-completion reviews enforce zero-trust rules", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(CLIENT_UID).set(makeUserPayload(CLIENT_UID, "CLIENT"));
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+    await db.collection("enquiries").doc("enq_feat_1").set(makeEnquiryPayload());
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  // 1) Profile photos & favorite advocates bookmarking
+  const fakeAvatarDataUri = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+  await assertSucceeds(
+    clientDb.collection("users").doc(CLIENT_UID).update({
+      photoUrl: fakeAvatarDataUri,
+      favoriteAdvocateIds: [ADVOCATE_UID],
+      updatedAt: pastDate(4500),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("advocates").doc(ADVOCATE_UID).update({
+      photoUrl: fakeAvatarDataUri,
+      updatedAt: pastDate(4400),
+    })
+  );
+
+  // 2) Two-way chat blocking & unblocking + real attachment payload
+  // Participant blocks thread -> messages create is DENIED server-side
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_feat_1").update({
+      blockedByUids: [CLIENT_UID],
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_feat_1").collection("messages").doc("msg_blocked").set({
+      enquiryId: "enq_feat_1",
+      senderId: ADVOCATE_UID,
+      senderName: "Adv. Meera Desai",
+      senderRole: "ADVOCATE",
+      senderPhotoUrl: fakeAvatarDataUri,
+      body: "Trying to message while blocked",
+      attachmentType: "NONE",
+      readByRecipient: false,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(3800),
+    })
+  );
+  // Outsider cannot tamper blockedByUids
+  await assertFails(
+    otherDb.collection("enquiries").doc("enq_feat_1").update({
+      blockedByUids: [],
+      updatedAt: pastDate(3700),
+    })
+  );
+  // Client unblocks thread -> sending message with real PDF attachment SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_feat_1").update({
+      blockedByUids: [],
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_feat_1").collection("messages").doc("msg_att_1").set({
+      enquiryId: "enq_feat_1",
+      senderId: CLIENT_UID,
+      senderName: "Aarav Patel",
+      senderRole: "CLIENT",
+      senderPhotoUrl: fakeAvatarDataUri,
+      body: "Attached sale deed PDF for review.",
+      attachmentName: "sale_deed.pdf",
+      attachmentType: "PDF",
+      attachmentMimeType: "application/pdf",
+      attachmentData: "JVBERi0xLjQKMSAwIG9iago=",
+      attachmentSizeBytes: 24576,
+      readByRecipient: false,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(3200),
+    })
+  );
+
+  // 3) Case Documents Vault (enquiries/{id}/documents/{docId})
+  const validCaseDoc = {
+    enquiryId: "enq_feat_1",
+    uploaderId: CLIENT_UID,
+    uploaderName: "Aarav Patel",
+    uploaderRole: "CLIENT",
+    uploaderPhotoUrl: fakeAvatarDataUri,
+    title: "Original Sale Deed Copy",
+    category: "EVIDENCE",
+    fileName: "sale_deed_2018.pdf",
+    mimeType: "application/pdf",
+    fileType: "PDF",
+    sizeBytes: 32768,
+    fileData: "JVBERi0xLjQKMSAwIG9iago=",
+    notes: "Registered at Surat Sub-Registrar office.",
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    createdAt: pastDate(3000),
+  };
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_case_1").set(validCaseDoc)
+  );
+  // Scoped list query succeeds for advocate; outsider get & create denied
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_feat_1").collection("documents")
+      .where("participantUids", "array-contains", ADVOCATE_UID)
+      .get()
+  );
+  await assertFails(
+    otherDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_case_1").get()
+  );
+  await assertFails(
+    otherDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_intruder").set({
+      ...validCaseDoc,
+      uploaderId: OTHER_UID,
+    })
+  );
+  // Case documents are immutable (update denied); non-uploader cannot delete; uploader CAN delete
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_case_1").update({
+      title: "Tampered title",
+    })
+  );
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_case_1").delete()
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_feat_1").collection("documents").doc("doc_case_1").delete()
+  );
+
+  // 4) Post-Completion Reviews (/reviews/rev_{enquiryId})
+  const reviewNow = pastDate(2000);
+  const validReview = {
+    enquiryId: "enq_feat_1",
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    clientPhotoUrl: fakeAvatarDataUri,
+    practiceArea: "Property",
+    rating: 5,
+    comment: "Thorough title verification and timely legal opinion.",
+    createdAt: reviewNow,
+    updatedAt: reviewNow,
+  };
+  // Review create DENIED while enquiry is still SUBMITTED (not COMPLETED/CLOSED)
+  await assertFails(
+    clientDb.collection("reviews").doc("rev_enq_feat_1").set(validReview)
+  );
+  // Complete the enquiry
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_feat_1").update({
+      status: "COMPLETED",
+      milestoneSummary: "Final legal opinion delivered.",
+      updatedAt: pastDate(1800),
+    })
+  );
+  // Wrong doc ID or wrong user (advocate/outsider) DENIED
+  await assertFails(
+    clientDb.collection("reviews").doc("custom_id").set(validReview)
+  );
+  await assertFails(
+    advDb.collection("reviews").doc("rev_enq_feat_1").set({
+      ...validReview,
+      clientId: ADVOCATE_UID,
+    })
+  );
+  // Client creates valid post-completion review -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("reviews").doc("rev_enq_feat_1").set(validReview)
+  );
+  // Client updates rating and clears optional comment -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("reviews").doc("rev_enq_feat_1").update({
+      rating: 4,
+      comment: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Signed-in users can read/list reviews
+  await assertSucceeds(otherDb.collection("reviews").get());
+  await assertSucceeds(advDb.collection("reviews").doc("rev_enq_feat_1").get());
+});
+
+

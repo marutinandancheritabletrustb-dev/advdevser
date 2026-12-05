@@ -18,7 +18,9 @@
         "agencyName": { "type": "string", "description": "Agency or firm name for Agent role." },
         "agentLicenseNote": { "type": "string", "description": "Authorization declaration for Agent role." },
         "consentAccepted": { "type": "boolean", "description": "DPDP and terms consent acceptance." },
+        "photoUrl": { "type": "string", "description": "Profile picture URL or compact JPEG data URI." },
         "blockedUserIds": { "type": "array", "description": "Bounded list of blocked user UIDs." },
+        "favoriteAdvocateIds": { "type": "array", "description": "Bounded list of bookmarked favorite advocate IDs." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -31,6 +33,7 @@
       "properties": {
         "userId": { "type": "string" },
         "fullName": { "type": "string" },
+        "photoUrl": { "type": "string" },
         "enrollmentNumber": { "type": "string" },
         "enrollmentDate": { "type": "string" },
         "stateBarCouncil": { "type": "string" },
@@ -87,8 +90,10 @@
       "properties": {
         "clientId": { "type": "string" },
         "clientName": { "type": "string" },
+        "clientPhotoUrl": { "type": "string" },
         "advocateId": { "type": "string" },
         "advocateName": { "type": "string" },
+        "advocatePhotoUrl": { "type": "string" },
         "agentId": { "type": "string" },
         "agentName": { "type": "string" },
         "subject": { "type": "string" },
@@ -110,6 +115,7 @@
         "maxRevisions": { "type": "integer" },
         "advocateSignedAt": { "type": "string", "format": "date-time" },
         "clientSignedAt": { "type": "string", "format": "date-time" },
+        "blockedByUids": { "type": "array" },
         "consentDeclared": { "type": "boolean" },
         "participantUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -143,23 +149,69 @@
       },
       "required": ["enquiryId", "clientId", "advocateId", "orderIndex", "title", "scopeDescription", "amountInr", "status", "revisionsUsed", "maxRevisions", "participantUids", "createdAt", "updatedAt"]
     },
+    "CaseDocument": {
+      "title": "CaseDocument",
+      "description": "Uploaded PDF, image, or case document stored under an individual client-advocate enquiry workspace.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string" },
+        "uploaderId": { "type": "string" },
+        "uploaderName": { "type": "string" },
+        "uploaderRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "uploaderPhotoUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["PLEADING", "EVIDENCE", "COURT_ORDER", "ID_PROOF", "CONTRACT", "OTHER"] },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileType": { "type": "string", "enum": ["PDF", "IMAGE", "DOC"] },
+        "sizeBytes": { "type": "integer" },
+        "fileData": { "type": "string" },
+        "notes": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "uploaderId", "uploaderName", "uploaderRole", "title", "category", "fileName", "mimeType", "fileType", "sizeBytes", "fileData", "participantUids", "createdAt"]
+    },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Confidential 1-to-1 legal message inside an enquiry conversation.",
+      "description": "Confidential 1-to-1 legal message with viewable PDF/image/document attachments inside an enquiry conversation.",
       "type": "object",
       "properties": {
         "enquiryId": { "type": "string" },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "senderRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "senderPhotoUrl": { "type": "string" },
         "body": { "type": "string" },
         "attachmentName": { "type": "string" },
         "attachmentType": { "type": "string", "enum": ["NONE", "PDF", "IMAGE", "DOC"] },
+        "attachmentMimeType": { "type": "string" },
+        "attachmentData": { "type": "string" },
+        "attachmentSizeBytes": { "type": "integer" },
         "readByRecipient": { "type": "boolean" },
         "participantUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enquiryId", "senderId", "senderName", "senderRole", "body", "attachmentType", "readByRecipient", "participantUids", "createdAt"]
+    },
+    "AdvocateReview": {
+      "title": "AdvocateReview",
+      "description": "Verified post-completion client star rating (1-5) and optional comment for an advocate.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientPhotoUrl": { "type": "string" },
+        "practiceArea": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "advocateId", "advocateName", "clientId", "clientName", "practiceArea", "rating", "createdAt", "updatedAt"]
     },
     "PaymentRecord": {
       "title": "PaymentRecord",
@@ -291,7 +343,15 @@
     },
     "/enquiries/{enquiryId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Confidential 1-to-1 legal messages scoped to enquiry participants."
+      "description": "Confidential 1-to-1 legal messages with viewable attachments scoped to enquiry participants."
+    },
+    "/enquiries/{enquiryId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/CaseDocument" },
+      "description": "Case documents (PDFs, images, others) uploaded by client or advocate inside a matter workspace."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AdvocateReview" },
+      "description": "Verified post-completion client ratings and optional comments for advocates."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },

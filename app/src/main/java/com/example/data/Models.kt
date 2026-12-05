@@ -137,7 +137,9 @@ data class UserProfile(
     val agencyName: String? = null,
     val agentLicenseNote: String? = null,
     val consentAccepted: Boolean = true,
+    val photoUrl: String? = null,
     val blockedUserIds: List<String> = emptyList(),
+    val favoriteAdvocateIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -148,6 +150,7 @@ data class AdvocateProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val fullName: String = "",
+    val photoUrl: String? = null,
     val enrollmentNumber: String = "",
     val enrollmentDate: String = "",
     val stateBarCouncil: String = "",
@@ -200,8 +203,10 @@ data class LegalEnquiry(
     @DocumentId val id: String = "",
     val clientId: String = "",
     val clientName: String = "",
+    val clientPhotoUrl: String? = null,
     val advocateId: String = "",
     val advocateName: String = "",
+    val advocatePhotoUrl: String? = null,
     val agentId: String? = null,
     val agentName: String? = null,
     val subject: String = "",
@@ -223,6 +228,7 @@ data class LegalEnquiry(
     val maxRevisions: Long? = null,
     val advocateSignedAt: Timestamp? = null,
     val clientSignedAt: Timestamp? = null,
+    val blockedByUids: List<String> = emptyList(),
     val consentDeclared: Boolean = true,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -253,6 +259,41 @@ data class EngagementMilestone(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+enum class DocumentCategory(val wireValue: String, val label: String) {
+    PLEADING("PLEADING", "Pleading / Draft"),
+    EVIDENCE("EVIDENCE", "Evidence / Exhibit"),
+    COURT_ORDER("COURT_ORDER", "Court Order / Notice"),
+    ID_PROOF("ID_PROOF", "ID / Vakalatnama"),
+    CONTRACT("CONTRACT", "Agreement / Deed"),
+    OTHER("OTHER", "Other Document");
+
+    companion object {
+        fun fromWire(raw: String?): DocumentCategory =
+            entries.firstOrNull { it.wireValue == raw } ?: OTHER
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CaseDocument(
+    @DocumentId val id: String = "",
+    val enquiryId: String = "",
+    val uploaderId: String = "",
+    val uploaderName: String = "",
+    val uploaderRole: String = "CLIENT",
+    val uploaderPhotoUrl: String? = null,
+    val title: String = "",
+    val category: String = "OTHER",
+    val fileName: String = "",
+    val mimeType: String = "application/octet-stream",
+    val fileType: String = "DOC",
+    val sizeBytes: Long = 0L,
+    val fileData: String = "",
+    val notes: String? = null,
+    val participantUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 @Keep
 @IgnoreExtraProperties
 data class ChatMessage(
@@ -261,12 +302,33 @@ data class ChatMessage(
     val senderId: String = "",
     val senderName: String = "",
     val senderRole: String = "CLIENT",
+    val senderPhotoUrl: String? = null,
     val body: String = "",
     val attachmentName: String? = null,
     val attachmentType: String = "NONE",
+    val attachmentMimeType: String? = null,
+    val attachmentData: String? = null,
+    val attachmentSizeBytes: Long? = null,
     val readByRecipient: Boolean = false,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdvocateReview(
+    @DocumentId val id: String = "",
+    val enquiryId: String = "",
+    val advocateId: String = "",
+    val advocateName: String = "",
+    val clientId: String = "",
+    val clientName: String = "",
+    val clientPhotoUrl: String? = null,
+    val practiceArea: String = "",
+    val rating: Long = 5L,
+    val comment: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep

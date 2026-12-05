@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
+import com.example.core.EncodedAttachment
 import com.example.core.OperationType
 import com.example.core.SecurityEngine
 import com.example.core.handleFirestoreError
@@ -152,7 +153,8 @@ class HireAdvocateRepository(
         district: String?,
         state: String?,
         agencyName: String? = null,
-        agentLicenseNote: String? = null
+        agentLicenseNote: String? = null,
+        photoUrl: String? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -160,6 +162,8 @@ class HireAdvocateRepository(
         return try {
             val cleanName = displayName.trim().ifBlank { "Hire Advocate User" }.take(100)
             val cleanEmail = email.trim().ifBlank { currentUserEmail() }.take(150)
+            val resolvedPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
             val payload = sanitizeMap(
                 mapOf(
                     "userId" to uid,
@@ -174,8 +178,10 @@ class HireAdvocateRepository(
                     "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
                     "agencyName" to agencyName?.trim()?.takeIf { it.isNotBlank() }?.take(120),
                     "agentLicenseNote" to agentLicenseNote?.trim()?.takeIf { it.isNotBlank() }?.take(300),
+                    "photoUrl" to resolvedPhoto?.take(140000),
                     "consentAccepted" to true,
                     "blockedUserIds" to emptyList<String>(),
+                    "favoriteAdvocateIds" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -207,7 +213,9 @@ class HireAdvocateRepository(
         state: String? = null,
         agencyName: String? = null,
         agentLicenseNote: String? = null,
-        blockedUserIds: List<String>? = null
+        photoUrl: String? = null,
+        blockedUserIds: List<String>? = null,
+        favoriteAdvocateIds: List<String>? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -223,10 +231,27 @@ class HireAdvocateRepository(
             state?.trim()?.let { updates["state"] = it.take(80) }
             agencyName?.trim()?.let { updates["agencyName"] = it.take(120) }
             agentLicenseNote?.trim()?.let { updates["agentLicenseNote"] = it.take(300) }
+            photoUrl?.trim()?.takeIf { it.isNotBlank() }?.let { updates["photoUrl"] = it.take(140000) }
             blockedUserIds?.let { updates["blockedUserIds"] = it.take(100) }
+            favoriteAdvocateIds?.let { updates["favoriteAdvocateIds"] = it.take(100) }
             updates["updatedAt"] = FieldValue.serverTimestamp()
 
             db.collection("users").document(uid).update(updates).await()
+
+            // Mirror updated photo to advocate directory document if this user has one
+            if (!photoUrl.isNullOrBlank()) {
+                runCatching {
+                    val advRef = db.collection("advocates").document(uid)
+                    if (advRef.get().await().exists()) {
+                        advRef.update(
+                            mapOf(
+                                "photoUrl" to photoUrl.trim().take(140000),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -316,9 +341,12 @@ class HireAdvocateRepository(
             val safePin = profile.pinCode.trim().let { if (it.length >= 4) it else "395001" }.take(12)
 
             val docExists = isExisting || db.collection("advocates").document(advocateId).get().await().exists()
+            val resolvedPhotoUrl = profile.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+                ?: if (!isAdminAction) auth.currentUser?.photoUrl?.toString()?.take(140000) else null
             if (docExists) {
                 val updates = LinkedHashMap<String, Any>()
                 updates["fullName"] = profile.fullName.trim().take(120)
+                resolvedPhotoUrl?.let { updates["photoUrl"] = it }
                 updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)
                 updates["enrollmentDate"] = safeEnrollmentDate
                 updates["stateBarCouncil"] = safeBarCouncil
@@ -356,6 +384,7 @@ class HireAdvocateRepository(
                     mapOf(
                         "userId" to ownerUid,
                         "fullName" to profile.fullName.trim().take(120),
+                        "photoUrl" to resolvedPhotoUrl,
                         "enrollmentNumber" to profile.enrollmentNumber.trim().take(60),
                         "enrollmentDate" to safeEnrollmentDate,
                         "stateBarCouncil" to safeBarCouncil,
@@ -503,6 +532,7 @@ class HireAdvocateRepository(
     suspend fun submitLegalEnquiry(
         clientId: String,
         clientName: String,
+        clientPhotoUrl: String? = null,
         advocate: AdvocateProfile,
         agentId: String? = null,
         agentName: String? = null,
@@ -524,12 +554,16 @@ class HireAdvocateRepository(
             require(description.trim().length >= 10) { "Please describe your legal matter (min 10 chars)." }
             val participants = linkedSetOf(clientId, advocate.id)
             if (!agentId.isNullOrBlank()) participants.add(agentId)
+            val resolvedClientPhoto = clientPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
             val payload = sanitizeMap(
                 mapOf(
                     "clientId" to clientId,
                     "clientName" to clientName.trim().take(120),
+                    "clientPhotoUrl" to resolvedClientPhoto,
                     "advocateId" to advocate.id,
                     "advocateName" to advocate.fullName.trim().take(120),
+                    "advocatePhotoUrl" to advocate.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000),
                     "agentId" to agentId?.takeIf { it.isNotBlank() },
                     "agentName" to agentName?.trim()?.takeIf { it.isNotBlank() }?.take(120),
                     "subject" to subject.trim().take(180),
@@ -542,6 +576,7 @@ class HireAdvocateRepository(
                     "preferredChannel" to preferredChannel,
                     "attachmentNames" to attachmentNames.take(10),
                     "status" to "SUBMITTED",
+                    "blockedByUids" to emptyList<String>(),
                     "consentDeclared" to true,
                     "participantUids" to participants.toList(),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -627,6 +662,34 @@ class HireAdvocateRepository(
         }
     }
 
+    suspend fun setEnquiryThreadBlocked(
+        enquiryId: String,
+        currentBlockedBy: List<String>,
+        block: Boolean
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            val uid = requireUserId()
+            val updated = if (block) {
+                (currentBlockedBy + uid).distinct().take(3)
+            } else {
+                currentBlockedBy.filterNot { it == uid }
+            }
+            db.collection("enquiries").document(enquiryId).update(
+                mapOf(
+                    "blockedByUids" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // ==================== SECURE MESSAGING ====================
 
     fun observeMessages(enquiryId: String, userId: String, isAdmin: Boolean): Flow<List<ChatMessage>> = flow {
@@ -652,24 +715,36 @@ class HireAdvocateRepository(
         enquiry: LegalEnquiry,
         senderName: String,
         senderRole: String,
+        senderPhotoUrl: String? = null,
         body: String,
-        attachmentName: String? = null,
-        attachmentType: String = "NONE"
+        attachment: EncodedAttachment? = null
     ): Result<Unit> {
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(18)}"
         val path = "enquiries/${enquiry.id}/messages/$msgId"
         return try {
             val uid = requireUserId()
-            require(body.trim().isNotEmpty()) { "Message cannot be empty." }
+            if (enquiry.blockedByUids.isNotEmpty() && senderRole != "ADMIN") {
+                return Result.failure(IllegalStateException("Messaging is blocked on this conversation."))
+            }
+            val cleanBody = body.trim().ifBlank {
+                if (attachment != null) "Shared document: ${attachment.fileName}" else ""
+            }
+            require(cleanBody.isNotEmpty()) { "Message cannot be empty." }
+            val resolvedPhoto = senderPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
             val payload = sanitizeMap(
                 mapOf(
                     "enquiryId" to enquiry.id,
                     "senderId" to uid,
                     "senderName" to senderName.trim().ifBlank { "Participant" }.take(120),
                     "senderRole" to senderRole,
-                    "body" to body.trim().take(2000),
-                    "attachmentName" to attachmentName?.trim()?.takeIf { it.isNotBlank() }?.take(200),
-                    "attachmentType" to attachmentType,
+                    "senderPhotoUrl" to resolvedPhoto,
+                    "body" to cleanBody.take(2000),
+                    "attachmentName" to attachment?.fileName?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                    "attachmentType" to (attachment?.attachmentType ?: "NONE"),
+                    "attachmentMimeType" to attachment?.mimeType?.take(140),
+                    "attachmentData" to attachment?.base64Data?.take(700000),
+                    "attachmentSizeBytes" to attachment?.sizeBytes?.coerceIn(0L, 600000L),
                     "readByRecipient" to false,
                     "participantUids" to enquiry.participantUids,
                     "createdAt" to FieldValue.serverTimestamp()
@@ -700,6 +775,177 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== CASE DOCUMENTS VAULT ====================
+
+    fun observeCaseDocuments(enquiryId: String, isAdmin: Boolean = false): Flow<List<CaseDocument>> = flow {
+        val uid = requireUserId()
+        val path = "enquiries/$enquiryId/documents"
+        val baseRef = db.collection("enquiries").document(enquiryId).collection("documents")
+        val query = if (isAdmin) baseRef else baseRef.whereArrayContains("participantUids", uid)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun uploadCaseDocument(
+        enquiry: LegalEnquiry,
+        uploaderName: String,
+        uploaderRole: String,
+        uploaderPhotoUrl: String? = null,
+        title: String,
+        category: DocumentCategory,
+        attachment: EncodedAttachment,
+        notes: String? = null
+    ): Result<String> {
+        val docId = "cdoc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "enquiries/${enquiry.id}/documents/$docId"
+        return try {
+            val uid = requireUserId()
+            val safeTitle = title.trim().ifBlank { attachment.fileName.substringBeforeLast('.') }.let {
+                if (it.length >= 2) it else "Case Document"
+            }.take(160)
+            val resolvedPhoto = uploaderPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "uploaderId" to uid,
+                    "uploaderName" to uploaderName.trim().ifBlank { "Participant" }.take(120),
+                    "uploaderRole" to uploaderRole,
+                    "uploaderPhotoUrl" to resolvedPhoto,
+                    "title" to safeTitle,
+                    "category" to category.wireValue,
+                    "fileName" to attachment.fileName.trim().ifBlank { "document" }.take(200),
+                    "mimeType" to attachment.mimeType.ifBlank { "application/octet-stream" }.take(140),
+                    "fileType" to attachment.attachmentType,
+                    "sizeBytes" to attachment.sizeBytes.coerceIn(1L, 600000L),
+                    "fileData" to attachment.base64Data.take(700000),
+                    "notes" to notes?.trim()?.takeIf { it.isNotBlank() }?.take(600),
+                    "participantUids" to enquiry.participantUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("enquiries").document(enquiry.id)
+                .collection("documents").document(docId)
+                .set(payload).await()
+            recordAuditLog(
+                actorRole = uploaderRole,
+                action = "CASE_DOCUMENT_UPLOADED",
+                category = "ENQUIRY",
+                targetId = docId,
+                details = "Uploaded ${category.label} '${safeTitle}' (${attachment.fileName}) to case ${enquiry.id}"
+            )
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCaseDocument(enquiryId: String, docId: String, actorRole: String): Result<Unit> {
+        val path = "enquiries/$enquiryId/documents/$docId"
+        return try {
+            requireUserId()
+            db.collection("enquiries").document(enquiryId)
+                .collection("documents").document(docId)
+                .delete().await()
+            recordAuditLog(
+                actorRole = actorRole,
+                action = "CASE_DOCUMENT_DELETED",
+                category = "ENQUIRY",
+                targetId = docId,
+                details = "Removed case document $docId from enquiry $enquiryId"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== POST-COMPLETION ADVOCATE REVIEWS ====================
+
+    fun observeAllReviews(): Flow<List<AdvocateReview>> = flow {
+        val uid = requireUserId()
+        val path = "reviews"
+        emitAll(
+            db.collection("reviews")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdvocateReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitAdvocateReview(
+        enquiry: LegalEnquiry,
+        clientName: String,
+        clientPhotoUrl: String? = null,
+        rating: Int,
+        comment: String?
+    ): Result<Unit> {
+        val reviewId = "rev_${enquiry.id}"
+        val path = "reviews/$reviewId"
+        return try {
+            val uid = requireUserId()
+            val safeRating = rating.coerceIn(1, 5)
+            val cleanComment = comment?.trim()?.takeIf { it.isNotBlank() }?.take(1000)
+            val resolvedPhoto = clientPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
+            val docRef = db.collection("reviews").document(reviewId)
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                val updates = LinkedHashMap<String, Any>()
+                updates["rating"] = safeRating
+                updates["comment"] = cleanComment ?: ""
+                resolvedPhoto?.let { updates["clientPhotoUrl"] = it }
+                updates["updatedAt"] = FieldValue.serverTimestamp()
+                docRef.update(updates).await()
+            } else {
+                val payload = sanitizeMap(
+                    mapOf(
+                        "enquiryId" to enquiry.id,
+                        "advocateId" to enquiry.advocateId,
+                        "advocateName" to enquiry.advocateName.trim().ifBlank { "Advocate" }.take(120),
+                        "clientId" to uid,
+                        "clientName" to clientName.trim().ifBlank { enquiry.clientName }.take(120),
+                        "clientPhotoUrl" to resolvedPhoto,
+                        "practiceArea" to enquiry.practiceArea.trim().ifBlank { "Legal Matter" }.take(80),
+                        "rating" to safeRating,
+                        "comment" to cleanComment,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                docRef.set(payload).await()
+            }
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "ADVOCATE_REVIEW_SUBMITTED",
+                category = "ENQUIRY",
+                targetId = reviewId,
+                details = "Submitted $safeRating★ review for ${enquiry.advocateName} on completed matter ${enquiry.id}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

@@ -99,8 +99,10 @@ service cloud.firestore {
              isOptionalString(data, 'state', 80) &&
              isOptionalString(data, 'agencyName', 120) &&
              isOptionalString(data, 'agentLicenseNote', 300) &&
+             isOptionalString(data, 'photoUrl', 140000) &&
              data.consentAccepted is bool &&
-             (!('blockedUserIds' in data) || data.blockedUserIds == null || isBoundedStringList(data.blockedUserIds, 0, 100)) &&
+             (data.get('blockedUserIds', null) == null || isBoundedStringList(data.blockedUserIds, 0, 100)) &&
+             (data.get('favoriteAdvocateIds', null) == null || isBoundedStringList(data.favoriteAdvocateIds, 0, 100)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -108,6 +110,7 @@ service cloud.firestore {
     function isValidAdvocateProfile(data) {
       return isStringBounded(data.userId, 1, 128) &&
              isStringBounded(data.fullName, 2, 120) &&
+             isOptionalString(data, 'photoUrl', 140000) &&
              isStringBounded(data.enrollmentNumber, 3, 60) &&
              isStringBounded(data.enrollmentDate, 4, 30) &&
              isStringBounded(data.stateBarCouncil, 3, 120) &&
@@ -125,11 +128,11 @@ service cloud.firestore {
              isStringBounded(data.pinCode, 4, 12) &&
              data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
              data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
-             (!('workingLocations' in data) || data.workingLocations == null || isBoundedStringList(data.workingLocations, 0, 15)) &&
+             (data.get('workingLocations', null) == null || isBoundedStringList(data.workingLocations, 0, 15)) &&
              data.availabilityStatus in ['AVAILABLE', 'BUSY', 'IN_COURT', 'UNAVAILABLE'] &&
              isOptionalString(data, 'workingHours', 120) &&
              isOptionalString(data, 'professionalContact', 100) &&
-             (!('yearsOfPractice' in data) || data.yearsOfPractice == null || (data.yearsOfPractice is int && data.yearsOfPractice >= 0 && data.yearsOfPractice <= 70)) &&
+             (data.get('yearsOfPractice', null) == null || (data.yearsOfPractice is int && data.yearsOfPractice >= 0 && data.yearsOfPractice <= 70)) &&
              isOptionalString(data, 'bioSummary', 800) &&
              data.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED'] &&
              isOptionalString(data, 'verificationNote', 400) &&
@@ -151,23 +154,10 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidLegalEnquiry(d) {
-      return isStr(d.clientId, 1, 128) &&
-             isStr(d.clientName, 1, 120) &&
-             isStr(d.advocateId, 1, 128) &&
-             isStr(d.advocateName, 1, 120) &&
-             isOptStr(d, 'agentId', 128) &&
-             isOptStr(d, 'agentName', 120) &&
-             isStr(d.subject, 3, 180) &&
-             isStr(d.practiceArea, 2, 80) &&
+    function isValidEnquiryMutableFields(d) {
+      return d.status in ['SUBMITTED', 'UNDER_REVIEW', 'MATCHING', 'RESPONSE_RECEIVED', 'DISCUSSION', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED'] &&
              isStr(d.description, 10, 2500) &&
-             isStr(d.state, 2, 80) &&
-             isStr(d.district, 2, 80) &&
-             isOptStr(d, 'courtName', 150) &&
-             isOptStr(d, 'conflictParty', 200) &&
              d.preferredChannel in ['IN_APP_CHAT', 'OFFICE_VISIT', 'PHONE_SCHEDULE'] &&
-             (d.get('attachmentNames', null) == null || isBoundedStringList(d.attachmentNames, 0, 10)) &&
-             d.status in ['SUBMITTED', 'UNDER_REVIEW', 'MATCHING', 'RESPONSE_RECEIVED', 'DISCUSSION', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED'] &&
              isOptStr(d, 'advocateResponse', 1500) &&
              isOptStr(d, 'milestoneSummary', 800) &&
              (d.get('feeEstimateInr', null) == null || (d.feeEstimateInr is int && d.feeEstimateInr >= 0 && d.feeEstimateInr <= 50000000)) &&
@@ -177,10 +167,30 @@ service cloud.firestore {
              (d.get('maxRevisions', null) == null || (d.maxRevisions is int && d.maxRevisions >= 0 && d.maxRevisions <= 10)) &&
              isOptTs(d, 'advocateSignedAt') &&
              isOptTs(d, 'clientSignedAt') &&
+             (d.get('blockedByUids', null) == null || isBoundedStringList(d.blockedByUids, 0, 3)) &&
+             isOptStr(d, 'clientPhotoUrl', 140000) &&
+             isOptStr(d, 'advocatePhotoUrl', 140000) &&
+             (d.get('attachmentNames', null) == null || isBoundedStringList(d.attachmentNames, 0, 10)) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidLegalEnquiry(d) {
+      return isStr(d.clientId, 1, 128) &&
+             isStr(d.clientName, 1, 120) &&
+             isStr(d.advocateId, 1, 128) &&
+             isStr(d.advocateName, 1, 120) &&
+             isOptStr(d, 'agentId', 128) &&
+             isOptStr(d, 'agentName', 120) &&
+             isStr(d.subject, 3, 180) &&
+             isStr(d.practiceArea, 2, 80) &&
+             isStr(d.state, 2, 80) &&
+             isStr(d.district, 2, 80) &&
+             isOptStr(d, 'courtName', 150) &&
+             isOptStr(d, 'conflictParty', 200) &&
              d.consentDeclared is bool &&
              isBoundedStringList(d.participantUids, 1, 3) &&
              isValidTimestamp(d.createdAt) &&
-             isValidTimestamp(d.updatedAt);
+             isValidEnquiryMutableFields(d);
     }
 
     function isValidMilestone(d) {
@@ -205,17 +215,53 @@ service cloud.firestore {
              isValidTimestamp(d.updatedAt);
     }
 
+    function isValidCaseDocument(d) {
+      return isStr(d.enquiryId, 1, 128) &&
+             isStr(d.uploaderId, 1, 128) &&
+             isStr(d.uploaderName, 1, 120) &&
+             d.uploaderRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isOptStr(d, 'uploaderPhotoUrl', 140000) &&
+             isStr(d.title, 2, 160) &&
+             d.category in ['PLEADING', 'EVIDENCE', 'COURT_ORDER', 'ID_PROOF', 'CONTRACT', 'OTHER'] &&
+             isStr(d.fileName, 1, 200) &&
+             isStr(d.mimeType, 3, 140) &&
+             d.fileType in ['PDF', 'IMAGE', 'DOC'] &&
+             d.sizeBytes is int && d.sizeBytes >= 1 && d.sizeBytes <= 600000 &&
+             isStr(d.fileData, 4, 700000) &&
+             isOptStr(d, 'notes', 600) &&
+             isBoundedStringList(d.participantUids, 1, 3) &&
+             isValidTimestamp(d.createdAt);
+    }
+
     function isValidChatMessage(d) {
       return isStr(d.enquiryId, 1, 128) &&
              isStr(d.senderId, 1, 128) &&
              isStr(d.senderName, 1, 120) &&
              d.senderRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isOptStr(d, 'senderPhotoUrl', 140000) &&
              isStr(d.body, 1, 2000) &&
              isOptStr(d, 'attachmentName', 200) &&
              d.attachmentType in ['NONE', 'PDF', 'IMAGE', 'DOC'] &&
+             isOptStr(d, 'attachmentMimeType', 140) &&
+             isOptStr(d, 'attachmentData', 700000) &&
+             (d.get('attachmentSizeBytes', null) == null || (d.attachmentSizeBytes is int && d.attachmentSizeBytes >= 0 && d.attachmentSizeBytes <= 600000)) &&
              d.readByRecipient is bool &&
              isBoundedStringList(d.participantUids, 1, 3) &&
              isValidTimestamp(d.createdAt);
+    }
+
+    function isValidAdvocateReview(d) {
+      return isStr(d.enquiryId, 1, 128) &&
+             isStr(d.advocateId, 1, 128) &&
+             isStr(d.advocateName, 1, 120) &&
+             isStr(d.clientId, 1, 128) &&
+             isStr(d.clientName, 1, 120) &&
+             isOptStr(d, 'clientPhotoUrl', 140000) &&
+             isStr(d.practiceArea, 2, 80) &&
+             d.rating is int && d.rating >= 1 && d.rating <= 5 &&
+             isOptStr(d, 'comment', 1000) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
     }
 
     function isValidPaymentRecord(d) {
@@ -310,7 +356,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'accountStatus', 'preferredLanguage', 'consentAccepted', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'consentAccepted', 'blockedUserIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'createdAt', 'updatedAt']) &&
                        (
                          (isOwner(userId) && incoming().userId == request.auth.uid && incoming().accountStatus == 'ACTIVE') ||
                          isAdmin()
@@ -324,9 +370,9 @@ service cloud.firestore {
                        (
                          (isOwner(userId) &&
                           incoming().accountStatus == existing().accountStatus &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'consentAccepted', 'blockedUserIds', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'updatedAt'])) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -344,7 +390,7 @@ service cloud.firestore {
                        isValidId(advocateId) &&
                        isValidAdvocateProfile(incoming()) &&
                        incoming().keys().hasAll(['userId', 'fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'qualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'availabilityStatus', 'verificationStatus', 'listedPublicly', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'photoUrl', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'createdAt', 'updatedAt']) &&
                        (
                          (request.auth.uid == advocateId && incoming().userId == request.auth.uid && incoming().verificationStatus == 'PENDING') ||
                          isAdmin()
@@ -359,9 +405,9 @@ service cloud.firestore {
                          (existing().userId == request.auth.uid &&
                           incoming().verificationStatus == existing().verificationStatus &&
                           sameOptionalField('verificationNote') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'listedPublicly', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'listedPublicly', 'updatedAt'])) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() && isValidId(advocateId) && (existing().userId == request.auth.uid || isAdmin());
@@ -405,7 +451,7 @@ service cloud.firestore {
                        isValidId(enquiryId) &&
                        isValidLegalEnquiry(incoming()) &&
                        incoming().keys().hasAll(['clientId', 'clientName', 'advocateId', 'advocateName', 'subject', 'practiceArea', 'description', 'state', 'district', 'preferredChannel', 'status', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['clientId', 'clientName', 'advocateId', 'advocateName', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
                        incoming().status == 'SUBMITTED' &&
                        incoming().consentDeclared == true &&
                        request.auth.uid in incoming().participantUids &&
@@ -415,24 +461,28 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(enquiryId) &&
-                       isValidLegalEnquiry(incoming()) &&
+                       (request.auth.uid in existing().participantUids || isAdmin()) &&
                        incoming().clientId == existing().clientId &&
                        incoming().advocateId == existing().advocateId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().participantUids == existing().participantUids &&
+                       isValidEnquiryMutableFields(incoming()) &&
                        (
-                         (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'milestoneSummary', 'advocateResponse', 'agreementStatus', 'updatedAt'])) ||
+                         // Participant block/unblock toggle on thread
+                         (request.auth.uid in existing().participantUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['blockedByUids', 'updatedAt'])) ||
                          (!(existing().status in ['COMPLETED', 'CLOSED']) && (
                            // Advocate responds, prepares proposal & signs agreement (cannot forge clientSignedAt)
                            (request.auth.uid == existing().advocateId &&
                             sameOptionalField('clientSignedAt') &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'updatedAt'])) ||
                            // Client or Agent advances engagement & counter-signs agreement (cannot forge advocateSignedAt)
                            ((request.auth.uid == existing().clientId || (('agentId' in existing()) && existing().agentId == request.auth.uid)) &&
                             sameOptionalField('advocateSignedAt') &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementHash', 'clientSignedAt', 'updatedAt']))
-                         ))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementHash', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
+                         )) ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'milestoneSummary', 'advocateResponse', 'agreementStatus', 'blockedByUids', 'updatedAt']))
                        );
 
       allow delete: if isAdmin() && isValidId(enquiryId);
@@ -513,7 +563,7 @@ service cloud.firestore {
         );
       }
 
-      // 3B. Confidential 1-to-1 Messaging Subcollection
+      // 3B. Confidential 1-to-1 Messaging Subcollection (with real attachments & server-enforced block gate)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(messageId) && (request.auth.uid in existing().participantUids || isAdmin());
         allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
@@ -525,11 +575,12 @@ service cloud.firestore {
                          incoming().enquiryId == enquiryId &&
                          incoming().senderId == request.auth.uid &&
                          incoming().keys().hasAll(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentName', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['enquiryId', 'senderId', 'senderName', 'senderRole', 'senderPhotoUrl', 'body', 'attachmentName', 'attachmentType', 'attachmentMimeType', 'attachmentData', 'attachmentSizeBytes', 'readByRecipient', 'participantUids', 'createdAt']) &&
                          exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
                          (
                            (request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
-                            incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids) ||
+                            incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                            get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.get('blockedByUids', []).size() == 0) ||
                            isAdmin()
                          );
 
@@ -550,6 +601,66 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(enquiryId) && isValidId(messageId);
       }
+
+      // 3C. Case Documents Vault Subcollection (PDFs, Images, Word/Other Case Files)
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && (request.auth.uid in existing().participantUids || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(enquiryId) &&
+                         isValidId(docId) &&
+                         isValidCaseDocument(incoming()) &&
+                         incoming().enquiryId == enquiryId &&
+                         incoming().uploaderId == request.auth.uid &&
+                         incoming().keys().hasAll(['enquiryId', 'uploaderId', 'uploaderName', 'uploaderRole', 'title', 'category', 'fileName', 'mimeType', 'fileType', 'sizeBytes', 'fileData', 'participantUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['enquiryId', 'uploaderId', 'uploaderName', 'uploaderRole', 'uploaderPhotoUrl', 'title', 'category', 'fileName', 'mimeType', 'fileType', 'sizeBytes', 'fileData', 'notes', 'participantUids', 'createdAt']) &&
+                         exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
+                         (
+                           (request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                            incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids) ||
+                           isAdmin()
+                         );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && (
+          existing().uploaderId == request.auth.uid || isAdmin()
+        );
+      }
+    }
+
+    // 3D. Post-Completion Advocate Reviews & Ratings (1 review per completed/closed enquiry)
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       isValidAdvocateReview(incoming()) &&
+                       reviewId == ('rev_' + incoming().enquiryId) &&
+                       incoming().clientId == request.auth.uid &&
+                       incoming().keys().hasAll(['enquiryId', 'advocateId', 'advocateName', 'clientId', 'clientName', 'practiceArea', 'rating', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['enquiryId', 'advocateId', 'advocateName', 'clientId', 'clientName', 'clientPhotoUrl', 'practiceArea', 'rating', 'comment', 'createdAt', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)) &&
+                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.clientId == request.auth.uid &&
+                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.advocateId == incoming().advocateId &&
+                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.status in ['COMPLETED', 'CLOSED'];
+
+      allow update: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       isValidAdvocateReview(incoming()) &&
+                       incoming().enquiryId == existing().enquiryId &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().clientId == existing().clientId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().clientId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'clientPhotoUrl', 'updatedAt'])) ||
+                         isAdmin()
+                       );
+
+      allow delete: if isSignedIn() && isValidId(reviewId) && (existing().clientId == request.auth.uid || isAdmin());
     }
 
     // 4. Two-Way Escrow Payments, GST Invoices, Refunds & Dispute Arbitration

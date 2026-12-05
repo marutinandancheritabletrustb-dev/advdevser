@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LocationOn
@@ -34,8 +35,10 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationCity
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -77,6 +80,7 @@ import com.example.core.LocalAppStrings
 import com.example.core.LocationHelper
 import com.example.core.ResolvedLocation
 import com.example.data.AdvocateProfile
+import com.example.data.AdvocateReview
 import com.example.data.EnquiryStatus
 import com.example.data.VerificationStatus
 import com.example.ui.theme.ErrorCrimson
@@ -210,7 +214,10 @@ fun AdvocateDirectoryCard(
     item: AdvocateWithDistance,
     onViewProfile: () -> Unit,
     onSubmitEnquiry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+    reviews: List<AdvocateReview> = emptyList()
 ) {
     val strings = LocalAppStrings.current
     val adv = item.advocate
@@ -220,8 +227,15 @@ fun AdvocateDirectoryCard(
             .clickable(onClick = onViewProfile)
             .testTag("advocate_card_${adv.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (adv.verificationStatus == "VERIFIED") {
+                GoldAccent.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -230,25 +244,19 @@ fun AdvocateDirectoryCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = adv.fullName.removePrefix("Adv.").trim().take(2).uppercase(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    UserAvatar(
+                        name = adv.fullName,
+                        photoUrl = adv.photoUrl,
+                        sizeDp = 52,
+                        showGoldRing = adv.verificationStatus == "VERIFIED",
+                        availabilityStatus = adv.availabilityStatus
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = adv.fullName,
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -262,39 +270,57 @@ fun AdvocateDirectoryCard(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.LocationOn,
-                            contentDescription = "Distance",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = formatDistanceKm(item.distanceKm),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocationOn,
+                                contentDescription = "Distance",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = formatDistanceKm(item.distanceKm),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (onToggleFavorite != null) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("bookmark_advocate_${adv.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = if (isFavorite) "Remove from favorite advocates" else "Save to favorite advocates",
+                                tint = if (isFavorite) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 VerificationBadgeChip(adv.verificationStatus)
+                if (reviews.isNotEmpty()) {
+                    AdvocateRatingSummaryPill(reviews = reviews)
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(8.dp)
@@ -307,11 +333,17 @@ fun AdvocateDirectoryCard(
                     )
                 }
                 if (adv.yearsOfPractice > 0L) {
-                    Text(
-                        text = "${adv.yearsOfPractice} yrs",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${adv.yearsOfPractice} yrs exp.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -383,7 +415,10 @@ fun AdvocateInteractiveMapCanvas(
     selectedRadiusKm: Int?,
     onViewProfile: (AdvocateProfile) -> Unit,
     onSubmitEnquiry: (AdvocateProfile) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favoriteIds: Set<String> = emptySet(),
+    onToggleFavorite: ((AdvocateProfile) -> Unit)? = null,
+    reviewsByAdvocate: Map<String, List<AdvocateReview>> = emptyMap()
 ) {
     var selectedItem by remember(advocates) { mutableStateOf(advocates.firstOrNull()) }
     val maxPlotKm = remember(advocates, selectedRadiusKm) {
@@ -540,10 +575,14 @@ fun AdvocateInteractiveMapCanvas(
 
         if (selectedItem != null) {
             Spacer(modifier = Modifier.height(12.dp))
+            val selAdv = selectedItem!!.advocate
             AdvocateDirectoryCard(
                 item = selectedItem!!,
-                onViewProfile = { onViewProfile(selectedItem!!.advocate) },
-                onSubmitEnquiry = { onSubmitEnquiry(selectedItem!!.advocate) }
+                onViewProfile = { onViewProfile(selAdv) },
+                onSubmitEnquiry = { onSubmitEnquiry(selAdv) },
+                isFavorite = selAdv.id in favoriteIds,
+                onToggleFavorite = onToggleFavorite?.let { cb -> { cb(selAdv) } },
+                reviews = reviewsByAdvocate[selAdv.id].orEmpty()
             )
         }
     }

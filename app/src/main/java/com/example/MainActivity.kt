@@ -437,6 +437,15 @@ private fun AuthenticatedHireAdvocateShell(
     val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
     val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
+    val workspaceDocumentsState by vm.workspaceDocumentsState.collectAsStateWithLifecycle()
+    val allReviewsState by vm.allReviewsState.collectAsStateWithLifecycle()
+
+    val allReviews = (allReviewsState as? UiState.Success)?.data.orEmpty()
+    val reviewsByAdvocate = remember(allReviews) { allReviews.groupBy { it.advocateId } }
+    val reviewsByEnquiry = remember(allReviews) { allReviews.associateBy { it.enquiryId } }
+    val favoriteAdvocateIds = remember(userProfileState) {
+        (userProfileState as? UiState.Success)?.data?.favoriteAdvocateIds?.toSet() ?: emptySet()
+    }
 
     // Admin streams (active only when isAdmin == true)
     val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
@@ -657,15 +666,25 @@ private fun AuthenticatedHireAdvocateShell(
                         // 3. Full-Screen Sub-Screens with BackHandler
                         when (val active = subScreen) {
                             is ActiveSubScreen.AdvocateDetail -> {
+                                val liveAdvocate = (nearbyAdvocatesState as? UiState.Success)
+                                    ?.data
+                                    ?.firstOrNull { it.advocate.id == active.advocate.id }
+                                    ?.advocate
+                                    ?: active.advocate
                                 AdvocateDetailScreen(
-                                    advocate = active.advocate,
+                                    advocate = liveAdvocate,
                                     currentUserId = vm.currentUserId,
                                     userLocation = activeLocation,
-                                    onSubmitEnquiry = { openSubmitEnquirySafely(active.advocate) },
+                                    isFavorite = liveAdvocate.id in favoriteAdvocateIds,
+                                    reviews = reviewsByAdvocate[liveAdvocate.id].orEmpty(),
+                                    onToggleFavorite = {
+                                        vm.toggleFavoriteAdvocate(liveAdvocate.id, liveAdvocate.fullName)
+                                    },
+                                    onSubmitEnquiry = { openSubmitEnquirySafely(liveAdvocate) },
                                     onReportAdvocate = { cat, desc ->
                                         vm.submitComplaint(
-                                            targetUserId = active.advocate.userId.ifBlank { active.advocate.id },
-                                            targetName = active.advocate.fullName,
+                                            targetUserId = liveAdvocate.userId.ifBlank { liveAdvocate.id },
+                                            targetName = liveAdvocate.fullName,
                                             category = cat,
                                             description = desc
                                         )
@@ -691,7 +710,8 @@ private fun AuthenticatedHireAdvocateShell(
                                             courtName = court,
                                             conflictParty = conflict,
                                             preferredChannel = channel,
-                                            attachmentNames = attachments,
+                                            attachmentNames = attachments.map { it.fileName },
+                                            attachments = attachments,
                                             onBehalfOfClientName = clientForAgent,
                                             onSuccess = {
                                                 subScreen = ActiveSubScreen.None
@@ -712,14 +732,18 @@ private fun AuthenticatedHireAdvocateShell(
                                     enquiry = liveEnquiry,
                                     messagesState = activeChatMessages,
                                     currentUserId = vm.currentUserId,
-                                    onSendMessage = { body, attName, attType ->
-                                        vm.sendMessage(liveEnquiry, body, attName, attType)
+                                    onSendMessage = { body, attachment ->
+                                        vm.sendMessage(liveEnquiry, body, attachment)
                                     },
                                     onMarkRead = { msgId -> vm.markMessageRead(liveEnquiry.id, msgId) },
                                     onReportUser = { targetUid, targetName, cat, desc ->
                                         vm.submitComplaint(targetUid, targetName, cat, desc)
                                     },
-                                    onBlockUser = { targetUid -> vm.blockUser(targetUid) },
+                                    onBlockOrUnblockUser = { targetUid, targetName, block ->
+                                        vm.blockOrUnblockEnquiryUser(liveEnquiry, targetUid, targetName, block)
+                                    },
+                                    onOpenWorkspace = { openMatterWorkspace(liveEnquiry) },
+                                    onShowToast = { vm.showMessage(it) },
                                     onBack = {
                                         vm.openChatForEnquiry(null)
                                         subScreen = ActiveSubScreen.None
@@ -741,7 +765,10 @@ private fun AuthenticatedHireAdvocateShell(
                                     MatterWorkspaceScreen(
                                         enquiry = liveEnquiry,
                                         currentUserId = vm.currentUserId,
+                                        isAdmin = isAdmin,
                                         milestonesState = workspaceMilestonesState,
+                                        documentsState = workspaceDocumentsState,
+                                        existingReview = reviewsByEnquiry[liveEnquiry.id],
                                         matterPayments = matterPayments,
                                         onBack = { subScreen = ActiveSubScreen.None },
                                         onOpenChat = {
@@ -770,6 +797,16 @@ private fun AuthenticatedHireAdvocateShell(
                                         onSignAgreement = { isAdv, terms, totalFee, maxRev ->
                                             vm.signDigitalAgreement(liveEnquiry, isAdv, terms, totalFee, maxRev)
                                         },
+                                        onUploadCaseDocument = { title, category, attachment, notes ->
+                                            vm.uploadCaseDocument(liveEnquiry, title, category, attachment, notes)
+                                        },
+                                        onDeleteCaseDocument = { docId ->
+                                            vm.deleteCaseDocument(liveEnquiry.id, docId)
+                                        },
+                                        onSubmitReview = { rating, comment ->
+                                            vm.submitAdvocateReview(liveEnquiry, rating, comment)
+                                        },
+                                        onShowMessage = { vm.showMessage(it) },
                                         onRequirePaymentPin = requestPaymentPin
                                     )
                                 }
@@ -1015,12 +1052,24 @@ private fun AuthenticatedHireAdvocateShell(
                                 enquiriesState = myEnquiriesState,
                                 complianceConfig = complianceConfig,
                                 isAdmin = isAdmin,
+                                favoriteAdvocateIds = favoriteAdvocateIds,
+                                reviewsByAdvocate = reviewsByAdvocate,
                                 onOpenLocationPicker = { showLocationPicker = true },
                                 onSelectCategory = { area ->
-                                    vm.updateFilters { it.copy(practiceArea = area) }
+                                    vm.updateFilters { it.copy(practiceArea = area, favoritesOnly = false) }
                                     activeTab = MainTab.DISCOVER
                                 },
-                                onOpenDiscover = { activeTab = MainTab.DISCOVER },
+                                onOpenDiscover = {
+                                    vm.updateFilters { it.copy(favoritesOnly = false) }
+                                    activeTab = MainTab.DISCOVER
+                                },
+                                onOpenFavorites = {
+                                    vm.updateFilters { it.copy(favoritesOnly = true) }
+                                    activeTab = MainTab.DISCOVER
+                                },
+                                onToggleFavorite = { adv ->
+                                    vm.toggleFavoriteAdvocate(adv.id, adv.fullName)
+                                },
                                 onViewAdvocate = { subScreen = ActiveSubScreen.AdvocateDetail(it) },
                                 onSubmitEnquiry = { openSubmitEnquirySafely(it) },
                                 onOpenEnquiryWork = { activeTab = MainTab.WORK },
@@ -1042,7 +1091,10 @@ private fun AuthenticatedHireAdvocateShell(
                                 myAdvocateState = myAdvocateState,
                                 verificationDocs = myVerificationDocs,
                                 enquiriesState = myEnquiriesState,
+                                myReviews = reviewsByAdvocate[vm.currentUserId].orEmpty(),
+                                fallbackPhotoUrl = profile.photoUrl,
                                 onEditProfile = { subScreen = ActiveSubScreen.EditAdvocateProfile },
+                                onUpdateProfilePhoto = { vm.updateProfilePhoto(it) },
                                 onUpdateAvailability = { status, hours -> vm.updateAvailability(status, hours) },
                                 onUploadVerificationDoc = { title, type, fileName, ref ->
                                     vm.uploadVerificationDoc(title, type, fileName, ref)
@@ -1075,20 +1127,27 @@ private fun AuthenticatedHireAdvocateShell(
                             location = activeLocation,
                             filters = searchFilters,
                             advocatesState = nearbyAdvocatesState,
+                            favoriteAdvocateIds = favoriteAdvocateIds,
+                            reviewsByAdvocate = reviewsByAdvocate,
                             onUpdateFilters = { vm.updateFilters(it) },
                             onOpenLocationPicker = { showLocationPicker = true },
+                            onToggleFavorite = { adv -> vm.toggleFavoriteAdvocate(adv.id, adv.fullName) },
                             onViewAdvocate = { subScreen = ActiveSubScreen.AdvocateDetail(it) },
                             onSubmitEnquiry = { openSubmitEnquirySafely(it) }
                         )
 
                         MainTab.WORK -> ClientWorkHubScreen(
                             enquiriesState = myEnquiriesState,
+                            reviewsByEnquiry = reviewsByEnquiry,
                             onOpenChat = { enq ->
                                 vm.openChatForEnquiry(enq.id)
                                 subScreen = ActiveSubScreen.Chat(enq)
                             },
                             onOpenWorkspace = openMatterWorkspace,
                             onClientAdvanceStatus = { id, st -> vm.clientAdvanceEnquiry(id, st) },
+                            onSubmitReview = { enq, rating, comment ->
+                                vm.submitAdvocateReview(enq, rating, comment)
+                            },
                             onOpenPayments = { subScreen = ActiveSubScreen.Payments }
                         )
 
@@ -1108,6 +1167,9 @@ private fun AuthenticatedHireAdvocateShell(
                             onUpdateProfile = { name, phone, city, state ->
                                 vm.updateProfileSettings(name, phone, city, state)
                             },
+                            onUpdateProfilePhoto = { vm.updateProfilePhoto(it) },
+                            onUnblockUser = { vm.unblockUser(it) },
+                            onShowToast = { vm.showMessage(it) },
                             onSwitchRole = { newRole ->
                                 vm.completeOnboardingRole(
                                     role = newRole,

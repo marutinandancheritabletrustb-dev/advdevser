@@ -4,14 +4,18 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppPreferences
+import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
 import com.example.data.AdvocateProfile
+import com.example.data.AdvocateReview
 import com.example.data.AuditLog
+import com.example.data.CaseDocument
 import com.example.data.ChatMessage
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.DocumentCategory
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
 import com.example.data.HireAdvocateRepository
@@ -60,7 +64,8 @@ data class SearchFilters(
     val stateFilter: String = "",
     val courtFilter: String = "",
     val languageFilter: String = "",
-    val verifiedOnly: Boolean = false
+    val verifiedOnly: Boolean = false,
+    val favoritesOnly: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -143,12 +148,13 @@ class HireAdvocateViewModel(
         repository.observePublicAdvocates().toSafeUiState("advocates")
 
     val filteredNearbyAdvocates: StateFlow<UiState<List<AdvocateWithDistance>>> =
-        combine(publicAdvocatesState, activeLocation, searchFilters) { advState, loc, filters ->
+        combine(publicAdvocatesState, activeLocation, searchFilters, userProfileState) { advState, loc, filters, profileState ->
             when (advState) {
                 is UiState.Loading -> UiState.Loading
                 is UiState.Error -> UiState.Error(advState.message)
                 is UiState.Success -> {
                     val q = filters.query.trim().lowercase()
+                    val favIds = (profileState as? UiState.Success)?.data?.favoriteAdvocateIds?.toSet() ?: emptySet()
                     val filtered = advState.data
                         .map { adv ->
                             val dist = IndiaLegalDirectoryData.calculateDistanceKm(
@@ -181,13 +187,18 @@ class HireAdvocateViewModel(
                             val matchesLang = filters.languageFilter.isBlank() ||
                                 adv.languages.any { it.contains(filters.languageFilter.trim(), ignoreCase = true) }
                             val matchesVerified = !filters.verifiedOnly || adv.verificationStatus == "VERIFIED"
-                            matchesQuery && matchesArea && matchesRadius && matchesState && matchesCourt && matchesLang && matchesVerified
+                            val matchesFavorite = !filters.favoritesOnly || adv.id in favIds
+                            matchesQuery && matchesArea && matchesRadius && matchesState && matchesCourt && matchesLang && matchesVerified && matchesFavorite
                         }
                         .sortedBy { it.distanceKm }
                     UiState.Success(filtered)
                 }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    // Verified Post-Completion Advocate Reviews
+    val allReviewsState: StateFlow<UiState<List<AdvocateReview>>> =
+        repository.observeAllReviews().toSafeUiState("reviews")
 
     // Own Advocate Profile & Verification Docs
     val myAdvocateProfileState: StateFlow<UiState<AdvocateProfile?>> =
@@ -236,6 +247,17 @@ class HireAdvocateViewModel(
                 }
             }
             .toSafeUiState("milestones")
+
+    val workspaceDocumentsState: StateFlow<UiState<List<CaseDocument>>> =
+        combine(_selectedWorkspaceEnquiryId, _isAdmin) { enqId, admin -> enqId to admin }
+            .flatMapLatest { (enqId, admin) ->
+                if (enqId.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeCaseDocuments(enqId, admin)
+                }
+            }
+            .toSafeUiState("case documents")
 
     // Super Admin Real-Time Monitoring Streams (Activated ONLY when isAdmin == true)
     val adminUsersState: StateFlow<UiState<List<UserProfile>>> =
@@ -531,6 +553,31 @@ class HireAdvocateViewModel(
         }
     }
 
+    fun updateProfilePhoto(photoDataUri: String) {
+        viewModelScope.launch {
+            repository.updateUserProfile(photoUrl = photoDataUri)
+                .onSuccess { showMessage("Profile photo updated across your account.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update profile photo") }
+        }
+    }
+
+    fun toggleFavoriteAdvocate(advocateId: String, advocateName: String = "Advocate") {
+        viewModelScope.launch {
+            val current = (userProfileState.value as? UiState.Success)?.data?.favoriteAdvocateIds ?: emptyList()
+            val isRemoving = advocateId in current
+            val updated = if (isRemoving) {
+                current.filterNot { it == advocateId }
+            } else {
+                (current + advocateId).distinct().take(100)
+            }
+            repository.updateUserProfile(favoriteAdvocateIds = updated)
+                .onSuccess {
+                    showMessage(if (isRemoving) "Removed $advocateName from Favorites." else "Saved $advocateName to Favorite Advocates.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update favorite advocates") }
+        }
+    }
+
     fun blockUser(targetUid: String) {
         viewModelScope.launch {
             val current = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds ?: emptyList()
@@ -538,6 +585,45 @@ class HireAdvocateViewModel(
             repository.updateUserProfile(blockedUserIds = updated)
                 .onSuccess { showMessage("Account blocked and logged for safety.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to block account") }
+        }
+    }
+
+    fun unblockUser(targetUid: String) {
+        viewModelScope.launch {
+            val current = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds ?: emptyList()
+            val updated = current.filterNot { it == targetUid }
+            repository.updateUserProfile(blockedUserIds = updated)
+                .onSuccess {
+                    logSecurityAuditEvent("USER_UNBLOCKED", "Unblocked user $targetUid", "INFO")
+                    showMessage("Account unblocked.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to unblock account") }
+        }
+    }
+
+    fun blockOrUnblockEnquiryUser(enquiry: LegalEnquiry, targetUid: String, targetName: String, block: Boolean) {
+        viewModelScope.launch {
+            val threadResult = repository.setEnquiryThreadBlocked(enquiry.id, enquiry.blockedByUids, block)
+            if (threadResult.isFailure) {
+                showMessage(threadResult.exceptionOrNull()?.localizedMessage ?: "Could not update block status.")
+                return@launch
+            }
+            val currentBlocked = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds ?: emptyList()
+            val updatedList = if (block) {
+                (currentBlocked + targetUid).distinct()
+            } else {
+                currentBlocked.filterNot { it == targetUid }
+            }
+            repository.updateUserProfile(blockedUserIds = updatedList)
+            logSecurityAuditEvent(
+                action = if (block) "CHAT_USER_BLOCKED" else "CHAT_USER_UNBLOCKED",
+                details = "${if (block) "Blocked" else "Unblocked"} $targetName ($targetUid) on enquiry ${enquiry.id}",
+                severity = if (block) "WARNING" else "INFO"
+            )
+            showMessage(
+                if (block) "$targetName has been blocked. Messaging on this case is now frozen."
+                else "$targetName has been unblocked. Messaging resumed."
+            )
         }
     }
 
@@ -599,6 +685,7 @@ class HireAdvocateViewModel(
         conflictParty: String,
         preferredChannel: String,
         attachmentNames: List<String>,
+        attachments: List<EncodedAttachment> = emptyList(),
         onBehalfOfClientName: String? = null,
         onSuccess: (String) -> Unit = {}
     ) {
@@ -614,9 +701,11 @@ class HireAdvocateViewModel(
             } else {
                 profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
             }
+            val mergedAttachmentNames = (attachmentNames + attachments.map { it.fileName }).distinct().take(10)
             repository.submitLegalEnquiry(
                 clientId = currentUserId,
                 clientName = clientName,
+                clientPhotoUrl = profile?.photoUrl,
                 advocate = advocate,
                 agentId = if (isAgent) currentUserId else null,
                 agentName = if (isAgent) (profile?.agencyName ?: profile?.displayName) else null,
@@ -628,8 +717,31 @@ class HireAdvocateViewModel(
                 courtName = courtName,
                 conflictParty = conflictParty,
                 preferredChannel = preferredChannel,
-                attachmentNames = attachmentNames
+                attachmentNames = mergedAttachmentNames
             ).onSuccess { enqId ->
+                if (attachments.isNotEmpty()) {
+                    val tempEnquiry = LegalEnquiry(
+                        id = enqId,
+                        clientId = currentUserId,
+                        clientName = clientName,
+                        advocateId = advocate.id,
+                        advocateName = advocate.fullName,
+                        participantUids = listOf(currentUserId, advocate.id).distinct()
+                    )
+                    val uploaderRole = if (isAgent) "AGENT" else "CLIENT"
+                    attachments.forEach { file ->
+                        repository.uploadCaseDocument(
+                            enquiry = tempEnquiry,
+                            uploaderName = clientName,
+                            uploaderRole = uploaderRole,
+                            uploaderPhotoUrl = profile?.photoUrl,
+                            title = file.fileName.substringBeforeLast('.').ifBlank { file.fileName },
+                            category = DocumentCategory.EVIDENCE,
+                            attachment = file,
+                            notes = "Attached during initial legal enquiry submission"
+                        )
+                    }
+                }
                 showMessage("Legal enquiry submitted to ${advocate.fullName}.")
                 onSuccess(enqId)
             }.onFailure {
@@ -663,21 +775,82 @@ class HireAdvocateViewModel(
     fun sendMessage(
         enquiry: LegalEnquiry,
         body: String,
-        attachmentName: String? = null,
-        attachmentType: String = "NONE"
+        attachment: EncodedAttachment? = null
     ) {
         viewModelScope.launch {
             val profile = (userProfileState.value as? UiState.Success)?.data
             val senderName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
             val senderRole = if (_adminModeActive.value && _isAdmin.value) "ADMIN" else (profile?.role ?: "CLIENT")
-            repository.sendChatMessage(enquiry, senderName, senderRole, body, attachmentName, attachmentType)
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to send message") }
+            repository.sendChatMessage(
+                enquiry = enquiry,
+                senderName = senderName,
+                senderRole = senderRole,
+                senderPhotoUrl = profile?.photoUrl,
+                body = body,
+                attachment = attachment
+            ).onFailure { showMessage(it.localizedMessage ?: "Failed to send message") }
         }
     }
 
     fun markMessageRead(enquiryId: String, messageId: String) {
         viewModelScope.launch {
             repository.markMessageRead(enquiryId, messageId)
+        }
+    }
+
+    fun uploadCaseDocument(
+        enquiry: LegalEnquiry,
+        title: String,
+        category: DocumentCategory,
+        attachment: EncodedAttachment,
+        notes: String?
+    ) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val uploaderName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
+            val uploaderRole = if (_adminModeActive.value && _isAdmin.value) "ADMIN" else (profile?.role ?: "CLIENT")
+            repository.uploadCaseDocument(
+                enquiry = enquiry,
+                uploaderName = uploaderName,
+                uploaderRole = uploaderRole,
+                uploaderPhotoUrl = profile?.photoUrl,
+                title = title,
+                category = category,
+                attachment = attachment,
+                notes = notes
+            ).onSuccess {
+                showMessage("Uploaded '${attachment.fileName}' to Case Document Vault.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not upload case document")
+            }
+        }
+    }
+
+    fun deleteCaseDocument(enquiryId: String, docId: String) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val role = if (_adminModeActive.value && _isAdmin.value) "ADMIN" else (profile?.role ?: "CLIENT")
+            repository.deleteCaseDocument(enquiryId, docId, role)
+                .onSuccess { showMessage("Document removed from Case Vault.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove document") }
+        }
+    }
+
+    fun submitAdvocateReview(enquiry: LegalEnquiry, rating: Int, comment: String?) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val clientName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
+            repository.submitAdvocateReview(
+                enquiry = enquiry,
+                clientName = clientName,
+                clientPhotoUrl = profile?.photoUrl,
+                rating = rating,
+                comment = comment
+            ).onSuccess {
+                showMessage("Thank you! Your $rating★ rating for ${enquiry.advocateName} has been saved.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not submit review")
+            }
         }
     }
 
