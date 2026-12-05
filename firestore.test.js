@@ -139,6 +139,7 @@ test("Unauthenticated users are denied across all collections", async () => {
   await assertFails(unauthDb.collection("payments").where("participantUids", "array-contains", CLIENT_UID).get());
   await assertFails(unauthDb.collection("complaints").where("reporterId", "==", CLIENT_UID).get());
   await assertFails(unauthDb.collection("audit_logs").get());
+  await assertFails(unauthDb.collection("consents").get());
   await assertFails(unauthDb.collection("platform_config").doc("compliance").get());
 });
 
@@ -1114,5 +1115,163 @@ test("Profile photos, favorite advocates, chat block freeze, real attachments, c
   await assertSucceeds(otherDb.collection("reviews").get());
   await assertSucceeds(advDb.collection("reviews").doc("rev_enq_feat_1").get());
 });
+
+// ==================== 9. INDIA LEGAL COMPLIANCE: DPDP CONSENTS, BSA PRIVILEGE & 3-TRACK GRIEVANCES ====================
+
+test("India legal compliance enforces DPDP consent ledger, BSA s.132 privilege isolation from Admin, and 3-track statutory grievances", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+    await db.collection("enquiries").doc("enq_priv_1").set(makeEnquiryPayload());
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // 1) DPDP Act 2023 Consent Ledger (/consents/{consentId})
+  const now = pastDate(5000);
+  const validConsent = {
+    userId: CLIENT_UID,
+    policyVersion: "v2026.12-IN",
+    consentScope: "CORE_PLATFORM_AND_DPDP",
+    languageCode: "EN",
+    status: "ACCEPTED",
+    acceptedAt: now,
+  };
+  await assertSucceeds(clientDb.collection("consents").doc("cns_001").set(validConsent));
+
+  // Owner can list own consents; other user is DENIED get & update; nobody can delete
+  await assertSucceeds(clientDb.collection("consents").where("userId", "==", CLIENT_UID).get());
+  await assertFails(otherDb.collection("consents").doc("cns_001").get());
+  await assertFails(
+    otherDb.collection("consents").doc("cns_001").update({
+      status: "WITHDRAWN",
+      withdrawnAt: pastDate(4000),
+    })
+  );
+  await assertFails(clientDb.collection("consents").doc("cns_001").delete());
+
+  // Owner can withdraw consent under DPDP Act Section 6(4)
+  await assertSucceeds(
+    clientDb.collection("consents").doc("cns_001").update({
+      status: "WITHDRAWN",
+      withdrawnAt: pastDate(3500),
+    })
+  );
+  // Admin can read consents for DPDP compliance auditing, but cannot delete
+  await assertSucceeds(adminDb.collection("consents").get());
+  await assertFails(adminDb.collection("consents").doc("cns_001").delete());
+
+  // 2) Attorney-Client Privilege (BSA s.132 / DPDP): Admin is DENIED reading private chats & case docs
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_priv_1").collection("messages").doc("msg_priv_1").set({
+      enquiryId: "enq_priv_1",
+      senderId: CLIENT_UID,
+      senderName: "Aarav Patel",
+      senderRole: "CLIENT",
+      body: "Privileged legal instruction regarding court defense.",
+      attachmentType: "NONE",
+      readByRecipient: false,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_priv_1").collection("documents").doc("doc_priv_1").set({
+      enquiryId: "enq_priv_1",
+      uploaderId: CLIENT_UID,
+      uploaderName: "Aarav Patel",
+      uploaderRole: "CLIENT",
+      title: "Privileged Court Filing Draft",
+      category: "DRAFT",
+      fileName: "defense_brief.pdf",
+      mimeType: "application/pdf",
+      fileType: "PDF",
+      sizeBytes: 10240,
+      fileData: "JVBERi0xLjQKMSAwIG9iago=",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(2800),
+    })
+  );
+
+  // Participants succeed reading privileged chat & document
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_priv_1").collection("messages").doc("msg_priv_1").get()
+  );
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_priv_1").collection("documents").doc("doc_priv_1").get()
+  );
+
+  // Super Admin (not a party to the legal matter) is DENIED default blanket read on private chats & case docs
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_priv_1").collection("messages").doc("msg_priv_1").get()
+  );
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_priv_1").collection("messages").get()
+  );
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_priv_1").collection("documents").doc("doc_priv_1").get()
+  );
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_priv_1").collection("documents").get()
+  );
+
+  // 3) 3-Track Statutory Grievance Redressal (IT Rules 2026 & Consumer E-Commerce Rules)
+  const grvNow = pastDate(2000);
+  await assertSucceeds(
+    clientDb.collection("complaints").doc("GRV_2026_TEST01").set({
+      reporterId: CLIENT_UID,
+      reporterName: "Aarav Patel",
+      targetUserId: "platform",
+      targetName: "Hire Advocate Platform",
+      grievanceTrack: "DATA_PRIVACY_SECURITY",
+      category: "DATA_PRIVACY_SECURITY",
+      description: "Requesting DPDP Section 11 data access summary and verification of privilege controls.",
+      status: "OPEN",
+      assignedOfficer: "Hire Advocate Designated Grievance Officer",
+      slaAcknowledgementTarget: "Within 24 Hours (IT Rules 2026 / CERT-In)",
+      slaResolutionTarget: "Within 7-15 Days (Priority Privacy/Security)",
+      createdAt: grvNow,
+      updatedAt: grvNow,
+    })
+  );
+
+  // Reporter can read/list own grievance tickets; cannot self-resolve
+  await assertSucceeds(
+    clientDb.collection("complaints").where("reporterId", "==", CLIENT_UID).get()
+  );
+  await assertFails(
+    clientDb.collection("complaints").doc("GRV_2026_TEST01").update({
+      status: "RESOLVED",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Designated Grievance Officer (Admin) acknowledges & resolves with actionTaken
+  await assertSucceeds(
+    adminDb.collection("complaints").doc("GRV_2026_TEST01").update({
+      status: "INVESTIGATING",
+      adminNote: "Ticket acknowledged within 24h statutory window.",
+      actionTaken: "Audited DPDP consent ledger and BSA privilege isolation logs.",
+      assignedOfficer: "Designated Grievance & Privacy Officer",
+      acknowledgedAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("complaints").doc("GRV_2026_TEST01").update({
+      status: "RESOLVED",
+      adminNote: "Summary dispatched to user email.",
+      actionTaken: "Confirmed participant-only encryption & rules isolation; exported DPDP summary.",
+      resolvedAt: pastDate(800),
+      updatedAt: pastDate(800),
+    })
+  );
+});
+
 
 

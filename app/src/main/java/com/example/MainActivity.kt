@@ -101,7 +101,9 @@ import com.example.ui.screens.ClientWorkHubScreen
 import com.example.ui.screens.DiscoverAdvocatesScreen
 import com.example.ui.screens.EnquiryChatScreen
 import com.example.ui.screens.EscrowPaymentHubScreen
+import com.example.ui.screens.GrievanceRedressalScreen
 import com.example.ui.screens.LanguageSelectionScreen
+import com.example.ui.screens.LegalComplianceCenterScreen
 import com.example.ui.screens.MatterWorkspaceScreen
 import com.example.ui.screens.MessagesListScreen
 import com.example.ui.screens.PendingManualRegistration
@@ -160,6 +162,8 @@ private sealed interface ActiveSubScreen {
     data object Payments : ActiveSubScreen
     data object SecurityCenter : ActiveSubScreen
     data object EditAdvocateProfile : ActiveSubScreen
+    data class LegalCenter(val initialDocId: String? = null) : ActiveSubScreen
+    data object GrievanceCenter : ActiveSubScreen
 }
 
 private data class PendingPaymentPinAction(
@@ -248,6 +252,8 @@ fun HireAdvocateRootApp() {
             var manualSignedInUser by remember { mutableStateOf<FirebaseUser?>(null) }
             var preAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
             var pendingManualRegistration by remember { mutableStateOf<PendingManualRegistration?>(null) }
+            var showPreAuthLegalCenter by remember { mutableStateOf(false) }
+            var preAuthLegalDocId by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(currentUser) {
                 if (currentUser != null) {
@@ -351,6 +357,20 @@ fun HireAdvocateRootApp() {
                     }
                 }
 
+                activeUser == null && showPreAuthLegalCenter -> {
+                    LegalComplianceCenterScreen(
+                        isAuthenticated = false,
+                        initialDocumentId = preAuthLegalDocId,
+                        onShowMessage = { msg ->
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onBack = {
+                            showPreAuthLegalCenter = false
+                            preAuthLegalDocId = null
+                        }
+                    )
+                }
+
                 activeUser == null -> {
                     AuthScreen(
                         selectedLanguage = preferences.languageCode,
@@ -359,6 +379,10 @@ fun HireAdvocateRootApp() {
                         },
                         onOpenManualRegister = { role ->
                             preAuthRegistrationRole = role
+                        },
+                        onOpenLegalCenter = { docId ->
+                            preAuthLegalDocId = docId
+                            showPreAuthLegalCenter = true
                         },
                         onAuthSuccess = { user ->
                             manualSignedInUser = user
@@ -439,9 +463,14 @@ private fun AuthenticatedHireAdvocateShell(
     val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
     val workspaceDocumentsState by vm.workspaceDocumentsState.collectAsStateWithLifecycle()
     val allReviewsState by vm.allReviewsState.collectAsStateWithLifecycle()
+    val myConsentsState by vm.myConsentsState.collectAsStateWithLifecycle()
+    val myComplaintsState by vm.myComplaintsState.collectAsStateWithLifecycle()
 
     val allReviews = (allReviewsState as? UiState.Success)?.data.orEmpty()
     val reviewsByAdvocate = remember(allReviews) { allReviews.groupBy { it.advocateId } }
+    val publicReviewsByAdvocate = remember(reviewsByAdvocate, complianceConfig.publicRatingsEnabled) {
+        if (complianceConfig.publicRatingsEnabled) reviewsByAdvocate else emptyMap()
+    }
     val reviewsByEnquiry = remember(allReviews) { allReviews.associateBy { it.enquiryId } }
     val favoriteAdvocateIds = remember(userProfileState) {
         (userProfileState as? UiState.Success)?.data?.favoriteAdvocateIds?.toSet() ?: emptySet()
@@ -461,6 +490,7 @@ private fun AuthenticatedHireAdvocateShell(
     var subScreen by remember { mutableStateOf<ActiveSubScreen>(ActiveSubScreen.None) }
     var showLocationPicker by remember { mutableStateOf(false) }
     var postAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
+    var showAdminLegalCenter by remember { mutableStateOf(false) }
 
     // Vault Lock & Payment Confirmation PIN gate states
     var sessionUnlocked by remember { mutableStateOf(false) }
@@ -529,24 +559,41 @@ private fun AuthenticatedHireAdvocateShell(
                 }
             )
         } else if (adminModeActive && isAdmin) {
-            // 1. Super Admin Console Full-Screen Mode
-            SuperAdminConsoleScreen(
-                adminEmail = vm.currentUserEmail,
-                usersState = adminUsersState,
-                advocatesState = adminAdvocatesState,
-                enquiriesState = adminEnquiriesState,
-                paymentsState = adminPaymentsState,
-                complaintsState = adminComplaintsState,
-                auditLogsState = adminAuditLogsState,
-                complianceConfig = complianceConfig,
-                onToggleUserStatus = { vm.adminToggleUserStatus(it) },
-                onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
-                onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
-                onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
-                onUpdateComplaint = { id, st, note -> vm.adminUpdateComplaint(id, st, note) },
-                onSaveCompliance = { vm.adminSaveCompliance(it) },
-                onExitAdminConsole = { vm.setAdminMode(false) }
-            )
+            // 1. Super Admin Console Full-Screen Mode (or Admin Legal Policies export view)
+            if (showAdminLegalCenter) {
+                LegalComplianceCenterScreen(
+                    isAuthenticated = true,
+                    consentsState = myConsentsState,
+                    onRecordConsent = { vm.recordDpdpConsent(it) },
+                    onWithdrawConsent = { id, scope -> vm.withdrawDpdpConsent(id, scope) },
+                    onShowMessage = { vm.showMessage(it) },
+                    onBack = { showAdminLegalCenter = false }
+                )
+            } else {
+                SuperAdminConsoleScreen(
+                    adminEmail = vm.currentUserEmail,
+                    usersState = adminUsersState,
+                    advocatesState = adminAdvocatesState,
+                    enquiriesState = adminEnquiriesState,
+                    paymentsState = adminPaymentsState,
+                    complaintsState = adminComplaintsState,
+                    auditLogsState = adminAuditLogsState,
+                    complianceConfig = complianceConfig,
+                    onToggleUserStatus = { vm.adminToggleUserStatus(it) },
+                    onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
+                    onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
+                    onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
+                    onUpdateComplaint = { id, st, note, actionTaken, officer ->
+                        vm.adminUpdateComplaint(id, st, note, actionTaken, officer)
+                    },
+                    onSaveCompliance = { vm.adminSaveCompliance(it) },
+                    onOpenLegalCenter = { showAdminLegalCenter = true },
+                    onExitAdminConsole = {
+                        showAdminLegalCenter = false
+                        vm.setAdminMode(false)
+                    }
+                )
+            }
         } else {
             // 2. Profile Loading / Role Selection / Suspended Gate
             when (val pState = userProfileState) {
@@ -677,6 +724,7 @@ private fun AuthenticatedHireAdvocateShell(
                                     userLocation = activeLocation,
                                     isFavorite = liveAdvocate.id in favoriteAdvocateIds,
                                     reviews = reviewsByAdvocate[liveAdvocate.id].orEmpty(),
+                                    publicRatingsEnabled = complianceConfig.publicRatingsEnabled,
                                     onToggleFavorite = {
                                         vm.toggleFavoriteAdvocate(liveAdvocate.id, liveAdvocate.fullName)
                                     },
@@ -915,6 +963,36 @@ private fun AuthenticatedHireAdvocateShell(
                                 }
                             }
 
+                            is ActiveSubScreen.LegalCenter -> {
+                                LegalComplianceCenterScreen(
+                                    isAuthenticated = true,
+                                    initialDocumentId = active.initialDocId,
+                                    consentsState = myConsentsState,
+                                    onRecordConsent = { vm.recordDpdpConsent(it) },
+                                    onWithdrawConsent = { id, scope -> vm.withdrawDpdpConsent(id, scope) },
+                                    onOpenGrievanceCenter = { subScreen = ActiveSubScreen.GrievanceCenter },
+                                    onShowMessage = { vm.showMessage(it) },
+                                    onBack = { subScreen = ActiveSubScreen.None }
+                                )
+                            }
+
+                            is ActiveSubScreen.GrievanceCenter -> {
+                                GrievanceRedressalScreen(
+                                    complaintsState = myComplaintsState,
+                                    defaultRole = profile.role,
+                                    onFileGrievance = { track, category, targetName, description ->
+                                        vm.submitComplaint(
+                                            targetUserId = "platform",
+                                            targetName = targetName,
+                                            category = category,
+                                            description = description,
+                                            grievanceTrack = track
+                                        )
+                                    },
+                                    onBack = { subScreen = ActiveSubScreen.None }
+                                )
+                            }
+
                             ActiveSubScreen.None -> {
                                 // 4. Primary Role-Based Workspace Shell
                                 val role = UserRole.fromWire(profile.role)
@@ -1053,7 +1131,7 @@ private fun AuthenticatedHireAdvocateShell(
                                 complianceConfig = complianceConfig,
                                 isAdmin = isAdmin,
                                 favoriteAdvocateIds = favoriteAdvocateIds,
-                                reviewsByAdvocate = reviewsByAdvocate,
+                                reviewsByAdvocate = publicReviewsByAdvocate,
                                 onOpenLocationPicker = { showLocationPicker = true },
                                 onSelectCategory = { area ->
                                     vm.updateFilters { it.copy(practiceArea = area, favoritesOnly = false) }
@@ -1128,7 +1206,7 @@ private fun AuthenticatedHireAdvocateShell(
                             filters = searchFilters,
                             advocatesState = nearbyAdvocatesState,
                             favoriteAdvocateIds = favoriteAdvocateIds,
-                            reviewsByAdvocate = reviewsByAdvocate,
+                            reviewsByAdvocate = publicReviewsByAdvocate,
                             onUpdateFilters = { vm.updateFilters(it) },
                             onOpenLocationPicker = { showLocationPicker = true },
                             onToggleFavorite = { adv -> vm.toggleFavoriteAdvocate(adv.id, adv.fullName) },
@@ -1184,6 +1262,8 @@ private fun AuthenticatedHireAdvocateShell(
                             onToggleDarkTheme = { vm.setDarkTheme(it) },
                             onOpenLocationPicker = { showLocationPicker = true },
                             onOpenSecurityCenter = { subScreen = ActiveSubScreen.SecurityCenter },
+                            onOpenLegalCenter = { subScreen = ActiveSubScreen.LegalCenter() },
+                            onOpenGrievanceCenter = { subScreen = ActiveSubScreen.GrievanceCenter },
                             onOpenAdminConsole = { vm.setAdminMode(true) },
                             onFilePlatformComplaint = { cat, desc ->
                                 vm.submitComplaint("platform", "Hire Advocate Support", cat, desc)

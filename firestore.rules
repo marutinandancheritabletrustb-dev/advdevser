@@ -305,12 +305,29 @@ service cloud.firestore {
              isStringBounded(data.reporterName, 1, 120) &&
              isStringBounded(data.targetUserId, 1, 128) &&
              isStringBounded(data.targetName, 1, 120) &&
-             data.category in ['PAYMENT_ISSUE', 'CONDUCT', 'SOLICITATION_BCI', 'FRAUD_SUSPICIOUS', 'TECHNICAL', 'OTHER'] &&
+             (data.get('grievanceTrack', null) == null || data.grievanceTrack in ['CLIENT_COMPLAINT', 'ADVOCATE_COMPLAINT', 'DATA_PRIVACY_SECURITY']) &&
+             data.category in ['PAYMENT_ISSUE', 'CONDUCT', 'SOLICITATION_BCI', 'FRAUD_SUSPICIOUS', 'DATA_PRIVACY_SECURITY', 'TECHNICAL', 'OTHER'] &&
              isStringBounded(data.description, 5, 2000) &&
              data.status in ['OPEN', 'INVESTIGATING', 'RESOLVED', 'DISMISSED'] &&
+             isOptionalString(data, 'assignedOfficer', 120) &&
+             isOptionalString(data, 'slaAcknowledgementTarget', 80) &&
+             isOptionalString(data, 'slaResolutionTarget', 80) &&
+             isOptionalString(data, 'actionTaken', 600) &&
              isOptionalString(data, 'adminNote', 600) &&
+             isOptTs(data, 'acknowledgedAt') &&
+             isOptTs(data, 'resolvedAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConsentRecord(d) {
+      return isStr(d.userId, 1, 128) &&
+             isStr(d.policyVersion, 2, 40) &&
+             d.consentScope in ['CORE_PLATFORM_AND_DPDP', 'LOCATION_DISCOVERY', 'CASE_DOCUMENTS_PROCESSING', 'PAYMENT_LEDGER_PROCESSING'] &&
+             d.status in ['ACCEPTED', 'WITHDRAWN'] &&
+             d.languageCode in ['EN', 'GU', 'HI'] &&
+             isValidTimestamp(d.acceptedAt) &&
+             isOptTs(d, 'withdrawnAt');
     }
 
     function isValidAuditLog(data) {
@@ -563,10 +580,10 @@ service cloud.firestore {
         );
       }
 
-      // 3B. Confidential 1-to-1 Messaging Subcollection (with real attachments & server-enforced block gate)
+      // 3B. Confidential 1-to-1 Messaging Subcollection (Privileged BSA s.132: participant-only read, no default Admin access)
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(messageId) && (request.auth.uid in existing().participantUids || isAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(messageId) && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
 
         allow create: if isSignedIn() &&
                          isValidId(enquiryId) &&
@@ -577,12 +594,9 @@ service cloud.firestore {
                          incoming().keys().hasAll(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
                          incoming().keys().hasOnly(['enquiryId', 'senderId', 'senderName', 'senderRole', 'senderPhotoUrl', 'body', 'attachmentName', 'attachmentType', 'attachmentMimeType', 'attachmentData', 'attachmentSizeBytes', 'readByRecipient', 'participantUids', 'createdAt']) &&
                          exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
-                         (
-                           (request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
-                            incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
-                            get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.get('blockedByUids', []).size() == 0) ||
-                           isAdmin()
-                         );
+                         request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                         get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.get('blockedByUids', []).size() == 0;
 
         allow update: if isSignedIn() &&
                          isValidId(enquiryId) &&
@@ -591,21 +605,18 @@ service cloud.firestore {
                          incoming().enquiryId == existing().enquiryId &&
                          incoming().senderId == existing().senderId &&
                          incoming().createdAt == existing().createdAt &&
-                         (
-                           (request.auth.uid in existing().participantUids &&
-                            request.auth.uid != existing().senderId &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['readByRecipient']) &&
-                            incoming().readByRecipient == true) ||
-                           isAdmin()
-                         );
+                         request.auth.uid in existing().participantUids &&
+                         request.auth.uid != existing().senderId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readByRecipient']) &&
+                         incoming().readByRecipient == true;
 
         allow delete: if isAdmin() && isValidId(enquiryId) && isValidId(messageId);
       }
 
-      // 3C. Case Documents Vault Subcollection (PDFs, Images, Word/Other Case Files)
+      // 3C. Case Documents Vault Subcollection (Privileged BSA s.132: participant-only read, no default Admin access)
       match /documents/{docId} {
-        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && (request.auth.uid in existing().participantUids || isAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
+        allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
 
         allow create: if isSignedIn() &&
                          isValidId(enquiryId) &&
@@ -747,7 +758,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(paymentId);
     }
 
-    // 5. Complaints & Conduct Reports
+    // 5. Complaints & 3-Track Indian Grievance Redressal (IT Rules 2026 & Consumer E-Commerce Rules)
     match /complaints/{complaintId} {
       allow get: if isSignedIn() && isValidId(complaintId) && (isAdmin() || (resource != null && existing().reporterId == request.auth.uid));
       allow list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
@@ -758,7 +769,7 @@ service cloud.firestore {
                        incoming().reporterId == request.auth.uid &&
                        incoming().status == 'OPEN' &&
                        incoming().keys().hasAll(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'category', 'description', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'category', 'description', 'status', 'adminNote', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'grievanceTrack', 'category', 'description', 'status', 'assignedOfficer', 'slaAcknowledgementTarget', 'slaResolutionTarget', 'adminNote', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(complaintId) &&
@@ -766,9 +777,37 @@ service cloud.firestore {
                        incoming().reporterId == existing().reporterId &&
                        incoming().createdAt == existing().createdAt &&
                        isAdmin() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedOfficer', 'actionTaken', 'adminNote', 'acknowledgedAt', 'resolvedAt', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(complaintId);
+    }
+
+    // 5B. DPDP Act 2023 / DPDP Rules 2025 Versioned Consent & Withdrawal Ledger
+    match /consents/{consentId} {
+      allow get: if isSignedIn() && isValidId(consentId) && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(consentId) &&
+                       isValidConsentRecord(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'ACCEPTED' &&
+                       incoming().keys().hasAll(['userId', 'policyVersion', 'consentScope', 'status', 'languageCode', 'acceptedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'policyVersion', 'consentScope', 'status', 'languageCode', 'acceptedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(consentId) &&
+                       isValidConsentRecord(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().policyVersion == existing().policyVersion &&
+                       incoming().consentScope == existing().consentScope &&
+                       incoming().languageCode == existing().languageCode &&
+                       incoming().acceptedAt == existing().acceptedAt &&
+                       incoming().status == 'WITHDRAWN' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'withdrawnAt']);
+
+      allow delete: if false;
     }
 
     // 6. Immutable Operational & Security Audit Logs

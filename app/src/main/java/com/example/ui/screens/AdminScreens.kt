@@ -72,10 +72,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.CERT_IN_REPORTING_WINDOW
+import com.example.core.GRIEVANCE_OFFICER_NAME
+import com.example.core.IndiaLegalDocuments
 import com.example.data.AdvocateProfile
 import com.example.data.AuditLog
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.GrievanceTrack
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
@@ -123,8 +127,9 @@ fun SuperAdminConsoleScreen(
     onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
     onOnboardAdvocate: (AdvocateProfile) -> Unit,
     onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
-    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String) -> Unit,
+    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit,
     onSaveCompliance: (PlatformComplianceConfig) -> Unit,
+    onOpenLegalCenter: () -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
@@ -282,7 +287,8 @@ fun SuperAdminConsoleScreen(
 
                 AdminSection.COMPLIANCE -> AdminComplianceTab(
                     complianceConfig = complianceConfig,
-                    onSaveCompliance = onSaveCompliance
+                    onSaveCompliance = onSaveCompliance,
+                    onOpenLegalCenter = onOpenLegalCenter
                 )
             }
         }
@@ -956,9 +962,10 @@ private fun AdminPaymentsTab(
 @Composable
 private fun AdminComplaintsTab(
     complaintsState: UiState<List<ComplaintRecord>>,
-    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String) -> Unit
+    onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit
 ) {
     var filter by remember { mutableStateOf("ALL") }
+    var trackFilter by remember { mutableStateOf("ALL") }
     var activeComplaint by remember { mutableStateOf<ComplaintRecord?>(null) }
 
     Column(
@@ -970,24 +977,44 @@ private fun AdminComplaintsTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
+                .padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("ALL", "OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED").forEach { st ->
                 FilterChip(selected = filter == st, onClick = { filter = st }, label = { Text(st) })
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                "ALL" to "All Tracks",
+                GrievanceTrack.CLIENT_COMPLAINT.wireValue to "Client",
+                GrievanceTrack.ADVOCATE_COMPLAINT.wireValue to "Advocate",
+                GrievanceTrack.DATA_PRIVACY_SECURITY.wireValue to "DPDP / Security"
+            ).forEach { (key, lbl) ->
+                FilterChip(selected = trackFilter == key, onClick = { trackFilter = key }, label = { Text(lbl) })
+            }
+        }
 
         when (complaintsState) {
             is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Complaints unavailable", subtitle = complaintsState.message)
+            is UiState.Error -> EmptyStateCard(title = "Grievances unavailable", subtitle = complaintsState.message)
             is UiState.Success -> {
-                val filtered = complaintsState.data.filter { filter == "ALL" || it.status == filter }
+                val filtered = complaintsState.data.filter { item ->
+                    val matchesStatus = filter == "ALL" || item.status == filter
+                    val matchesTrack = trackFilter == "ALL" || (item.grievanceTrack ?: GrievanceTrack.CLIENT_COMPLAINT.wireValue) == trackFilter
+                    matchesStatus && matchesTrack
+                }
                 if (filtered.isEmpty()) {
                     EmptyStateCard(
                         icon = Icons.Filled.Report,
-                        title = "No complaints in this category",
-                        subtitle = "User reports regarding BCI solicitation, conduct, or payment concerns appear here."
+                        title = "No grievances in this queue",
+                        subtitle = "Client, Advocate, and DPDP Privacy/Security tickets appear here with IT Rules 24h/7d & E-Commerce 48h/30d SLAs."
                     )
                 } else {
                     LazyColumn(
@@ -996,6 +1023,7 @@ private fun AdminComplaintsTab(
                     ) {
                         items(filtered, key = { it.id }) { item ->
                             val st = ComplaintStatus.fromWire(item.status)
+                            val track = GrievanceTrack.fromWire(item.grievanceTrack)
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1003,7 +1031,10 @@ private fun AdminComplaintsTab(
                             ) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(item.category.replace("_", " "), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Ticket #${item.id}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text("${track.label} • ${item.category.replace("_", " ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
                                         Surface(
                                             color = if (st == ComplaintStatus.OPEN) ErrorCrimsonBg else MaterialTheme.colorScheme.primaryContainer,
                                             shape = RoundedCornerShape(6.dp)
@@ -1018,12 +1049,25 @@ private fun AdminComplaintsTab(
                                     }
                                     Text("Reporter: ${item.reporterName} • Subject: ${item.targetName}", style = MaterialTheme.typography.bodySmall)
                                     Text(item.description, style = MaterialTheme.typography.bodyMedium)
-                                    if (!item.adminNote.isNullOrBlank()) {
-                                        Text("Admin Note: ${item.adminNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                    Text(
+                                        text = "Officer: ${item.assignedOfficer ?: GRIEVANCE_OFFICER_NAME} • SLA: Ack ${item.slaAcknowledgementTarget ?: track.ackSla} / Resolve ${item.slaResolutionTarget ?: track.resolutionSla}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!item.actionTaken.isNullOrBlank()) {
+                                        Text("Action Taken: ${item.actionTaken}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
                                     }
-                                    Text(formatTimestamp(item.updatedAt ?: item.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (!item.adminNote.isNullOrBlank()) {
+                                        Text("Officer Note: ${item.adminNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                    }
+                                    Text(
+                                        text = "Submitted: ${formatTimestamp(item.createdAt)}" +
+                                            (if (item.resolvedAt != null) " • Resolved: ${formatTimestamp(item.resolvedAt)}" else ""),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     OutlinedButton(onClick = { activeComplaint = item }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Update Moderation Status")
+                                        Text("Acknowledge / Record Grievance Action")
                                     }
                                 }
                             }
@@ -1036,10 +1080,12 @@ private fun AdminComplaintsTab(
 
     activeComplaint?.let { item ->
         var nextStatus by remember { mutableStateOf(ComplaintStatus.INVESTIGATING) }
+        var officer by remember { mutableStateOf(item.assignedOfficer ?: GRIEVANCE_OFFICER_NAME) }
+        var actionTaken by remember { mutableStateOf(item.actionTaken ?: "") }
         var note by remember { mutableStateOf(item.adminNote ?: "") }
         AlertDialog(
             onDismissRequest = { activeComplaint = null },
-            title = { Text("Moderate Complaint") },
+            title = { Text("Grievance Officer Action (#${item.id})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1048,10 +1094,24 @@ private fun AdminComplaintsTab(
                         }
                     }
                     OutlinedTextField(
+                        value = officer,
+                        onValueChange = { officer = it },
+                        label = { Text("Assigned Grievance Officer") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = actionTaken,
+                        onValueChange = { actionTaken = it },
+                        label = { Text("Statutory Action Taken") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("Moderation Note") },
-                        minLines = 3,
+                        label = { Text("Resolution / Moderation Note") },
+                        minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1059,10 +1119,16 @@ private fun AdminComplaintsTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateComplaint(item.id, nextStatus, note.trim().ifBlank { "Moderated by Super Admin." })
+                        onUpdateComplaint(
+                            item.id,
+                            nextStatus,
+                            note.trim().ifBlank { "Reviewed by Grievance Officer." },
+                            actionTaken.trim().ifBlank { null },
+                            officer.trim().ifBlank { GRIEVANCE_OFFICER_NAME }
+                        )
                         activeComplaint = null
                     }
-                ) { Text("Save") }
+                ) { Text("Save & Audit") }
             },
             dismissButton = { TextButton(onClick = { activeComplaint = null }) { Text("Cancel") } }
         )
@@ -1207,7 +1273,8 @@ private fun AuditLogCard(log: AuditLog) {
 @Composable
 private fun AdminComplianceTab(
     complianceConfig: PlatformComplianceConfig,
-    onSaveCompliance: (PlatformComplianceConfig) -> Unit
+    onSaveCompliance: (PlatformComplianceConfig) -> Unit,
+    onOpenLegalCenter: () -> Unit = {}
 ) {
     var proposals by remember(complianceConfig) { mutableStateOf(complianceConfig.marketplaceProposalsEnabled) }
     var payments by remember(complianceConfig) { mutableStateOf(complianceConfig.paymentsModuleEnabled) }
@@ -1217,6 +1284,9 @@ private fun AdminComplianceTab(
     var photosPublic by remember(complianceConfig) { mutableStateOf(complianceConfig.advocatePhotosPublic) }
     var notice by remember(complianceConfig) { mutableStateOf(complianceConfig.complianceNotice) }
 
+    val implementedCount = IndiaLegalDocuments.masterComplianceAudit.count { it.implementedInApp }
+    val totalAuditCount = IndiaLegalDocuments.masterComplianceAudit.size
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1225,8 +1295,36 @@ private fun AdminComplianceTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         BciComplianceBanner(
-            notice = "Feature-flag compliance controls for Bar Council of India Rule 36 & Gujarat State Bar Council review. Keep paid promotion, solicitation, public ratings, and commissions OFF unless cleared by legal counsel."
+            notice = "India Compliance Controls: BCI Rule 36, DPDP Act 2023 (phased through 13 May 2027), RBI PA Directions, and CERT-In 6-hour incident readiness. Keep paid promotion, solicitation, public ratings, and commissions OFF unless cleared by written legal opinion."
         )
+
+        // Pre-Launch India Compliance Readiness Summary Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NavyPrimary),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "India Pre-Launch Audit: $implementedCount / $totalAuditCount In-App Controls Active",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "CERT-In Readiness: $CERT_IN_REPORTING_WINDOW. Private client–advocate chats & case documents are blocked from default Admin reads in Firestore Rules (BSA s.132).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GoldAccent
+                )
+                OutlinedButton(
+                    onClick = onOpenLegalCenter,
+                    border = BorderStroke(1.dp, GoldAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("View & Export All 12 Legal Policies", color = GoldAccent)
+                }
+            }
+        }
 
         ComplianceSwitchRow(
             title = "Legal Enquiry & Structured Proposals",
@@ -1235,27 +1333,27 @@ private fun AdminComplianceTab(
             onCheckedChange = { proposals = it }
         )
         ComplianceSwitchRow(
-            title = "Engagement Fee & Invoice Tracking",
-            subtitle = "Enables direct fee invoices, receipt logging, and payment issue escalation.",
+            title = "Engagement Fee & Invoice Tracking (Sandbox)",
+            subtitle = "Enables sandbox fee invoices, GST SAC 998211 records, and dispute escalation.",
             checked = payments,
             onCheckedChange = { payments = it }
         )
         HorizontalDivider()
         ComplianceSwitchRow(
             title = "Paid Advocate Ranking / Sponsored Listings",
-            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            subtitle = "PROHIBITED under BCI Rule 36 — keep OFF.",
             checked = paidRanking,
             onCheckedChange = { paidRanking = it }
         )
         ComplianceSwitchRow(
             title = "Public Star Ratings & Testimonials",
-            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF unless cleared by legal counsel.",
             checked = publicRatings,
             onCheckedChange = { publicRatings = it }
         )
         ComplianceSwitchRow(
             title = "Agent Referral Commissions",
-            subtitle = "RESTRICTED under BCI Rule 36 — keep OFF by default.",
+            subtitle = "PROHIBITED under BCI Rule 36 — keep OFF.",
             checked = agentCommission,
             onCheckedChange = { agentCommission = it }
         )
@@ -1294,6 +1392,46 @@ private fun AdminComplianceTab(
                 .testTag("save_compliance_config_button")
         ) {
             Text("Save & Audit Compliance Settings")
+        }
+
+        HorizontalDivider()
+        Text(
+            text = "6-Phase Launch Blocker & Audit Checklist",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        IndiaLegalDocuments.masterComplianceAudit.forEach { item ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (item.implementedInApp) VerifiedGreen.copy(alpha = 0.45f) else WarningAmber.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(item.phase, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Surface(
+                            color = if (item.implementedInApp) VerifiedGreenBg else WarningAmberBg,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (item.implementedInApp) "${item.priority} • IN-APP READY" else "${item.priority} • EXTERNAL ACTION",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (item.implementedInApp) VerifiedGreen else WarningAmber,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(item.guidance, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         Spacer(modifier = Modifier.height(20.dp))
     }

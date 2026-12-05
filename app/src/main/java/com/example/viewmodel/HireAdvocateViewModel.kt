@@ -15,9 +15,11 @@ import com.example.data.CaseDocument
 import com.example.data.ChatMessage
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.ConsentRecord
 import com.example.data.DocumentCategory
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
+import com.example.data.GrievanceTrack
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
 import com.example.data.MilestoneStatus
@@ -199,6 +201,10 @@ class HireAdvocateViewModel(
     // Verified Post-Completion Advocate Reviews
     val allReviewsState: StateFlow<UiState<List<AdvocateReview>>> =
         repository.observeAllReviews().toSafeUiState("reviews")
+
+    // DPDP Consent Ledger
+    val myConsentsState: StateFlow<UiState<List<ConsentRecord>>> =
+        repository.observeMyConsents(currentUserId).toSafeUiState("consents")
 
     // Own Advocate Profile & Verification Docs
     val myAdvocateProfileState: StateFlow<UiState<AdvocateProfile?>> =
@@ -528,6 +534,11 @@ class HireAdvocateViewModel(
                 }
 
                 userResult.onSuccess {
+                    // Record durable DPDP consent ledger entry upon registration
+                    repository.recordDpdpConsent(
+                        consentScope = "CORE_PLATFORM_AND_DPDP",
+                        languageCode = registration.preferredLanguage
+                    )
                     val roleLabel = when (registration) {
                         is PendingManualRegistration.Client -> "User / Client"
                         is PendingManualRegistration.Advocate -> "Advocate (submitted for verification)"
@@ -542,6 +553,23 @@ class HireAdvocateViewModel(
             } finally {
                 _isSubmittingRegistration.value = false
             }
+        }
+    }
+
+    fun recordDpdpConsent(scope: String = "CORE_PLATFORM_AND_DPDP") {
+        viewModelScope.launch {
+            val lang = preferences.value.languageCode
+            repository.recordDpdpConsent(consentScope = scope, languageCode = lang)
+                .onSuccess { showMessage("DPDP Consent ($scope) recorded with timestamp.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not save consent record") }
+        }
+    }
+
+    fun withdrawDpdpConsent(consentId: String, scope: String) {
+        viewModelScope.launch {
+            repository.withdrawDpdpConsent(consentId, scope)
+                .onSuccess { showMessage("Consent withdrawn under DPDP Act Section 6(4).") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not withdraw consent") }
         }
     }
 
@@ -1011,14 +1039,22 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun submitComplaint(targetUserId: String, targetName: String, category: String, description: String) {
+    fun submitComplaint(
+        targetUserId: String,
+        targetName: String,
+        category: String,
+        description: String,
+        grievanceTrack: GrievanceTrack? = null
+    ) {
         viewModelScope.launch {
             val profile = (userProfileState.value as? UiState.Success)?.data
             val reporterName = profile?.displayName?.ifBlank { currentUserDisplayName } ?: currentUserDisplayName
             val role = profile?.role ?: "CLIENT"
-            repository.fileComplaint(reporterName, role, targetUserId, targetName, category, description)
-                .onSuccess { showMessage("Report filed and routed to Super Admin.") }
-                .onFailure { showMessage(it.localizedMessage ?: "Could not file report") }
+            repository.fileComplaint(reporterName, role, targetUserId, targetName, category, description, grievanceTrack)
+                .onSuccess { ticketId ->
+                    showMessage("Grievance ticket $ticketId filed with Grievance Officer (24–48 hr SLA).")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not file grievance") }
         }
     }
 
@@ -1074,12 +1110,18 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun adminUpdateComplaint(complaintId: String, status: ComplaintStatus, note: String) {
+    fun adminUpdateComplaint(
+        complaintId: String,
+        status: ComplaintStatus,
+        note: String,
+        actionTaken: String? = null,
+        assignedOfficer: String? = null
+    ) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
-            repository.adminUpdateComplaint(complaintId, status, note)
-                .onSuccess { showMessage("Complaint updated to ${status.label}") }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to update complaint") }
+            repository.adminUpdateComplaint(complaintId, status, note, actionTaken, assignedOfficer)
+                .onSuccess { showMessage("Grievance $complaintId updated to ${status.label}") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update grievance") }
         }
     }
 

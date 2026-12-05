@@ -256,21 +256,43 @@
     },
     "ComplaintRecord": {
       "title": "ComplaintRecord",
-      "description": "User complaint, conduct report, or safety escalation managed by Super Admin.",
+      "description": "3-track Indian Grievance Redressal record (Client, Advocate, Data Privacy/Security) with statutory SLA tracking.",
       "type": "object",
       "properties": {
         "reporterId": { "type": "string" },
         "reporterName": { "type": "string" },
         "targetUserId": { "type": "string" },
         "targetName": { "type": "string" },
-        "category": { "type": "string", "enum": ["PAYMENT_ISSUE", "CONDUCT", "SOLICITATION_BCI", "FRAUD_SUSPICIOUS", "TECHNICAL", "OTHER"] },
+        "grievanceTrack": { "type": "string", "enum": ["CLIENT_COMPLAINT", "ADVOCATE_COMPLAINT", "DATA_PRIVACY_SECURITY"] },
+        "category": { "type": "string", "enum": ["PAYMENT_ISSUE", "CONDUCT", "SOLICITATION_BCI", "FRAUD_SUSPICIOUS", "DATA_PRIVACY_SECURITY", "TECHNICAL", "OTHER"] },
         "description": { "type": "string" },
         "status": { "type": "string", "enum": ["OPEN", "INVESTIGATING", "RESOLVED", "DISMISSED"] },
+        "assignedOfficer": { "type": "string" },
+        "slaAcknowledgementTarget": { "type": "string" },
+        "slaResolutionTarget": { "type": "string" },
+        "actionTaken": { "type": "string" },
         "adminNote": { "type": "string" },
+        "acknowledgedAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "reporterName", "targetUserId", "targetName", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "Versioned DPDP Act 2023 / DPDP Rules 2025 user consent and withdrawal ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "policyVersion": { "type": "string" },
+        "consentScope": { "type": "string", "enum": ["CORE_PLATFORM_AND_DPDP", "LOCATION_DISCOVERY", "CASE_DOCUMENTS_PROCESSING", "PAYMENT_LEDGER_PROCESSING"] },
+        "status": { "type": "string", "enum": ["ACCEPTED", "WITHDRAWN"] },
+        "languageCode": { "type": "string", "enum": ["EN", "GU", "HI"] },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "withdrawnAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "policyVersion", "consentScope", "status", "languageCode", "acceptedAt"]
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -359,7 +381,11 @@
     },
     "/complaints/{complaintId}": {
       "schema": { "$ref": "#/entities/ComplaintRecord" },
-      "description": "User complaints and conduct reports routed to Super Admin."
+      "description": "3-track Indian Grievance Redressal tickets routed to the Designated Grievance Officer / Super Admin."
+    },
+    "/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "Versioned DPDP Act 2023 user consent and withdrawal ledger scoped per userId."
     },
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

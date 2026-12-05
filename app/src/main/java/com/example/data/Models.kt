@@ -392,6 +392,37 @@ data class PaymentRecord(
     }
 }
 
+enum class GrievanceTrack(
+    val wireValue: String,
+    val label: String,
+    val ackSla: String,
+    val resolutionSla: String
+) {
+    CLIENT_COMPLAINT(
+        wireValue = "CLIENT_COMPLAINT",
+        label = "Client Complaint",
+        ackSla = "24–48 Hours",
+        resolutionSla = "7 Days (IT Rules) / 30 Days (Consumer)"
+    ),
+    ADVOCATE_COMPLAINT(
+        wireValue = "ADVOCATE_COMPLAINT",
+        label = "Advocate Complaint",
+        ackSla = "24 Hours",
+        resolutionSla = "7 Days (IT Rules 2026)"
+    ),
+    DATA_PRIVACY_SECURITY(
+        wireValue = "DATA_PRIVACY_SECURITY",
+        label = "Data Privacy / Security (DPDP & CERT-In)",
+        ackSla = "Within 24 Hours (6-Hr CERT-In Triage)",
+        resolutionSla = "7 Days (DPDP / IT Rules)"
+    );
+
+    companion object {
+        fun fromWire(raw: String?): GrievanceTrack =
+            entries.firstOrNull { it.wireValue == raw } ?: CLIENT_COMPLAINT
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ComplaintRecord(
@@ -400,12 +431,32 @@ data class ComplaintRecord(
     val reporterName: String = "",
     val targetUserId: String = "",
     val targetName: String = "",
+    val grievanceTrack: String? = "CLIENT_COMPLAINT",
     val category: String = "OTHER",
     val description: String = "",
     val status: String = "OPEN",
+    val assignedOfficer: String? = null,
+    val slaAcknowledgementTarget: String? = null,
+    val slaResolutionTarget: String? = null,
+    val actionTaken: String? = null,
     val adminNote: String? = null,
+    val acknowledgedAt: Timestamp? = null,
+    val resolvedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ConsentRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val policyVersion: String = "v2026.12-IN",
+    val consentScope: String = "CORE_PLATFORM_AND_DPDP",
+    val status: String = "ACCEPTED",
+    val languageCode: String = "EN",
+    @ServerTimestamp val acceptedAt: Timestamp? = null,
+    val withdrawnAt: Timestamp? = null
 )
 
 @Keep

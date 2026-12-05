@@ -222,6 +222,7 @@ fun AuthScreen(
     selectedLanguage: String,
     onChangeLanguage: (String) -> Unit,
     onOpenManualRegister: (UserRole) -> Unit,
+    onOpenLegalCenter: (initialDocId: String?) -> Unit = {},
     onAuthSuccess: (FirebaseUser) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -404,7 +405,33 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(
+                    onClick = { onOpenLegalCenter("privacy_policy") },
+                    modifier = Modifier.testTag("auth_open_privacy_policy")
+                ) {
+                    Text("DPDP Privacy Policy", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(
+                    onClick = { onOpenLegalCenter("legal_disclaimer") },
+                    modifier = Modifier.testTag("auth_open_bci_disclaimer")
+                ) {
+                    Text("BCI Disclaimer", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(
+                    onClick = { onOpenLegalCenter(null) },
+                    modifier = Modifier.testTag("auth_open_all_legal_docs")
+                ) {
+                    Text("All 12 Policies", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             GoogleSignInButton(
                 label = strings.signInWithGoogle,

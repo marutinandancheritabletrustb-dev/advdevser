@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.EncodedAttachment
+import com.example.core.GRIEVANCE_OFFICER_NAME
+import com.example.core.INDIA_LEGAL_POLICY_VERSION
 import com.example.core.OperationType
 import com.example.core.SecurityEngine
 import com.example.core.handleFirestoreError
@@ -267,18 +269,123 @@ class HireAdvocateRepository(
         return try {
             recordAuditLog(
                 actorRole = "CLIENT",
-                action = "ACCOUNT_DELETION_REQUESTED",
+                action = "DPDP_ACCOUNT_DELETION_EXECUTED",
                 category = "SECURITY",
                 severity = "WARNING",
                 targetId = uid,
-                details = "User initiated DPDP account deletion"
+                details = "User executed instant DPDP Act Section 12 account & profile erasure"
             )
+            // Remove public advocate directory listing if this user had one
+            runCatching {
+                val advRef = db.collection("advocates").document(uid)
+                if (advRef.get().await().exists()) {
+                    advRef.delete().await()
+                }
+            }
+            // Mark any active consents as withdrawn
+            runCatching {
+                val activeConsents = db.collection("consents")
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+                for (doc in activeConsents.documents) {
+                    if (doc.getString("status") == "ACCEPTED") {
+                        doc.reference.update(
+                            mapOf(
+                                "status" to "WITHDRAWN",
+                                "withdrawnAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
             db.collection("users").document(uid).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    // ==================== DPDP CONSENT LEDGER (/consents) ====================
+
+    fun observeMyConsents(userId: String): Flow<List<ConsentRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user consent ledger stream." }
+        val path = "consents"
+        emitAll(
+            db.collection("consents")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConsentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.acceptedAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun recordDpdpConsent(
+        consentScope: String = "CORE_PLATFORM_AND_DPDP",
+        languageCode: String = "EN",
+        policyVersion: String = INDIA_LEGAL_POLICY_VERSION
+    ): Result<String> {
+        val consentId = "cns_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "consents/$consentId"
+        return try {
+            val uid = requireUserId()
+            val safeLang = if (languageCode in listOf("EN", "GU", "HI")) languageCode else "EN"
+            val payload = mapOf(
+                "userId" to uid,
+                "policyVersion" to policyVersion.take(40),
+                "consentScope" to consentScope,
+                "status" to "ACCEPTED",
+                "languageCode" to safeLang,
+                "acceptedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("consents").document(consentId).set(payload).await()
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "DPDP_CONSENT_ACCEPTED",
+                category = "COMPLIANCE",
+                severity = "INFO",
+                targetId = consentId,
+                details = "Recorded DPDP consent ($consentScope, $policyVersion, lang=$safeLang)"
+            )
+            Result.success(consentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun withdrawDpdpConsent(consentId: String, consentScope: String): Result<Unit> {
+        val path = "consents/$consentId"
+        return try {
+            requireUserId()
+            db.collection("consents").document(consentId).update(
+                mapOf(
+                    "status" to "WITHDRAWN",
+                    "withdrawnAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "DPDP_CONSENT_WITHDRAWN",
+                category = "COMPLIANCE",
+                severity = "WARNING",
+                targetId = consentId,
+                details = "User withdrew DPDP consent for scope $consentScope under Section 6(4) DPDP Act"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -692,15 +799,13 @@ class HireAdvocateRepository(
 
     // ==================== SECURE MESSAGING ====================
 
-    fun observeMessages(enquiryId: String, userId: String, isAdmin: Boolean): Flow<List<ChatMessage>> = flow {
+    fun observeMessages(enquiryId: String, userId: String, @Suppress("UNUSED_PARAMETER") isAdmin: Boolean): Flow<List<ChatMessage>> = flow {
         val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user chat observation." }
         val path = "enquiries/$enquiryId/messages"
-        val query = if (isAdmin) {
-            db.collection("enquiries").document(enquiryId).collection("messages")
-        } else {
-            db.collection("enquiries").document(enquiryId).collection("messages")
-                .whereArrayContains("participantUids", userId)
-        }
+        // Privileged Attorney-Client chats are strictly participant-scoped (no default Admin blanket read)
+        val query = db.collection("enquiries").document(enquiryId).collection("messages")
+            .whereArrayContains("participantUids", userId)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -781,11 +886,12 @@ class HireAdvocateRepository(
 
     // ==================== CASE DOCUMENTS VAULT ====================
 
-    fun observeCaseDocuments(enquiryId: String, isAdmin: Boolean = false): Flow<List<CaseDocument>> = flow {
+    fun observeCaseDocuments(enquiryId: String, @Suppress("UNUSED_PARAMETER") isAdmin: Boolean = false): Flow<List<CaseDocument>> = flow {
         val uid = requireUserId()
         val path = "enquiries/$enquiryId/documents"
-        val baseRef = db.collection("enquiries").document(enquiryId).collection("documents")
-        val query = if (isAdmin) baseRef else baseRef.whereArrayContains("participantUids", uid)
+        // Privileged Case Documents are strictly participant-scoped (BSA s.132 / DPDP confidentiality)
+        val query = db.collection("enquiries").document(enquiryId).collection("documents")
+            .whereArrayContains("participantUids", uid)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -1680,22 +1786,32 @@ class HireAdvocateRepository(
         targetUserId: String,
         targetName: String,
         category: String,
-        description: String
-    ): Result<Unit> {
-        val complaintId = "cmp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        description: String,
+        grievanceTrack: GrievanceTrack? = null
+    ): Result<String> {
+        val complaintId = "GRV_${UUID.randomUUID().toString().replace("-", "").take(12).uppercase()}"
         val path = "complaints/$complaintId"
         return try {
             val uid = requireUserId()
-            require(description.trim().length >= 5) { "Please provide details of the issue (min 5 chars)." }
+            require(description.trim().length >= 5) { "Please provide details of the grievance (min 5 chars)." }
+            val resolvedTrack = grievanceTrack ?: when {
+                category == "DATA_PRIVACY_SECURITY" -> GrievanceTrack.DATA_PRIVACY_SECURITY
+                reporterRole == "ADVOCATE" -> GrievanceTrack.ADVOCATE_COMPLAINT
+                else -> GrievanceTrack.CLIENT_COMPLAINT
+            }
             val payload = sanitizeMap(
                 mapOf(
                     "reporterId" to uid,
                     "reporterName" to reporterName.trim().ifBlank { "User" }.take(120),
                     "targetUserId" to targetUserId.trim().ifBlank { "platform" }.take(128),
-                    "targetName" to targetName.trim().ifBlank { "Platform / Account" }.take(120),
+                    "targetName" to targetName.trim().ifBlank { "Platform / Grievance Desk" }.take(120),
+                    "grievanceTrack" to resolvedTrack.wireValue,
                     "category" to category,
                     "description" to description.trim().take(2000),
                     "status" to "OPEN",
+                    "assignedOfficer" to GRIEVANCE_OFFICER_NAME.take(120),
+                    "slaAcknowledgementTarget" to resolvedTrack.ackSla.take(80),
+                    "slaResolutionTarget" to resolvedTrack.resolutionSla.take(80),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1703,13 +1819,13 @@ class HireAdvocateRepository(
             db.collection("complaints").document(complaintId).set(payload).await()
             recordAuditLog(
                 actorRole = reporterRole,
-                action = "COMPLAINT_FILED",
+                action = "GRIEVANCE_FILED_${resolvedTrack.wireValue}",
                 category = "COMPLAINT",
-                severity = if (category == "FRAUD_SUSPICIOUS" || category == "SOLICITATION_BCI") "HIGH" else "WARNING",
+                severity = if (category in listOf("FRAUD_SUSPICIOUS", "SOLICITATION_BCI", "DATA_PRIVACY_SECURITY")) "HIGH" else "WARNING",
                 targetId = complaintId,
-                details = "Filed $category complaint regarding $targetName"
+                details = "Ticket $complaintId (${resolvedTrack.label} / $category) filed regarding $targetName"
             )
-            Result.success(Unit)
+            Result.success(complaintId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1961,25 +2077,33 @@ class HireAdvocateRepository(
     suspend fun adminUpdateComplaint(
         complaintId: String,
         newStatus: ComplaintStatus,
-        adminNote: String
+        adminNote: String,
+        actionTaken: String? = null,
+        assignedOfficer: String? = null
     ): Result<Unit> {
         val path = "complaints/$complaintId"
         return try {
             requireUserId()
-            db.collection("complaints").document(complaintId).update(
-                mapOf(
-                    "status" to newStatus.wireValue,
-                    "adminNote" to adminNote.trim().take(600),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = newStatus.wireValue
+            updates["adminNote"] = adminNote.trim().take(600)
+            actionTaken?.trim()?.takeIf { it.isNotBlank() }?.let { updates["actionTaken"] = it.take(600) }
+            assignedOfficer?.trim()?.takeIf { it.isNotBlank() }?.let { updates["assignedOfficer"] = it.take(120) }
+            if (newStatus == ComplaintStatus.INVESTIGATING) {
+                updates["acknowledgedAt"] = FieldValue.serverTimestamp()
+            }
+            if (newStatus == ComplaintStatus.RESOLVED || newStatus == ComplaintStatus.DISMISSED) {
+                updates["resolvedAt"] = FieldValue.serverTimestamp()
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("complaints").document(complaintId).update(updates).await()
             recordAuditLog(
                 actorRole = "ADMIN",
-                action = "COMPLAINT_${newStatus.wireValue}",
+                action = "GRIEVANCE_${newStatus.wireValue}",
                 category = "COMPLAINT",
                 severity = "INFO",
                 targetId = complaintId,
-                details = "Admin updated complaint $complaintId to ${newStatus.label}: ${adminNote.take(180)}"
+                details = "Grievance Officer updated $complaintId -> ${newStatus.label}: ${(actionTaken ?: adminNote).take(180)}"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {

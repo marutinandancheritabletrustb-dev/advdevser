@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
@@ -731,6 +732,7 @@ fun AdvocateDetailScreen(
     userLocation: ResolvedLocation,
     isFavorite: Boolean = false,
     reviews: List<AdvocateReview> = emptyList(),
+    publicRatingsEnabled: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onSubmitEnquiry: () -> Unit,
     onReportAdvocate: (category: String, description: String) -> Unit,
@@ -897,7 +899,7 @@ fun AdvocateDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         VerificationBadgeChip(advocate.verificationStatus)
-                        if (reviews.isNotEmpty()) {
+                        if (publicRatingsEnabled && reviews.isNotEmpty()) {
                             AdvocateRatingSummaryPill(reviews = reviews)
                         }
                         Surface(color = Color.White.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
@@ -935,8 +937,12 @@ fun AdvocateDetailScreen(
                     modifier = Modifier.weight(1f)
                 )
                 AdvocateStatTile(
-                    label = "Client Rating",
-                    value = if (avgRating != null) "${String.format(Locale.US, "%.1f", avgRating)} ★ (${reviews.size})" else "No Ratings",
+                    label = if (publicRatingsEnabled) "Client Rating" else "Bar Council",
+                    value = if (publicRatingsEnabled) {
+                        if (avgRating != null) "${String.format(Locale.US, "%.1f", avgRating)} ★ (${reviews.size})" else "No Ratings"
+                    } else {
+                        if (advocate.verificationStatus == "VERIFIED") "Checked" else "Pending"
+                    },
                     accentColor = GoldAccent,
                     modifier = Modifier.weight(1f)
                 )
@@ -1064,43 +1070,61 @@ fun AdvocateDetailScreen(
                 }
             }
 
-            // Verified Client Ratings & Reviews Section
-            ProfileSectionCard("Verified Client Ratings (${reviews.size})") {
-                if (reviews.isEmpty()) {
+            // Verified Client Ratings & Reviews Section (BCI Rule 36 Governed)
+            if (publicRatingsEnabled || isOwnProfile) {
+                ProfileSectionCard("Verified Client Feedback (${reviews.size})") {
+                    if (!publicRatingsEnabled) {
+                        Text(
+                            text = "BCI Rule 36 Mode: Public ratings are hidden from directory visitors and shown privately only to you on your own dossier.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    if (reviews.isEmpty()) {
+                        Text(
+                            text = "No post-completion feedback submitted yet. Clients can submit private feedback after completing an engagement.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Star, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = String.format(Locale.US, "%.1f / 5.0", avgRating ?: 0.0),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "${reviews.size} completed matter${if (reviews.size == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            reviews.forEach { review ->
+                                AdvocateReviewCard(review = review)
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProfileSectionCard("BCI Rule 36 Professional Ethics Compliance") {
                     Text(
-                        text = "No client ratings submitted yet. Clients can submit a 1–5 star rating and optional comment after completing an engagement.",
+                        text = "Public star ratings, promotional rankings, and solicited testimonials are disabled by default under Bar Council of India Rule 36. Only factual, verified Bar Council enrollment particulars are displayed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Star, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(22.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = String.format(Locale.US, "%.1f / 5.0", avgRating ?: 0.0),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "${reviews.size} completed matter${if (reviews.size == 1) "" else "s"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        reviews.forEach { review ->
-                            AdvocateReviewCard(review = review)
-                        }
-                    }
                 }
             }
 
@@ -2105,6 +2129,8 @@ fun ProfileAndSettingsScreen(
     onToggleDarkTheme: (Boolean) -> Unit,
     onOpenLocationPicker: () -> Unit,
     onOpenSecurityCenter: () -> Unit,
+    onOpenLegalCenter: () -> Unit = {},
+    onOpenGrievanceCenter: () -> Unit = {},
     onOpenAdminConsole: () -> Unit,
     onFilePlatformComplaint: (category: String, description: String) -> Unit,
     onDeleteAccount: () -> Unit,
@@ -2383,15 +2409,36 @@ fun ProfileAndSettingsScreen(
             }
         }
 
-        // Help, Complaints & DPDP Account Controls
-        ProfileSectionCard("Support, Safety & DPDP Data Rights") {
+        // India Legal Policies, DPDP Consent Manager & 3-Track Grievance Redressal
+        ProfileSectionCard("India Legal Policies, DPDP Rights & Grievance Desk") {
+            Button(
+                onClick = onOpenLegalCenter,
+                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_legal_center")
+            ) {
+                Icon(Icons.Filled.Shield, contentDescription = null, tint = GoldAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("12 Legal Policies, Data Matrix & DPDP Consents")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenGrievanceCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_grievance_center")
+            ) {
+                Icon(Icons.Filled.Notifications, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("3-Track Grievance Redressal & Ticket Tracker")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { showComplaintDialog = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Filled.Notifications, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Report Payment or Platform Issue")
+                Text("Quick Report Payment or BCI Rule 36 Issue")
             }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
@@ -2406,11 +2453,13 @@ fun ProfileAndSettingsScreen(
             TextButton(
                 onClick = { showDeleteDialog = true },
                 colors = ButtonDefaults.textButtonColors(contentColor = ErrorCrimson),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_delete_account_button")
             ) {
                 Icon(Icons.Filled.DeleteForever, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Delete Account Data (DPDP Act)")
+                Text("Delete Account Data (DPDP Act Section 12)")
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -2429,8 +2478,14 @@ fun ProfileAndSettingsScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete Your Account Profile?") },
-            text = { Text("This deletes your personal profile data under India DPDP Act rights and signs you out.") },
+            title = { Text("Delete Your Account Profile (DPDP Act)?") },
+            text = {
+                Text(
+                    "This immediately deletes your private profile (/users), removes any Advocate directory listing (/advocates), withdraws active DPDP consents, and signs you out.\n\n" +
+                        "Statutory note: Tax invoices (GST Act, 2017) and minimum 180-day ICT security audit logs (CERT-In Directions, 2022) are retained strictly as mandated by Indian law.\n\n" +
+                        "Out-of-app deletion requests can also be emailed to marutinandancheritabletrustb@gmail.com."
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
