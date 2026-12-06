@@ -10,10 +10,12 @@ import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
+import com.example.data.AdvocateWalletSummary
 import com.example.data.AppNotification
 import com.example.data.AuditLog
 import com.example.data.CaseDocument
 import com.example.data.ChatMessage
+import com.example.data.ClearingPaymentItem
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.ConsentRecord
@@ -24,14 +26,18 @@ import com.example.data.GrievanceTrack
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
 import com.example.data.MilestoneStatus
+import com.example.data.PAYOUT_CLEARING_MILLIS
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
+import com.example.data.PayoutMethod
+import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.data.VerificationDocument
 import com.example.data.VerificationStatus
+import com.example.data.WithdrawalStatus
 import com.example.ui.screens.PendingManualRegistration
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -229,6 +235,69 @@ class HireAdvocateViewModel(
     val myPaymentsState: StateFlow<UiState<List<PaymentRecord>>> =
         repository.observeMyPayments(currentUserId).toSafeUiState("payments")
 
+    val myPayoutMethodsState: StateFlow<UiState<List<PayoutMethod>>> =
+        repository.observeMyPayoutMethods(currentUserId).toSafeUiState("payout methods")
+
+    val myWithdrawalsState: StateFlow<UiState<List<PayoutWithdrawal>>> =
+        repository.observeMyWithdrawals(currentUserId).toSafeUiState("withdrawals")
+
+    val advocateWalletSummary: StateFlow<AdvocateWalletSummary> =
+        combine(myPaymentsState, myWithdrawalsState) { payState, wdState ->
+            val payments = (payState as? UiState.Success)?.data.orEmpty()
+                .filter { it.advocateId == currentUserId }
+            val withdrawals = (wdState as? UiState.Success)?.data.orEmpty()
+            val nowMs = System.currentTimeMillis()
+
+            val escrowLockedInr = payments
+                .filter { PaymentStatus.fromWire(it.status) == PaymentStatus.ESCROW_FUNDED }
+                .sumOf { it.effectiveTotalInr }
+
+            val clearingItems = payments.mapNotNull { pay ->
+                val st = PaymentStatus.fromWire(pay.status)
+                val isEligible = st == PaymentStatus.RELEASED ||
+                    st == PaymentStatus.PAID ||
+                    st == PaymentStatus.PARTIALLY_REFUNDED
+                val net = pay.netReleasedInr
+                if (!isEligible || net <= 0L) {
+                    null
+                } else {
+                    val releasedMs = (pay.releasedAt ?: pay.updatedAt ?: pay.createdAt)?.toDate()?.time ?: nowMs
+                    val unlockAtMs = releasedMs + PAYOUT_CLEARING_MILLIS
+                    val cleared = (pay.clearingReleasedEarly == true) || (nowMs >= unlockAtMs)
+                    val remainingMs = if (cleared) 0L else (unlockAtMs - nowMs).coerceAtLeast(0L)
+                    ClearingPaymentItem(
+                        payment = pay,
+                        netInr = net,
+                        releasedAtMillis = releasedMs,
+                        unlockAtMillis = unlockAtMs,
+                        cleared = cleared,
+                        remainingMillis = remainingMs
+                    )
+                }
+            }.sortedBy { it.unlockAtMillis }
+
+            val pendingClearingInr = clearingItems.filter { !it.cleared }.sumOf { it.netInr }
+            val totalClearedLifetimeInr = clearingItems.filter { it.cleared }.sumOf { it.netInr }
+            val inProcessingPayoutInr = withdrawals
+                .filter { WithdrawalStatus.fromWire(it.status) in listOf(WithdrawalStatus.REQUESTED, WithdrawalStatus.PROCESSING) }
+                .sumOf { it.amountInr }
+            val totalWithdrawnInr = withdrawals
+                .filter { WithdrawalStatus.fromWire(it.status) == WithdrawalStatus.SETTLED }
+                .sumOf { it.amountInr }
+            val availableToWithdrawInr = (totalClearedLifetimeInr - inProcessingPayoutInr - totalWithdrawnInr)
+                .coerceAtLeast(0L)
+
+            AdvocateWalletSummary(
+                availableToWithdrawInr = availableToWithdrawInr,
+                pendingClearingInr = pendingClearingInr,
+                escrowLockedInr = escrowLockedInr,
+                inProcessingPayoutInr = inProcessingPayoutInr,
+                totalWithdrawnInr = totalWithdrawnInr,
+                totalClearedLifetimeInr = totalClearedLifetimeInr,
+                clearingItems = clearingItems
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), AdvocateWalletSummary())
+
     val myComplaintsState: StateFlow<UiState<List<ComplaintRecord>>> =
         repository.observeMyComplaints(currentUserId).toSafeUiState("complaints")
 
@@ -304,6 +373,11 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAdminNotifications() else flowOf(emptyList())
         }.toSafeUiState("admin notifications")
+
+    val adminWithdrawalsState: StateFlow<UiState<List<PayoutWithdrawal>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllWithdrawalsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all withdrawals")
 
     init {
         viewModelScope.launch {
@@ -1165,6 +1239,135 @@ class HireAdvocateViewModel(
             repository.deleteNotification(notificationId)
                 .onSuccess { showMessage("Notification removed.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not delete notification") }
+        }
+    }
+
+    // ==================== ADVOCATE PAYOUTS & WITHDRAWALS ====================
+
+    fun addBankPayoutMethod(
+        accountHolderName: String,
+        bankName: String,
+        accountNumber: String,
+        ifscCode: String,
+        accountType: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.saveBankPayoutMethod(
+                accountHolderName = accountHolderName,
+                bankName = bankName,
+                accountNumber = accountNumber,
+                ifscCode = ifscCode,
+                accountType = accountType,
+                setAsDefault = setAsDefault
+            ).onSuccess {
+                showMessage("Bank account linked securely (masked).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not save bank account")
+            }
+        }
+    }
+
+    fun addUpiPayoutMethod(
+        accountHolderName: String,
+        upiId: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.saveUpiPayoutMethod(
+                accountHolderName = accountHolderName,
+                upiId = upiId,
+                setAsDefault = setAsDefault
+            ).onSuccess {
+                showMessage("UPI ID linked for payouts.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not save UPI ID")
+            }
+        }
+    }
+
+    fun setDefaultPayoutMethod(methodId: String) {
+        viewModelScope.launch {
+            repository.setDefaultPayoutMethod(methodId)
+                .onSuccess { showMessage("Default payout method updated.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update default payout method") }
+        }
+    }
+
+    fun deletePayoutMethod(methodId: String) {
+        viewModelScope.launch {
+            val activeWithdrawals = (myWithdrawalsState.value as? UiState.Success)?.data.orEmpty()
+            repository.deletePayoutMethod(methodId, activeWithdrawals)
+                .onSuccess { showMessage("Payout method removed.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove payout method") }
+        }
+    }
+
+    fun requestPayoutWithdrawal(method: PayoutMethod, amountInr: Long) {
+        viewModelScope.launch {
+            val advocateName = (myAdvocateProfileState.value as? UiState.Success)?.data?.fullName
+                ?.takeIf { it.isNotBlank() }
+                ?: (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() }
+                ?: currentUserDisplayName
+            val available = advocateWalletSummary.value.availableToWithdrawInr
+            repository.requestPayoutWithdrawal(
+                advocateName = advocateName,
+                method = method,
+                amountInr = amountInr,
+                availableBalanceInr = available
+            ).onSuccess {
+                showMessage("Withdrawal of ₹$amountInr requested (₹0 fee). Super Admin notified for UTR settlement.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not submit withdrawal request")
+            }
+        }
+    }
+
+    fun cancelRequestedWithdrawal(withdrawal: PayoutWithdrawal) {
+        viewModelScope.launch {
+            repository.cancelRequestedWithdrawal(withdrawal)
+                .onSuccess {
+                    showMessage("Withdrawal cancelled. ₹${withdrawal.amountInr} restored to Available balance.")
+                }.onFailure {
+                    showMessage(it.localizedMessage ?: "Could not cancel withdrawal")
+                }
+        }
+    }
+
+    fun adminUpdateWithdrawal(
+        withdrawal: PayoutWithdrawal,
+        nextStatus: WithdrawalStatus,
+        utrNumber: String?,
+        adminNote: String?,
+        rejectionReason: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdateWithdrawal(
+                withdrawal = withdrawal,
+                nextStatus = nextStatus,
+                utrNumber = utrNumber,
+                adminNote = adminNote,
+                rejectionReason = rejectionReason
+            ).onSuccess {
+                val suffix = if (!utrNumber.isNullOrBlank()) " (UTR: ${utrNumber.trim()})" else ""
+                showMessage("Payout ${nextStatus.label}$suffix. Advocate notified.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to update payout status")
+            }
+        }
+    }
+
+    fun adminFastForwardPaymentClearing(payment: PaymentRecord) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminFastForwardPaymentClearing(payment)
+                .onSuccess {
+                    showMessage("Sandbox clearing unlocked early for ${payment.invoiceNumber}. Advocate can withdraw now.")
+                }.onFailure {
+                    showMessage(it.localizedMessage ?: "Failed to unlock clearing period")
+                }
         }
     }
 }

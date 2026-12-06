@@ -73,10 +73,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CurrencyRupee
 import com.example.core.SecurityEngine
+import com.example.data.AdvocateWalletSummary
 import com.example.data.LegalEnquiry
+import com.example.data.PAYOUT_MIN_AMOUNT_INR
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
+import com.example.data.PayoutMethod
+import com.example.data.PayoutWithdrawal
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserRole
 import com.example.ui.theme.ErrorCrimson
@@ -109,6 +115,12 @@ private enum class EscrowFilter(val label: String) {
     PENDING("Pending")
 }
 
+private enum class AdvocateHubTab(val label: String) {
+    LEDGER("Escrow Ledger"),
+    WITHDRAWALS("Withdrawals"),
+    BANK_UPI("Bank & UPI")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EscrowPaymentHubScreen(
@@ -123,15 +135,32 @@ fun EscrowPaymentHubScreen(
     onIssueAdvocateRefund: (payment: PaymentRecord, refundAmountInr: Long, reason: String) -> Unit,
     onClientDisputeOrRefundRequest: (payment: PaymentRecord, status: PaymentStatus, reason: String) -> Unit,
     onAdvocateAcknowledgePaid: (payment: PaymentRecord, reference: String?) -> Unit,
-    onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit
+    onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit,
+    advocateWallet: AdvocateWalletSummary = AdvocateWalletSummary(),
+    payoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
+    withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
+    defaultAccountHolderName: String = "",
+    onAddBankPayoutMethod: (holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onAddUpiPayoutMethod: (holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _ -> },
+    onSetDefaultPayoutMethod: (String) -> Unit = {},
+    onDeletePayoutMethod: (String) -> Unit = {},
+    onRequestWithdrawal: (PayoutMethod, Long) -> Unit = { _, _ -> },
+    onCancelWithdrawal: (PayoutWithdrawal) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     var selectedFilter by remember { mutableStateOf(EscrowFilter.ALL) }
+    var advocateTab by remember { mutableStateOf(AdvocateHubTab.LEDGER) }
     var showCreateInvoiceDialog by remember { mutableStateOf(false) }
+    var showAddPayoutMethodDialog by remember { mutableStateOf(false) }
+    var showRequestWithdrawalDialog by remember { mutableStateOf(false) }
+    var withdrawalReceiptTarget by remember { mutableStateOf<PayoutWithdrawal?>(null) }
     var fundTarget by remember { mutableStateOf<PaymentRecord?>(null) }
     var disputeTarget by remember { mutableStateOf<PaymentRecord?>(null) }
     var refundTarget by remember { mutableStateOf<PaymentRecord?>(null) }
     var invoiceViewerTarget by remember { mutableStateOf<PaymentRecord?>(null) }
+
+    val payoutMethods = (payoutMethodsState as? UiState.Success)?.data.orEmpty()
+    val withdrawals = (withdrawalsState as? UiState.Success)?.data.orEmpty()
 
     val allPayments = (paymentsState as? UiState.Success)?.data.orEmpty()
     val inEscrowTotal = allPayments.filter { PaymentStatus.fromWire(it.status) == PaymentStatus.ESCROW_FUNDED }
@@ -233,174 +262,351 @@ fun EscrowPaymentHubScreen(
                 }
             }
 
-            // Executive Sovereign Navy Escrow Vault Summary Card
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-                ) {
-                    Box(
+            // Advocate Freelancing Payout Wallet Card & 3-Tab Switcher
+            if (currentRole == UserRole.ADVOCATE) {
+                item {
+                    AdvocateWalletHeroCard(
+                        wallet = advocateWallet,
+                        payoutMethods = payoutMethods,
+                        onClickWithdraw = {
+                            if (payoutMethods.isEmpty()) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
+                                showAddPayoutMethodDialog = true
+                            } else {
+                                showRequestWithdrawalDialog = true
+                            }
+                        },
+                        onClickManageAccounts = {
+                            advocateTab = AdvocateHubTab.BANK_UPI
+                        }
+                    )
+                }
+
+                item {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
-                            .padding(18.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldBright)
-                                    Text(
-                                        text = "Escrow Vault Ledger",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFFFFFDF8),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = GoldAccent.copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, GoldAccent)
-                                ) {
-                                    Text(
-                                        text = "SAC 998211 • SHA-256",
-                                        fontFamily = MonoFontFamily,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = GoldBright,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                        AdvocateHubTab.entries.forEach { tab ->
+                            val badgeLabel = when (tab) {
+                                AdvocateHubTab.LEDGER -> "${tab.label} (${allPayments.size})"
+                                AdvocateHubTab.WITHDRAWALS -> "${tab.label} (${withdrawals.size})"
+                                AdvocateHubTab.BANK_UPI -> "${tab.label} (${payoutMethods.size})"
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                VaultKpiBox(
-                                    label = "In Escrow Vault",
-                                    amount = "₹$inEscrowTotal",
-                                    accent = GoldBright,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                VaultKpiBox(
-                                    label = if (currentRole == UserRole.ADVOCATE) "Net Released" else "Paid to Adv.",
-                                    amount = "₹$releasedTotal",
-                                    accent = Color(0xFF7BE3B5),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                VaultKpiBox(
-                                    label = "Adv -> Client Refunds",
-                                    amount = "₹$refundedTotal",
-                                    accent = Color(0xFF8ED8F8),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                VaultKpiBox(
-                                    label = "Pending / Disputed",
-                                    amount = "₹$disputedOrPendingTotal",
-                                    accent = Color(0xFFFFB4AB),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            if (currentRole == UserRole.ADVOCATE && enquiries.isNotEmpty()) {
-                                Button(
-                                    onClick = { showCreateInvoiceDialog = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
-                                    modifier = Modifier.fillMaxWidth().testTag("escrow_hub_new_invoice_btn")
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Create Pro GST Milestone Invoice", fontWeight = FontWeight.Bold)
-                                }
-                            }
+                            FilterChip(
+                                selected = advocateTab == tab,
+                                onClick = { advocateTab = tab },
+                                label = { Text(badgeLabel, fontWeight = if (advocateTab == tab) FontWeight.Bold else FontWeight.Medium) },
+                                modifier = Modifier.testTag("advocate_hub_tab_${tab.name.lowercase()}")
+                            )
                         }
                     }
                 }
             }
 
-            // Filter Chips
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EscrowFilter.entries.forEach { filter ->
-                        FilterChip(
-                            selected = selectedFilter == filter,
-                            onClick = { selectedFilter = filter },
-                            label = { Text(filter.label) },
-                            modifier = Modifier.testTag("escrow_filter_${filter.name.lowercase()}")
+            if (currentRole != UserRole.ADVOCATE || advocateTab == AdvocateHubTab.LEDGER) {
+                // Executive Sovereign Navy Escrow Vault Summary Card
+                item {
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
+                                .padding(18.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldBright)
+                                        Text(
+                                            text = "Escrow Vault Ledger",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color(0xFFFFFDF8),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = GoldAccent.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, GoldAccent)
+                                    ) {
+                                        Text(
+                                            text = "SAC 998211 • SHA-256",
+                                            fontFamily = MonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GoldBright,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    VaultKpiBox(
+                                        label = "In Escrow Vault",
+                                        amount = "₹$inEscrowTotal",
+                                        accent = GoldBright,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    VaultKpiBox(
+                                        label = if (currentRole == UserRole.ADVOCATE) "Net Released" else "Paid to Adv.",
+                                        amount = "₹$releasedTotal",
+                                        accent = Color(0xFF7BE3B5),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    VaultKpiBox(
+                                        label = "Adv -> Client Refunds",
+                                        amount = "₹$refundedTotal",
+                                        accent = Color(0xFF8ED8F8),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    VaultKpiBox(
+                                        label = "Pending / Disputed",
+                                        amount = "₹$disputedOrPendingTotal",
+                                        accent = Color(0xFFFFB4AB),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (currentRole == UserRole.ADVOCATE && enquiries.isNotEmpty()) {
+                                    Button(
+                                        onClick = { showCreateInvoiceDialog = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
+                                        modifier = Modifier.fillMaxWidth().testTag("escrow_hub_new_invoice_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Create Pro GST Milestone Invoice", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Filter Chips
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EscrowFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                label = { Text(filter.label) },
+                                modifier = Modifier.testTag("escrow_filter_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                when (paymentsState) {
+                    is UiState.Loading -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    is UiState.Error -> item {
+                        Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    is UiState.Success -> {
+                        if (filteredPayments.isEmpty()) {
+                            item {
+                                Card(
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
+                                        Text("No Matching Payment Records", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "Fund a milestone from any Matter Workspace or create a Pro GST Invoice to test Client <-> Advocate escrow and refund flows.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(filteredPayments, key = { it.id }) { pay ->
+                                ProPaymentLedgerCard(
+                                    payment = pay,
+                                    currentUserId = currentUserId,
+                                    onViewInvoice = { invoiceViewerTarget = pay },
+                                    onFundPendingEscrow = { fundTarget = pay },
+                                    onReleaseEscrow = {
+                                        onRequirePaymentPin(
+                                            "Authorize Escrow Release",
+                                            "Release ₹${pay.effectiveTotalInr} from Vault to ${pay.advocateName} (${pay.invoiceNumber})."
+                                        ) {
+                                            onReleaseEscrow(pay)
+                                        }
+                                    },
+                                    onClientDispute = { disputeTarget = pay },
+                                    onAdvocateRefund = { refundTarget = pay },
+                                    onAdvocateMarkPaid = {
+                                        onAdvocateAcknowledgePaid(pay, "DIRECT-RCV-${(1000..9999).random()}")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (advocateTab == AdvocateHubTab.WITHDRAWALS) {
+                // Advocate Withdrawals Tab
+                item {
+                    Button(
+                        onClick = {
+                            if (payoutMethods.isEmpty()) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
+                                showAddPayoutMethodDialog = true
+                            } else {
+                                showRequestWithdrawalDialog = true
+                            }
+                        },
+                        enabled = advocateWallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("withdrawals_tab_request_btn")
+                    ) {
+                        Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (advocateWallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR) {
+                                "Withdraw Funds (Available: ₹${advocateWallet.availableToWithdrawInr})"
+                            } else {
+                                "Minimum ₹$PAYOUT_MIN_AMOUNT_INR Cleared Balance Required"
+                            },
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
-            }
 
-            when (paymentsState) {
-                is UiState.Loading -> item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                when (withdrawalsState) {
+                    is UiState.Loading -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    is UiState.Error -> item {
+                        Text(withdrawalsState.message, color = MaterialTheme.colorScheme.error)
+                    }
+                    is UiState.Success -> {
+                        if (withdrawals.isEmpty()) {
+                            item {
+                                Card(
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
+                                        Text("No Withdrawal Requests Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "Once Client/Agent releases Escrow and the 3-day security clearing completes (or Admin unlocks early in Sandbox), withdraw to Bank Account (IFSC) or UPI with ₹0 platform commission.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(withdrawals, key = { it.id }) { wd ->
+                                WithdrawalHistoryCard(
+                                    withdrawal = wd,
+                                    onCancelRequest = { onCancelWithdrawal(wd) },
+                                    onViewReceipt = { withdrawalReceiptTarget = wd }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Advocate Bank Account (IFSC) & UPI Payout Methods Tab
+                item {
+                    Button(
+                        onClick = { showAddPayoutMethodDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bank_upi_tab_add_btn")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add Bank Account (IFSC) or UPI ID", fontWeight = FontWeight.Bold)
                     }
                 }
 
-                is UiState.Error -> item {
-                    Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
-                }
-
-                is UiState.Success -> {
-                    if (filteredPayments.isEmpty()) {
-                        item {
-                            Card(
-                                shape = MaterialTheme.shapes.medium,
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                when (payoutMethodsState) {
+                    is UiState.Loading -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    is UiState.Error -> item {
+                        Text(payoutMethodsState.message, color = MaterialTheme.colorScheme.error)
+                    }
+                    is UiState.Success -> {
+                        if (payoutMethods.isEmpty()) {
+                            item {
+                                Card(
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                 ) {
-                                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-                                    Text("No Matching Payment Records", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = "Fund a milestone from any Matter Workspace or create a Pro GST Invoice to test Client <-> Advocate escrow and refund flows.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
+                                        Text("No Payout Accounts Linked", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "Add your Indian Bank Account (NEFT/IMPS with 11-char IFSC) or UPI ID (GPay / PhonePe / BHIM). Account numbers are masked and strictly private to you & Super Admin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        items(filteredPayments, key = { it.id }) { pay ->
-                            ProPaymentLedgerCard(
-                                payment = pay,
-                                currentUserId = currentUserId,
-                                onViewInvoice = { invoiceViewerTarget = pay },
-                                onFundPendingEscrow = { fundTarget = pay },
-                                onReleaseEscrow = {
-                                    onRequirePaymentPin(
-                                        "Authorize Escrow Release",
-                                        "Release ₹${pay.effectiveTotalInr} from Vault to ${pay.advocateName} (${pay.invoiceNumber})."
-                                    ) {
-                                        onReleaseEscrow(pay)
-                                    }
-                                },
-                                onClientDispute = { disputeTarget = pay },
-                                onAdvocateRefund = { refundTarget = pay },
-                                onAdvocateMarkPaid = {
-                                    onAdvocateAcknowledgePaid(pay, "DIRECT-RCV-${(1000..9999).random()}")
-                                }
-                            )
+                        } else {
+                            items(payoutMethods, key = { it.id }) { method ->
+                                PayoutMethodCard(
+                                    method = method,
+                                    onSetDefault = { onSetDefaultPayoutMethod(method.id) },
+                                    onDelete = { onDeletePayoutMethod(method.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -466,6 +672,47 @@ fun EscrowPaymentHubScreen(
         ProGstInvoiceViewerDialog(
             payment = pay,
             onDismiss = { invoiceViewerTarget = null }
+        )
+    }
+
+    if (showAddPayoutMethodDialog) {
+        AddPayoutMethodDialog(
+            defaultHolderName = defaultAccountHolderName,
+            isFirstMethod = payoutMethods.isEmpty(),
+            onAddBank = { holder, bankName, accNum, ifsc, accType, setDef ->
+                onAddBankPayoutMethod(holder, bankName, accNum, ifsc, accType, setDef)
+                showAddPayoutMethodDialog = false
+            },
+            onAddUpi = { holder, upiId, setDef ->
+                onAddUpiPayoutMethod(holder, upiId, setDef)
+                showAddPayoutMethodDialog = false
+            },
+            onDismiss = { showAddPayoutMethodDialog = false }
+        )
+    }
+
+    if (showRequestWithdrawalDialog) {
+        RequestWithdrawalDialog(
+            availableBalanceInr = advocateWallet.availableToWithdrawInr,
+            payoutMethods = payoutMethods,
+            onConfirmWithdrawal = { method, amountInr ->
+                showRequestWithdrawalDialog = false
+                onRequirePaymentPin(
+                    "Authorize Payout Withdrawal",
+                    "Confirm withdrawal of ₹$amountInr (₹0 fee) to ${method.destinationLabel}."
+                ) {
+                    onRequestWithdrawal(method, amountInr)
+                    advocateTab = AdvocateHubTab.WITHDRAWALS
+                }
+            },
+            onDismiss = { showRequestWithdrawalDialog = false }
+        )
+    }
+
+    withdrawalReceiptTarget?.let { wd ->
+        PayoutReceiptDialog(
+            withdrawal = wd,
+            onDismiss = { withdrawalReceiptTarget = null }
         )
     }
 }

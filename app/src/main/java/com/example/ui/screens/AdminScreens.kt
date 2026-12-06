@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoStories
@@ -87,9 +88,11 @@ import com.example.data.GrievanceTrack
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
+import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
 import com.example.data.UserProfile
 import com.example.data.VerificationStatus
+import com.example.data.WithdrawalStatus
 import com.example.ui.components.BciComplianceBanner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.VerificationBadgeChip
@@ -111,6 +114,7 @@ private enum class AdminSection(val label: String, val icon: ImageVector) {
     USERS("Users", Icons.Filled.People),
     VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
     PAYMENTS("Payment Issues", Icons.Filled.Payments),
+    PAYOUTS("Payouts", Icons.Filled.AccountBalance),
     COMPLAINTS("Complaints", Icons.Filled.Report),
     AUDIT_LOGS("Audit Logs", Icons.Filled.History),
     COMPLIANCE("BCI Rules", Icons.Filled.Policy)
@@ -137,6 +141,15 @@ fun SuperAdminConsoleScreen(
     adminUnreadCount: Int = 0,
     onOpenAdminNotifications: () -> Unit = {},
     onOpenUserManual: () -> Unit = {},
+    withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
+    onAdminUpdateWithdrawal: (
+        withdrawal: PayoutWithdrawal,
+        nextStatus: WithdrawalStatus,
+        utrNumber: String?,
+        adminNote: String?,
+        rejectionReason: String?
+    ) -> Unit = { _, _, _, _, _ -> },
+    onAdminFastForwardClearing: (PaymentRecord) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
@@ -294,6 +307,7 @@ fun SuperAdminConsoleScreen(
                     advocatesState = advocatesState,
                     enquiriesState = enquiriesState,
                     paymentsState = paymentsState,
+                    withdrawalsState = withdrawalsState,
                     complaintsState = complaintsState,
                     auditLogsState = auditLogsState,
                     onJumpTo = { selectedSection = it },
@@ -314,6 +328,13 @@ fun SuperAdminConsoleScreen(
                 AdminSection.PAYMENTS -> AdminPaymentsTab(
                     paymentsState = paymentsState,
                     onResolvePayment = onResolvePayment
+                )
+
+                AdminSection.PAYOUTS -> AdminPayoutsTab(
+                    withdrawalsState = withdrawalsState,
+                    paymentsState = paymentsState,
+                    onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
+                    onAdminFastForwardClearing = onAdminFastForwardClearing
                 )
 
                 AdminSection.COMPLAINTS -> AdminComplaintsTab(
@@ -341,6 +362,7 @@ private fun AdminOverviewTab(
     advocatesState: UiState<List<AdvocateProfile>>,
     enquiriesState: UiState<List<LegalEnquiry>>,
     paymentsState: UiState<List<PaymentRecord>>,
+    withdrawalsState: UiState<List<PayoutWithdrawal>>,
     complaintsState: UiState<List<ComplaintRecord>>,
     auditLogsState: UiState<List<AuditLog>>,
     onJumpTo: (AdminSection) -> Unit,
@@ -350,11 +372,14 @@ private fun AdminOverviewTab(
     val advocates = (advocatesState as? UiState.Success)?.data ?: emptyList()
     val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
     val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
+    val withdrawals = (withdrawalsState as? UiState.Success)?.data ?: emptyList()
     val complaints = (complaintsState as? UiState.Success)?.data ?: emptyList()
     val logs = (auditLogsState as? UiState.Success)?.data ?: emptyList()
 
     val pendingVerifications = advocates.count { it.verificationStatus == "PENDING" }
     val paymentIssues = payments.count { it.status in listOf("DISPUTED", "REFUND_REQUESTED") }
+    val pendingPayouts = withdrawals.count { it.status in listOf("REQUESTED", "PROCESSING") }
+    val pendingPayoutInr = withdrawals.filter { it.status in listOf("REQUESTED", "PROCESSING") }.sumOf { it.amountInr }
     val openComplaints = complaints.count { it.status in listOf("OPEN", "INVESTIGATING") }
     val highSeverityLogs = logs.count { it.severity == "HIGH" || it.severity == "WARNING" }
 
@@ -448,6 +473,14 @@ private fun AdminOverviewTab(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminKpiCard(
+                    title = "Payout Queue",
+                    value = "$pendingPayouts",
+                    subtitle = "₹$pendingPayoutInr pending UTR",
+                    accentColor = if (pendingPayouts > 0) WarningAmber else VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.PAYOUTS) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
                     title = "Legal Enquiries",
                     value = "${enquiries.size}",
                     subtitle = "${enquiries.count { it.status !in listOf("COMPLETED", "CLOSED") }} active matters",
@@ -455,12 +488,25 @@ private fun AdminOverviewTab(
                     onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminKpiCard(
                     title = "Audit Events",
                     value = "${logs.size}",
                     subtitle = "$highSeverityLogs alerts/warnings",
                     accentColor = if (highSeverityLogs > 0) WarningAmber else MaterialTheme.colorScheme.primary,
                     onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Total Payouts",
+                    value = "${withdrawals.size}",
+                    subtitle = "${withdrawals.count { it.status == "SETTLED" }} settled via UTR",
+                    accentColor = VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.PAYOUTS) },
                     modifier = Modifier.weight(1f)
                 )
             }

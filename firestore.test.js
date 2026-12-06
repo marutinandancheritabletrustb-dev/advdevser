@@ -141,6 +141,8 @@ test("Unauthenticated users are denied across all collections", async () => {
   await assertFails(unauthDb.collection("audit_logs").get());
   await assertFails(unauthDb.collection("consents").get());
   await assertFails(unauthDb.collection("notifications").get());
+  await assertFails(unauthDb.collection("payout_methods").get());
+  await assertFails(unauthDb.collection("withdrawals").get());
   await assertFails(unauthDb.collection("platform_config").doc("compliance").get());
 });
 
@@ -1429,6 +1431,243 @@ test("Real-time notifications enforce recipient/admin isolation and digital agre
     })
   );
 });
+
+// ==================== 11. ADVOCATE PAYOUT METHODS, WITHDRAWALS & 3-DAY CLEARING OVERRIDE ====================
+
+test("Advocate payout methods, withdrawals (min Rs.500, zero fee, Admin UTR settlement), and Admin clearing override enforce zero-trust rules", async () => {
+  const seedNow = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+    await db.collection("enquiries").doc("enq_wd_1").set(makeEnquiryPayload());
+    await db.collection("payments").doc("pay_wd_1").set({
+      enquiryId: "enq_wd_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-WD01",
+      amountInr: 5000,
+      baseAmountInr: 5000,
+      gstRatePercent: 0,
+      gstAmountInr: 0,
+      totalAmountInr: 5000,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      paymentMethod: "SANDBOX_UPI",
+      sandboxMode: true,
+      description: "Civil Suit Consultation & Drafting",
+      status: "RELEASED",
+      ledgerHash: "a".repeat(64),
+      previousLedgerHash: "GENESIS",
+      lastActorUid: CLIENT_UID,
+      releasedAt: seedNow,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: seedNow,
+      updatedAt: seedNow,
+    });
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const now = pastDate(5000);
+
+  // --- A) /payout_methods/{methodId} ---
+  const validBankMethod = {
+    advocateId: ADVOCATE_UID,
+    methodType: "BANK_ACCOUNT",
+    accountHolderName: "Adv. Meera Desai",
+    bankName: "State Bank of India",
+    accountNumberMasked: "XXXX-XXXX-4321",
+    accountNumberLast4: "4321",
+    ifscCode: "SBIN0001234",
+    accountType: "SAVINGS",
+    defaultMethod: true,
+    verifiedByAdmin: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validUpiMethod = {
+    advocateId: ADVOCATE_UID,
+    methodType: "UPI",
+    accountHolderName: "Adv. Meera Desai",
+    upiId: "meeradesai@oksbi",
+    defaultMethod: false,
+    verifiedByAdmin: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Advocate cannot self-verify payout method
+  await assertFails(
+    advDb.collection("payout_methods").doc("pm_bad_ver").set({
+      ...validBankMethod,
+      verifiedByAdmin: true,
+    })
+  );
+
+  // Advocate adds Bank (IFSC) & UPI methods -> SUCCEEDS
+  await assertSucceeds(advDb.collection("payout_methods").doc("pm_bank_1").set(validBankMethod));
+  await assertSucceeds(advDb.collection("payout_methods").doc("pm_upi_1").set(validUpiMethod));
+
+  // Owner lists own methods; Client & Outsider DENIED reading/updating/deleting sensitive bank/UPI details
+  await assertSucceeds(advDb.collection("payout_methods").where("advocateId", "==", ADVOCATE_UID).get());
+  await assertFails(clientDb.collection("payout_methods").doc("pm_bank_1").get());
+  await assertFails(otherDb.collection("payout_methods").doc("pm_bank_1").get());
+  await assertFails(clientDb.collection("payout_methods").doc("pm_bank_1").delete());
+
+  // Admin can read & verify payout method
+  await assertSucceeds(adminDb.collection("payout_methods").doc("pm_bank_1").get());
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_bank_1").update({
+      verifiedByAdmin: true,
+      updatedAt: pastDate(4500),
+    })
+  );
+
+  // --- B) /withdrawals/{withdrawalId} ---
+  const validWithdrawal = {
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    payoutMethodId: "pm_bank_1",
+    methodType: "BANK_ACCOUNT",
+    destinationLabel: "State Bank of India •••• 4321 (SBIN0001234)",
+    accountHolderName: "Adv. Meera Desai",
+    ifscCode: "SBIN0001234",
+    amountInr: 2000,
+    platformFeeInr: 0,
+    netPayoutInr: 2000,
+    status: "REQUESTED",
+    sandboxMode: true,
+    ledgerHash: "1".repeat(64),
+    previousLedgerHash: "GENESIS",
+    lastActorUid: ADVOCATE_UID,
+    requestedAt: pastDate(4000),
+    updatedAt: pastDate(4000),
+  };
+
+  // Under minimum ₹500 (₹400) -> DENIED
+  await assertFails(
+    advDb.collection("withdrawals").doc("wd_small").set({
+      ...validWithdrawal,
+      amountInr: 400,
+      netPayoutInr: 400,
+    })
+  );
+
+  // Non-zero platform commission (BCI Rule 36 breach) -> DENIED
+  await assertFails(
+    advDb.collection("withdrawals").doc("wd_fee").set({
+      ...validWithdrawal,
+      platformFeeInr: 100,
+      netPayoutInr: 1900,
+    })
+  );
+
+  // Advocate attempting to create pre-SETTLED withdrawal -> DENIED
+  await assertFails(
+    advDb.collection("withdrawals").doc("wd_self_settle").set({
+      ...validWithdrawal,
+      status: "SETTLED",
+      utrNumber: "FAKE-UTR-999",
+    })
+  );
+
+  // Valid withdrawal create -> SUCCEEDS
+  await assertSucceeds(advDb.collection("withdrawals").doc("wd_001").set(validWithdrawal));
+  await assertSucceeds(
+    advDb.collection("withdrawals").doc("wd_002").set({
+      ...validWithdrawal,
+      payoutMethodId: "pm_upi_1",
+      methodType: "UPI",
+      destinationLabel: "meeradesai@oksbi",
+      upiId: "meeradesai@oksbi",
+      ifscCode: null,
+      amountInr: 1500,
+      netPayoutInr: 1500,
+    })
+  );
+
+  // Client & Outsider CANNOT read Advocate's withdrawals
+  await assertFails(clientDb.collection("withdrawals").doc("wd_001").get());
+  await assertFails(otherDb.collection("withdrawals").doc("wd_001").get());
+
+  // Advocate CANNOT self-settle own withdrawal
+  await assertFails(
+    advDb.collection("withdrawals").doc("wd_001").update({
+      status: "SETTLED",
+      utrNumber: "FAKE-UTR-111",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Advocate CAN cancel own REQUESTED withdrawal (wd_002)
+  await assertSucceeds(
+    advDb.collection("withdrawals").doc("wd_002").update({
+      status: "CANCELLED",
+      ledgerHash: "2".repeat(64),
+      previousLedgerHash: "1".repeat(64),
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Super Admin transitions wd_001: REQUESTED -> PROCESSING -> SETTLED with UTR
+  await assertSucceeds(
+    adminDb.collection("withdrawals").doc("wd_001").update({
+      status: "PROCESSING",
+      adminNote: "Queued for NEFT/IMPS batch.",
+      ledgerHash: "3".repeat(64),
+      previousLedgerHash: "1".repeat(64),
+      processedAt: pastDate(2500),
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("withdrawals").doc("wd_001").update({
+      status: "SETTLED",
+      utrNumber: "SBX-UTR-20260001",
+      adminNote: "Settled via Sandbox Bank transfer.",
+      ledgerHash: "4".repeat(64),
+      previousLedgerHash: "3".repeat(64),
+      settledAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Terminal state lock: once SETTLED, neither Admin nor Advocate can alter or delete
+  await assertFails(
+    adminDb.collection("withdrawals").doc("wd_001").update({
+      status: "REJECTED",
+      rejectionReason: "Attempted post-settlement reversal",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(adminDb.collection("withdrawals").doc("wd_001").delete());
+  await assertFails(advDb.collection("withdrawals").doc("wd_001").delete());
+
+  // --- C) Admin-Only Sandbox 3-Day Clearing Fast-Forward on /payments ---
+  // Advocate CANNOT self-bypass 3-day clearing hold
+  await assertFails(
+    advDb.collection("payments").doc("pay_wd_1").update({
+      clearingReleasedEarly: true,
+      updatedAt: pastDate(1200),
+    })
+  );
+  // Super Admin CAN unlock 3-day clearing hold early for Sandbox testing
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_wd_1").update({
+      clearingReleasedEarly: true,
+      adminResolutionNote: "Sandbox 3-day clearing unlocked early.",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
 
 
 

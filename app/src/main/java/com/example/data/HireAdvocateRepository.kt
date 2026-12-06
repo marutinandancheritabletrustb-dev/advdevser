@@ -2723,4 +2723,523 @@ class HireAdvocateRepository(
             Result.failure(e)
         }
     }
+
+    // ==================== FREELANCING ADVOCATE PAYOUT METHODS & WITHDRAWALS ====================
+
+    fun observeMyPayoutMethods(advocateId: String): Flow<List<PayoutMethod>> = flow {
+        if (advocateId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("payout_methods")
+                .whereEqualTo("advocateId", advocateId)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PayoutMethod::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedWith(
+                        compareByDescending<PayoutMethod> { it.defaultMethod }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .logFirestoreErrors(advocateId, OperationType.LIST, "payout_methods")
+        )
+    }
+
+    fun observeMyWithdrawals(advocateId: String): Flow<List<PayoutWithdrawal>> = flow {
+        if (advocateId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("withdrawals")
+                .whereEqualTo("advocateId", advocateId)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PayoutWithdrawal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.requestedAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(advocateId, OperationType.LIST, "withdrawals")
+        )
+    }
+
+    fun observeAllWithdrawalsForAdmin(): Flow<List<PayoutWithdrawal>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("withdrawals")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PayoutWithdrawal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.requestedAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "withdrawals")
+        )
+    }
+
+    private suspend fun clearOtherDefaultPayoutMethods(uid: String, keepMethodId: String) {
+        runCatching {
+            val snap = db.collection("payout_methods")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val batch = db.batch()
+            var hasChanges = false
+            snap.documents.forEach { doc ->
+                if (doc.id != keepMethodId && doc.getBoolean("defaultMethod") == true) {
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "defaultMethod" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    hasChanges = true
+                }
+            }
+            if (hasChanges) batch.commit().await()
+        }
+    }
+
+    suspend fun saveBankPayoutMethod(
+        accountHolderName: String,
+        bankName: String,
+        accountNumber: String,
+        ifscCode: String,
+        accountType: String,
+        setAsDefault: Boolean
+    ): Result<String> {
+        val methodId = "pm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payout_methods/$methodId"
+        return try {
+            val uid = requireUserId()
+            val cleanHolder = accountHolderName.trim()
+            val cleanBank = bankName.trim()
+            val cleanAcc = accountNumber.filter { it.isDigit() }
+            val cleanIfsc = ifscCode.trim().uppercase()
+            val cleanType = if (accountType.equals("CURRENT", ignoreCase = true)) "CURRENT" else "SAVINGS"
+
+            require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
+            require(cleanBank.length in 2..100) { "Bank name is required." }
+            require(cleanAcc.length in 9..18) { "Bank account number must be 9 to 18 digits." }
+            require(Regex("^[A-Z]{4}0[A-Z0-9]{6}$").matches(cleanIfsc)) {
+                "Enter a valid 11-character Indian IFSC code (e.g., HDFC0001234)."
+            }
+
+            val last4 = cleanAcc.takeLast(4)
+            val masked = "XXXX${"X".repeat((cleanAcc.length - 8).coerceAtLeast(0))}$last4"
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to uid,
+                    "methodType" to PayoutMethodType.BANK_ACCOUNT.wireValue,
+                    "accountHolderName" to cleanHolder,
+                    "bankName" to cleanBank,
+                    "accountNumberMasked" to masked,
+                    "accountNumberLast4" to last4,
+                    "ifscCode" to cleanIfsc,
+                    "accountType" to cleanType,
+                    "defaultMethod" to setAsDefault,
+                    "verifiedByAdmin" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payout_methods").document(methodId).set(payload).await()
+            if (setAsDefault) {
+                clearOtherDefaultPayoutMethods(uid, methodId)
+            }
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYOUT_BANK_ADDED",
+                category = "PAYMENT",
+                targetId = methodId,
+                details = "Added bank payout account $cleanBank •••• $last4 ($cleanIfsc)."
+            )
+            Result.success(methodId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUpiPayoutMethod(
+        accountHolderName: String,
+        upiId: String,
+        setAsDefault: Boolean
+    ): Result<String> {
+        val methodId = "pm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payout_methods/$methodId"
+        return try {
+            val uid = requireUserId()
+            val cleanHolder = accountHolderName.trim()
+            val cleanUpi = upiId.trim().lowercase()
+
+            require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
+            require(Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$").matches(cleanUpi)) {
+                "Enter a valid UPI ID (e.g., name@okicici or advname@ybl)."
+            }
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to uid,
+                    "methodType" to PayoutMethodType.UPI.wireValue,
+                    "accountHolderName" to cleanHolder,
+                    "upiId" to cleanUpi,
+                    "defaultMethod" to setAsDefault,
+                    "verifiedByAdmin" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payout_methods").document(methodId).set(payload).await()
+            if (setAsDefault) {
+                clearOtherDefaultPayoutMethods(uid, methodId)
+            }
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYOUT_UPI_ADDED",
+                category = "PAYMENT",
+                targetId = methodId,
+                details = "Added UPI payout ID $cleanUpi."
+            )
+            Result.success(methodId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setDefaultPayoutMethod(methodId: String): Result<Unit> {
+        val path = "payout_methods/$methodId"
+        return try {
+            val uid = requireUserId()
+            db.collection("payout_methods").document(methodId).update(
+                mapOf(
+                    "defaultMethod" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            clearOtherDefaultPayoutMethods(uid, methodId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePayoutMethod(methodId: String, activeWithdrawals: List<PayoutWithdrawal>): Result<Unit> {
+        val path = "payout_methods/$methodId"
+        return try {
+            requireUserId()
+            val hasActive = activeWithdrawals.any {
+                it.payoutMethodId == methodId &&
+                    WithdrawalStatus.fromWire(it.status) in listOf(WithdrawalStatus.REQUESTED, WithdrawalStatus.PROCESSING)
+            }
+            require(!hasActive) {
+                "This account is linked to an active withdrawal in progress. Wait until it settles before removing."
+            }
+            db.collection("payout_methods").document(methodId).delete().await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYOUT_METHOD_DELETED",
+                category = "PAYMENT",
+                targetId = methodId,
+                details = "Removed saved payout method $methodId."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestPayoutWithdrawal(
+        advocateName: String,
+        method: PayoutMethod,
+        amountInr: Long,
+        availableBalanceInr: Long
+    ): Result<String> {
+        val withdrawalId = "wdr_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "withdrawals/$withdrawalId"
+        return try {
+            val uid = requireUserId()
+            require(method.id.isNotBlank() && method.advocateId == uid) {
+                "Please select one of your verified Bank or UPI payout methods."
+            }
+            require(amountInr >= PAYOUT_MIN_AMOUNT_INR) {
+                "Minimum withdrawal amount is ₹$PAYOUT_MIN_AMOUNT_INR."
+            }
+            require(amountInr <= availableBalanceInr) {
+                "Requested amount (₹$amountInr) exceeds your Available to Withdraw balance (₹$availableBalanceInr)."
+            }
+
+            val cleanAdvName = advocateName.trim().ifBlank { "Advocate" }.take(120)
+            val destLabel = method.destinationLabel.take(180)
+            val initialHash = SecurityEngine.computeWithdrawalLedgerHash(
+                withdrawalId = withdrawalId,
+                advocateId = uid,
+                payoutMethodId = method.id,
+                amountInr = amountInr,
+                status = WithdrawalStatus.REQUESTED.wireValue,
+                utrNumber = null,
+                actorUid = uid,
+                previousHash = "GENESIS"
+            )
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to uid,
+                    "advocateName" to cleanAdvName,
+                    "payoutMethodId" to method.id,
+                    "methodType" to method.methodType,
+                    "destinationLabel" to destLabel,
+                    "accountHolderName" to method.accountHolderName.take(120),
+                    "ifscCode" to method.ifscCode?.take(20),
+                    "upiId" to method.upiId?.take(120),
+                    "amountInr" to amountInr,
+                    "platformFeeInr" to 0L,
+                    "netPayoutInr" to amountInr,
+                    "status" to WithdrawalStatus.REQUESTED.wireValue,
+                    "sandboxMode" to true,
+                    "ledgerHash" to initialHash,
+                    "previousLedgerHash" to "GENESIS",
+                    "lastActorUid" to uid,
+                    "requestedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            db.collection("withdrawals").document(withdrawalId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYOUT_WITHDRAWAL_REQUESTED",
+                category = "PAYMENT",
+                severity = "INFO",
+                targetId = withdrawalId,
+                details = "$cleanAdvName requested ₹$amountInr payout (₹0 fee, BCI safe) to $destLabel. Seal ${SecurityEngine.shortHash(initialHash)}"
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Advocate Withdrawal Request: ₹$amountInr",
+                body = "$cleanAdvName requested payout of ₹$amountInr to $destLabel. Review & settle with UTR in Admin Payouts Console.",
+                senderNameOverride = cleanAdvName,
+                paymentId = withdrawalId
+            )
+            Result.success(withdrawalId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelRequestedWithdrawal(withdrawal: PayoutWithdrawal): Result<Unit> {
+        val path = "withdrawals/${withdrawal.id}"
+        return try {
+            val uid = requireUserId()
+            require(WithdrawalStatus.fromWire(withdrawal.status) == WithdrawalStatus.REQUESTED) {
+                "Only requests in REQUESTED state can be cancelled."
+            }
+            val prevHash = withdrawal.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computeWithdrawalLedgerHash(
+                withdrawalId = withdrawal.id,
+                advocateId = withdrawal.advocateId,
+                payoutMethodId = withdrawal.payoutMethodId,
+                amountInr = withdrawal.amountInr,
+                status = WithdrawalStatus.CANCELLED.wireValue,
+                utrNumber = null,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("withdrawals").document(withdrawal.id).update(
+                mapOf(
+                    "status" to WithdrawalStatus.CANCELLED.wireValue,
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "lastActorUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "PAYOUT_WITHDRAWAL_CANCELLED",
+                category = "PAYMENT",
+                targetId = withdrawal.id,
+                details = "Advocate cancelled withdrawal request of ₹${withdrawal.amountInr}. Balance restored to Available Wallet."
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Withdrawal Cancelled by Advocate",
+                body = "${withdrawal.advocateName} cancelled their ₹${withdrawal.amountInr} payout request (${withdrawal.id.take(10)}).",
+                senderNameOverride = withdrawal.advocateName,
+                paymentId = withdrawal.id
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateWithdrawal(
+        withdrawal: PayoutWithdrawal,
+        nextStatus: WithdrawalStatus,
+        utrNumber: String? = null,
+        adminNote: String? = null,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val path = "withdrawals/${withdrawal.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanUtr = utrNumber?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            val cleanNote = adminNote?.trim()?.take(600)?.takeIf { it.isNotBlank() }
+            val cleanReject = rejectionReason?.trim()?.take(600)?.takeIf { it.isNotBlank() }
+
+            if (nextStatus == WithdrawalStatus.SETTLED) {
+                require(cleanUtr != null && cleanUtr.length >= 4) {
+                    "A valid Bank/UPI UTR Reference Number (min 4 chars) is required to mark Settled."
+                }
+            }
+            if (nextStatus == WithdrawalStatus.REJECTED) {
+                require(cleanReject != null && cleanReject.length >= 5) {
+                    "Please enter a clear rejection reason (min 5 chars) so the Advocate knows why."
+                }
+            }
+
+            val prevHash = withdrawal.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computeWithdrawalLedgerHash(
+                withdrawalId = withdrawal.id,
+                advocateId = withdrawal.advocateId,
+                payoutMethodId = withdrawal.payoutMethodId,
+                amountInr = withdrawal.amountInr,
+                status = nextStatus.wireValue,
+                utrNumber = cleanUtr,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = nextStatus.wireValue
+            updates["previousLedgerHash"] = prevHash
+            updates["ledgerHash"] = nextHash
+            updates["lastActorUid"] = uid
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            cleanUtr?.let { updates["utrNumber"] = it }
+            cleanNote?.let { updates["adminNote"] = it }
+            cleanReject?.let { updates["rejectionReason"] = it }
+            if (nextStatus == WithdrawalStatus.PROCESSING) {
+                updates["processedAt"] = FieldValue.serverTimestamp()
+            } else if (nextStatus == WithdrawalStatus.SETTLED) {
+                updates["settledAt"] = FieldValue.serverTimestamp()
+            }
+
+            db.collection("withdrawals").document(withdrawal.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_PAYOUT_${nextStatus.wireValue}",
+                category = "PAYMENT",
+                severity = if (nextStatus == WithdrawalStatus.REJECTED) "WARNING" else "HIGH",
+                targetId = withdrawal.id,
+                details = "Super Admin marked payout ₹${withdrawal.amountInr} for ${withdrawal.advocateName} as ${nextStatus.label}" +
+                    (cleanUtr?.let { " | UTR: $it" } ?: "") +
+                    (cleanReject?.let { " | Reason: $it" } ?: "") +
+                    ". Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+
+            val (notifTitle, notifBody) = when (nextStatus) {
+                WithdrawalStatus.PROCESSING ->
+                    "Payout In Processing: ₹${withdrawal.amountInr}" to
+                        "Your withdrawal of ₹${withdrawal.amountInr} to ${withdrawal.destinationLabel} is now being processed by Super Admin."
+                WithdrawalStatus.SETTLED ->
+                    "Payout Settled: ₹${withdrawal.amountInr} (UTR: $cleanUtr)" to
+                        "₹${withdrawal.amountInr} (₹0 fee) has been transferred to ${withdrawal.destinationLabel}. UTR Ref: $cleanUtr."
+                WithdrawalStatus.REJECTED ->
+                    "Payout Rejected — ₹${withdrawal.amountInr} Restored" to
+                        "Your withdrawal of ₹${withdrawal.amountInr} was rejected ($cleanReject). Full balance is restored to your Available Wallet."
+                else ->
+                    "Payout Update: ${nextStatus.label}" to
+                        "Status of your ₹${withdrawal.amountInr} withdrawal updated to ${nextStatus.label}."
+            }
+            sendNotification(
+                recipientId = withdrawal.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = notifTitle,
+                body = notifBody,
+                senderNameOverride = "Hire Advocate Payout Desk",
+                paymentId = withdrawal.id
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminFastForwardPaymentClearing(payment: PaymentRecord): Result<Unit> {
+        val path = "payments/${payment.id}"
+        return try {
+            requireUserId()
+            db.collection("payments").document(payment.id).update(
+                mapOf(
+                    "clearingReleasedEarly" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "SANDBOX_CLEARING_FAST_FORWARD",
+                category = "PAYMENT",
+                severity = "INFO",
+                targetId = payment.id,
+                details = "Super Admin unlocked 3-day Sandbox clearing early for ${payment.invoiceNumber} (₹${payment.netReleasedInr}) for ${payment.advocateName}."
+            )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Funds Cleared & Ready to Withdraw: ₹${payment.netReleasedInr}",
+                body = "₹${payment.netReleasedInr} from ${payment.invoiceNumber} has completed clearing and is now available in your Withdrawal Wallet.",
+                senderNameOverride = "Hire Advocate Payout Desk",
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 }

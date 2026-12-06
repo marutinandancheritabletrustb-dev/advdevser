@@ -365,6 +365,7 @@ data class PaymentRecord(
     val paymentReference: String? = null,
     val issueNote: String? = null,
     val adminResolutionNote: String? = null,
+    val clearingReleasedEarly: Boolean? = null,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -526,4 +527,137 @@ data class AppNotification(
     @ServerTimestamp val createdAt: Timestamp? = null,
     val readAt: Timestamp? = null
 )
+
+// ==================== FREELANCING ADVOCATE PAYOUTS & WITHDRAWALS ====================
+
+const val PAYOUT_CLEARING_DAYS = 3L
+const val PAYOUT_CLEARING_MILLIS = 3L * 24L * 60L * 60L * 1000L
+const val PAYOUT_MIN_AMOUNT_INR = 500L
+
+enum class PayoutMethodType(val wireValue: String, val label: String) {
+    BANK_ACCOUNT("BANK_ACCOUNT", "Bank Account (IMPS / NEFT)"),
+    UPI("UPI", "UPI ID (Instant)");
+
+    companion object {
+        fun fromWire(raw: String?): PayoutMethodType =
+            entries.firstOrNull { it.wireValue == raw } ?: BANK_ACCOUNT
+    }
+}
+
+enum class WithdrawalStatus(val wireValue: String, val label: String) {
+    REQUESTED("REQUESTED", "Requested"),
+    PROCESSING("PROCESSING", "Processing"),
+    SETTLED("SETTLED", "Settled (Paid)"),
+    REJECTED("REJECTED", "Rejected"),
+    CANCELLED("CANCELLED", "Cancelled");
+
+    fun locksWalletBalance(): Boolean =
+        this == REQUESTED || this == PROCESSING || this == SETTLED
+
+    fun isTerminal(): Boolean =
+        this == SETTLED || this == REJECTED || this == CANCELLED
+
+    companion object {
+        fun fromWire(raw: String?): WithdrawalStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: REQUESTED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PayoutMethod(
+    @DocumentId val id: String = "",
+    val advocateId: String = "",
+    val methodType: String = "BANK_ACCOUNT",
+    val accountHolderName: String = "",
+    val bankName: String? = null,
+    val accountNumberMasked: String? = null,
+    val accountNumberLast4: String? = null,
+    val ifscCode: String? = null,
+    val accountType: String? = null,
+    val upiId: String? = null,
+    val defaultMethod: Boolean = false,
+    val verifiedByAdmin: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val destinationLabel: String
+        get() = if (PayoutMethodType.fromWire(methodType) == PayoutMethodType.UPI) {
+            upiId?.ifBlank { "UPI Account" } ?: "UPI Account"
+        } else {
+            val bank = bankName?.ifBlank { "Bank Account" } ?: "Bank Account"
+            val last4 = accountNumberLast4?.takeLast(4).orEmpty()
+            val ifsc = ifscCode?.uppercase().orEmpty()
+            buildString {
+                append(bank)
+                if (last4.isNotBlank()) append(" •••• $last4")
+                if (ifsc.isNotBlank()) append(" ($ifsc)")
+            }
+        }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PayoutWithdrawal(
+    @DocumentId val id: String = "",
+    val advocateId: String = "",
+    val advocateName: String = "",
+    val payoutMethodId: String = "",
+    val methodType: String = "BANK_ACCOUNT",
+    val destinationLabel: String = "",
+    val accountHolderName: String = "",
+    val ifscCode: String? = null,
+    val upiId: String? = null,
+    val amountInr: Long = 0L,
+    val platformFeeInr: Long = 0L,
+    val netPayoutInr: Long = 0L,
+    val status: String = "REQUESTED",
+    val sandboxMode: Boolean = true,
+    val utrNumber: String? = null,
+    val adminNote: String? = null,
+    val rejectionReason: String? = null,
+    val ledgerHash: String? = null,
+    val previousLedgerHash: String? = null,
+    val lastActorUid: String? = null,
+    @ServerTimestamp val requestedAt: Timestamp? = null,
+    val processedAt: Timestamp? = null,
+    val settledAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun verifyLedgerIntegrity(): Boolean {
+        val recorded = ledgerHash ?: return false
+        val actor = lastActorUid ?: return false
+        val expected = SecurityEngine.computeWithdrawalLedgerHash(
+            withdrawalId = id,
+            advocateId = advocateId,
+            payoutMethodId = payoutMethodId,
+            amountInr = amountInr,
+            status = status,
+            utrNumber = utrNumber,
+            actorUid = actor,
+            previousHash = previousLedgerHash
+        )
+        return recorded.equals(expected, ignoreCase = true)
+    }
+}
+
+data class ClearingPaymentItem(
+    val payment: PaymentRecord,
+    val netInr: Long,
+    val releasedAtMillis: Long,
+    val unlockAtMillis: Long,
+    val cleared: Boolean,
+    val remainingMillis: Long
+)
+
+data class AdvocateWalletSummary(
+    val escrowLockedInr: Long = 0L,
+    val pendingClearingInr: Long = 0L,
+    val totalClearedLifetimeInr: Long = 0L,
+    val inProcessingPayoutInr: Long = 0L,
+    val totalWithdrawnInr: Long = 0L,
+    val availableToWithdrawInr: Long = 0L,
+    val clearingItems: List<ClearingPaymentItem> = emptyList()
+)
+
 

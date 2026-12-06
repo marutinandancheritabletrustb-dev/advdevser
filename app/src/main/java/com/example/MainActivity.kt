@@ -483,6 +483,9 @@ private fun AuthenticatedHireAdvocateShell(
     val myVerificationDocs by vm.myVerificationDocs.collectAsStateWithLifecycle()
     val myEnquiriesState by vm.myEnquiriesState.collectAsStateWithLifecycle()
     val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
+    val myPayoutMethodsState by vm.myPayoutMethodsState.collectAsStateWithLifecycle()
+    val myWithdrawalsState by vm.myWithdrawalsState.collectAsStateWithLifecycle()
+    val advocateWalletSummary by vm.advocateWalletSummary.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
     val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
     val workspaceDocumentsState by vm.workspaceDocumentsState.collectAsStateWithLifecycle()
@@ -506,6 +509,7 @@ private fun AuthenticatedHireAdvocateShell(
     val adminAdvocatesState by vm.adminAdvocatesState.collectAsStateWithLifecycle()
     val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
     val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
+    val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
     val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
     val adminNotificationsState by vm.adminNotificationsState.collectAsStateWithLifecycle()
@@ -712,6 +716,13 @@ private fun AuthenticatedHireAdvocateShell(
                         adminUnreadCount = adminUnreadCount,
                         onOpenAdminNotifications = { showAdminNotifications = true },
                         onOpenUserManual = { showAdminUserManual = true },
+                        withdrawalsState = adminWithdrawalsState,
+                        onAdminUpdateWithdrawal = { wd, nextSt, utr, note, rejReason ->
+                            vm.adminUpdateWithdrawal(wd, nextSt, utr, note, rejReason)
+                        },
+                        onAdminFastForwardClearing = { pay ->
+                            vm.adminFastForwardPaymentClearing(pay)
+                        },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
                             showAdminNotifications = false
@@ -1012,7 +1023,27 @@ private fun AuthenticatedHireAdvocateShell(
                                     onAdvocateAcknowledgePaid = { payment, ref ->
                                         vm.acknowledgePaymentByAdvocate(payment, ref)
                                     },
-                                    onRequirePaymentPin = requestPaymentPin
+                                    onRequirePaymentPin = requestPaymentPin,
+                                    advocateWallet = advocateWalletSummary,
+                                    payoutMethodsState = myPayoutMethodsState,
+                                    withdrawalsState = myWithdrawalsState,
+                                    defaultAccountHolderName = (myAdvocateState as? UiState.Success)?.data?.fullName
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: profile.displayName,
+                                    onAddBankPayoutMethod = { holder, bank, acc, ifsc, type, def ->
+                                        vm.addBankPayoutMethod(holder, bank, acc, ifsc, type, def)
+                                    },
+                                    onAddUpiPayoutMethod = { holder, upi, def ->
+                                        vm.addUpiPayoutMethod(holder, upi, def)
+                                    },
+                                    onSetDefaultPayoutMethod = { vm.setDefaultPayoutMethod(it) },
+                                    onDeletePayoutMethod = { vm.deletePayoutMethod(it) },
+                                    onRequestWithdrawal = { method, amt ->
+                                        vm.requestPayoutWithdrawal(method, amt)
+                                    },
+                                    onCancelWithdrawal = { wd ->
+                                        vm.cancelRequestedWithdrawal(wd)
+                                    }
                                 )
                             }
 
@@ -1199,7 +1230,7 @@ private fun AuthenticatedHireAdvocateShell(
                                     UserRole.ADVOCATE -> listOf(
                                         Triple(MainTab.HOME, "Workspace", Icons.Filled.Gavel),
                                         Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
-                                        Triple(MainTab.WORK, "Invoices", Icons.Filled.Payments),
+                                        Triple(MainTab.WORK, "Wallet", Icons.Filled.Payments),
                                         Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
                                         Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
                                     )

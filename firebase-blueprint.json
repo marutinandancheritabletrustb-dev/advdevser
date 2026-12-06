@@ -248,6 +248,7 @@
         "paymentReference": { "type": "string" },
         "issueNote": { "type": "string" },
         "adminResolutionNote": { "type": "string" },
+        "clearingReleasedEarly": { "type": "boolean" },
         "participantUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -361,6 +362,58 @@
         "readAt": { "type": "string", "format": "date-time" }
       },
       "required": ["recipientId", "recipientRole", "senderId", "senderName", "category", "title", "body", "read", "createdAt"]
+    },
+    "PayoutMethod": {
+      "title": "PayoutMethod",
+      "description": "Private Advocate bank account (IFSC) or UPI ID payout destination scoped strictly to the owning Advocate and Super Admin.",
+      "type": "object",
+      "properties": {
+        "advocateId": { "type": "string" },
+        "methodType": { "type": "string", "enum": ["BANK_ACCOUNT", "UPI"] },
+        "accountHolderName": { "type": "string" },
+        "bankName": { "type": "string" },
+        "accountNumberMasked": { "type": "string" },
+        "accountNumberLast4": { "type": "string" },
+        "ifscCode": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["SAVINGS", "CURRENT"] },
+        "upiId": { "type": "string" },
+        "defaultMethod": { "type": "boolean" },
+        "verifiedByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["advocateId", "methodType", "accountHolderName", "defaultMethod", "verifiedByAdmin", "createdAt", "updatedAt"]
+    },
+    "PayoutWithdrawal": {
+      "title": "PayoutWithdrawal",
+      "description": "Freelancing-style Advocate withdrawal request from cleared Net Released Money to Bank/UPI with minimum Rs. 500, zero platform fee (BCI compliant), and Super Admin UTR settlement.",
+      "type": "object",
+      "properties": {
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "payoutMethodId": { "type": "string" },
+        "methodType": { "type": "string", "enum": ["BANK_ACCOUNT", "UPI"] },
+        "destinationLabel": { "type": "string" },
+        "accountHolderName": { "type": "string" },
+        "ifscCode": { "type": "string" },
+        "upiId": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "platformFeeInr": { "type": "integer" },
+        "netPayoutInr": { "type": "integer" },
+        "status": { "type": "string", "enum": ["REQUESTED", "PROCESSING", "SETTLED", "REJECTED", "CANCELLED"] },
+        "sandboxMode": { "type": "boolean" },
+        "utrNumber": { "type": "string" },
+        "adminNote": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "ledgerHash": { "type": "string" },
+        "previousLedgerHash": { "type": "string" },
+        "lastActorUid": { "type": "string" },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "processedAt": { "type": "string", "format": "date-time" },
+        "settledAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["advocateId", "advocateName", "payoutMethodId", "methodType", "destinationLabel", "accountHolderName", "amountInr", "platformFeeInr", "netPayoutInr", "status", "sandboxMode", "requestedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -423,6 +476,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Real-time notifications scoped strictly to recipientId (or ADMIN_BROADCAST for Super Admin)."
+    },
+    "/payout_methods/{methodId}": {
+      "schema": { "$ref": "#/entities/PayoutMethod" },
+      "description": "Private Advocate Bank Account (IFSC) and UPI ID payout methods."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/PayoutWithdrawal" },
+      "description": "Advocate payout withdrawal ledger with Admin UTR settlement and SHA-256 sealing."
     }
   }
 }

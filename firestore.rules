@@ -295,6 +295,7 @@ service cloud.firestore {
              isOptStr(d, 'paymentReference', 120) &&
              isOptStr(d, 'issueNote', 600) &&
              isOptStr(d, 'adminResolutionNote', 600) &&
+             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
              isBoundedStringList(d.participantUids, 1, 3) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);
@@ -701,6 +702,7 @@ service cloud.firestore {
              isOptStr(d, 'ledgerHash', 128) &&
              isOptStr(d, 'issueNote', 600) &&
              isOptStr(d, 'adminResolutionNote', 600) &&
+             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
              isValidTimestamp(d.updatedAt);
     }
 
@@ -762,7 +764,7 @@ service cloud.firestore {
                        isValidPaymentUpdate(request.resource.data) &&
                        (
                          (isAdmin() &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'adminResolutionNote', 'releasedAt', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'adminResolutionNote', 'clearingReleasedEarly', 'releasedAt', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
                          (!(resource.data.status in ['REFUNDED', 'RESOLVED']) && (
                            canClientUpdatePayment(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
                            canAdvocateUpdatePayment(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
@@ -911,6 +913,130 @@ service cloud.firestore {
         existing().recipientId == request.auth.uid ||
         (isAdmin() && existing().recipientId == 'ADMIN_BROADCAST')
       );
+    }
+
+    // 10. Private Advocate Payout Methods (Bank IFSC & UPI ID Vault)
+    function isValidPayoutMethod(d) {
+      return isStr(d.advocateId, 1, 128) &&
+             d.methodType in ['BANK_ACCOUNT', 'UPI'] &&
+             isStr(d.accountHolderName, 2, 120) &&
+             d.defaultMethod is bool &&
+             d.verifiedByAdmin is bool &&
+             isOptStr(d, 'bankName', 100) &&
+             isOptStr(d, 'accountNumberMasked', 32) &&
+             isOptStr(d, 'accountNumberLast4', 8) &&
+             isOptStr(d, 'ifscCode', 20) &&
+             (d.get('accountType', null) == null || d.accountType in ['SAVINGS', 'CURRENT']) &&
+             isOptStr(d, 'upiId', 120) &&
+             (
+               (d.methodType == 'UPI' && isStr(d.get('upiId', ''), 5, 120)) ||
+               (d.methodType == 'BANK_ACCOUNT' &&
+                isStr(d.get('bankName', ''), 2, 100) &&
+                isStr(d.get('accountNumberMasked', ''), 4, 32) &&
+                isStr(d.get('accountNumberLast4', ''), 4, 4) &&
+                isStr(d.get('ifscCode', ''), 11, 11))
+             ) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /payout_methods/{methodId} {
+      allow get: if isSignedIn() && isValidId(methodId) && (isAdmin() || (resource != null && existing().advocateId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().advocateId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(methodId) &&
+                       isValidPayoutMethod(incoming()) &&
+                       incoming().advocateId == request.auth.uid &&
+                       incoming().verifiedByAdmin == false &&
+                       incoming().keys().hasAll(['advocateId', 'methodType', 'accountHolderName', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['advocateId', 'methodType', 'accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(methodId) &&
+                       isValidPayoutMethod(incoming()) &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().methodType == existing().methodType &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().advocateId == request.auth.uid &&
+                          incoming().verifiedByAdmin == existing().verifiedByAdmin &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'updatedAt'])) ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByAdmin', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(methodId) && (existing().advocateId == request.auth.uid || isAdmin());
+    }
+
+    // 11. Freelancing-Style Advocate Payout Withdrawals (3-Day Clearing -> Min Rs. 500 -> Zero Fee -> Admin UTR)
+    function isValidPayoutWithdrawal(d) {
+      return isStr(d.advocateId, 1, 128) &&
+             isStr(d.advocateName, 2, 120) &&
+             isStr(d.payoutMethodId, 1, 128) &&
+             d.methodType in ['BANK_ACCOUNT', 'UPI'] &&
+             isStr(d.destinationLabel, 3, 180) &&
+             isStr(d.accountHolderName, 2, 120) &&
+             isOptStr(d, 'ifscCode', 20) &&
+             isOptStr(d, 'upiId', 120) &&
+             d.amountInr is int && d.amountInr >= 500 && d.amountInr <= 60000000 &&
+             d.platformFeeInr is int && d.platformFeeInr == 0 &&
+             d.netPayoutInr is int && d.netPayoutInr == d.amountInr &&
+             d.status in ['REQUESTED', 'PROCESSING', 'SETTLED', 'REJECTED', 'CANCELLED'] &&
+             d.sandboxMode is bool &&
+             isOptStr(d, 'utrNumber', 80) &&
+             isOptStr(d, 'adminNote', 600) &&
+             isOptStr(d, 'rejectionReason', 600) &&
+             isOptStr(d, 'ledgerHash', 128) &&
+             isOptStr(d, 'previousLedgerHash', 128) &&
+             isOptStr(d, 'lastActorUid', 128) &&
+             isValidTimestamp(d.requestedAt) &&
+             isOptTs(d, 'processedAt') &&
+             isOptTs(d, 'settledAt') &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /withdrawals/{withdrawalId} {
+      allow get: if isSignedIn() && isValidId(withdrawalId) && (isAdmin() || (resource != null && existing().advocateId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().advocateId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(withdrawalId) &&
+                       isValidPayoutWithdrawal(incoming()) &&
+                       incoming().advocateId == request.auth.uid &&
+                       incoming().status == 'REQUESTED' &&
+                       incoming().get('utrNumber', null) == null &&
+                       incoming().get('rejectionReason', null) == null &&
+                       exists(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)) &&
+                       get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.advocateId == request.auth.uid &&
+                       incoming().keys().hasAll(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'requestedAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'ifscCode', 'upiId', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'requestedAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(withdrawalId) &&
+                       isValidPayoutWithdrawal(incoming()) &&
+                       !(existing().status in ['SETTLED', 'REJECTED', 'CANCELLED']) &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().payoutMethodId == existing().payoutMethodId &&
+                       incoming().amountInr == existing().amountInr &&
+                       incoming().platformFeeInr == existing().platformFeeInr &&
+                       incoming().netPayoutInr == existing().netPayoutInr &&
+                       incoming().requestedAt == existing().requestedAt &&
+                       (
+                         (existing().advocateId == request.auth.uid &&
+                          existing().status == 'REQUESTED' &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'utrNumber', 'adminNote', 'rejectionReason', 'processedAt', 'settledAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
+                          (
+                            (incoming().status == 'PROCESSING') ||
+                            (incoming().status == 'SETTLED' && isStr(incoming().get('utrNumber', ''), 4, 80)) ||
+                            (incoming().status == 'REJECTED' && isStr(incoming().get('rejectionReason', ''), 5, 600))
+                          ))
+                       );
+
+      allow delete: if false;
     }
   }
 }

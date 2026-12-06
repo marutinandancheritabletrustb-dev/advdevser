@@ -123,6 +123,30 @@ object SecurityEngine {
         return sha256Hex(canonical)
     }
 
+    fun computeWithdrawalLedgerHash(
+        withdrawalId: String,
+        advocateId: String,
+        payoutMethodId: String,
+        amountInr: Long,
+        status: String,
+        utrNumber: String?,
+        actorUid: String,
+        previousHash: String?
+    ): String {
+        val canonical = listOf(
+            "HIRE_ADVOCATE_PAYOUT_V1",
+            withdrawalId.trim(),
+            advocateId.trim(),
+            payoutMethodId.trim(),
+            amountInr.toString(),
+            status.trim().uppercase(),
+            utrNumber?.trim().orEmpty(),
+            actorUid.trim(),
+            previousHash?.trim().orEmpty().ifBlank { "GENESIS" }
+        ).joinToString("|")
+        return sha256Hex(canonical)
+    }
+
     fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         val sb = StringBuilder(digest.size * 2)
