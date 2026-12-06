@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
@@ -2131,6 +2132,9 @@ fun ProfileAndSettingsScreen(
     onOpenSecurityCenter: () -> Unit,
     onOpenLegalCenter: () -> Unit = {},
     onOpenGrievanceCenter: () -> Unit = {},
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onOpenUserManual: () -> Unit = {},
     onOpenAdminConsole: () -> Unit,
     onFilePlatformComplaint: (category: String, description: String) -> Unit,
     onDeleteAccount: () -> Unit,
@@ -2256,6 +2260,108 @@ fun ProfileAndSettingsScreen(
                     }
                     Text("OPEN", color = GoldAccent, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+
+        // Real-Time Notifications Inbox Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenNotifications)
+                .testTag("settings_open_notifications_center"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(
+                width = 1.2.dp,
+                color = if (unreadNotificationsCount > 0) ErrorCrimson else MaterialTheme.colorScheme.outline
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Notifications,
+                        contentDescription = null,
+                        tint = if (unreadNotificationsCount > 0) ErrorCrimson else MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Notifications Center",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Payment demands, Escrow funding/releases, refunds, case milestones, agreements & chat alerts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (unreadNotificationsCount > 0) {
+                    Surface(
+                        color = ErrorCrimson,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (unreadNotificationsCount > 99) "99+" else "$unreadNotificationsCount NEW",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Text("OPEN", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Trilingual User Manual, App Flow & Payment Flow Guide Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenUserManual)
+                .testTag("settings_open_user_manual"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoStories,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "User Manual, App Flow & Payment Guide",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Step-by-step guide for Client, Advocate, Agent & Admin in English, हिन्दी & ગુજરાતી.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("READ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
         }
 

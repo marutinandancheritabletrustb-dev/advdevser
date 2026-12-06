@@ -143,7 +143,7 @@ fun MatterWorkspaceScreen(
 ) {
     BackHandler(onBack = onBack)
     val isAdvocate = currentUserId == enquiry.advocateId
-    val isClient = currentUserId == enquiry.clientId
+    val isClient = currentUserId == enquiry.clientId || (!enquiry.agentId.isNullOrBlank() && currentUserId == enquiry.agentId)
     var selectedTab by remember { mutableIntStateOf(0) }
 
     var showAddMilestoneDialog by remember { mutableStateOf(false) }
@@ -970,15 +970,36 @@ private fun DigitalAgreementTabContent(
                         }
                     }
 
-                    val canSignNow = (isAdvocate && !advocateSigned) || (isClient && !clientSigned)
-                    if (canSignNow) {
+                    val isClosed = EnquiryStatus.fromWire(enquiry.status).terminal()
+                    val canSignNow = !isClosed && ((isAdvocate && !advocateSigned) || (isClient && !clientSigned))
+                    if (isClosed) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "This matter is ${EnquiryStatus.fromWire(enquiry.status).label}. Digital agreement signatures are locked.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else if (canSignNow) {
                         Button(
                             onClick = { onSign(termsText, maxRevText.toIntOrNull()?.coerceIn(0, 10) ?: 2) },
                             modifier = Modifier.fillMaxWidth().testTag("workspace_sign_agreement_button")
                         ) {
                             Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAdvocate) "Sign Agreement as Advocate" else "Counter-Sign Agreement as Client")
+                            Text(
+                                when {
+                                    isAdvocate && clientSigned -> "Counter-Sign Agreement as Advocate"
+                                    isAdvocate -> "Sign Agreement as Advocate"
+                                    advocateSigned -> "Counter-Sign Agreement as Client"
+                                    else -> "Sign Agreement as Client"
+                                }
+                            )
                         }
                     }
                 }

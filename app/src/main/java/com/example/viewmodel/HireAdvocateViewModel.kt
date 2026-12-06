@@ -10,6 +10,7 @@ import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
+import com.example.data.AppNotification
 import com.example.data.AuditLog
 import com.example.data.CaseDocument
 import com.example.data.ChatMessage
@@ -231,6 +232,9 @@ class HireAdvocateViewModel(
     val myComplaintsState: StateFlow<UiState<List<ComplaintRecord>>> =
         repository.observeMyComplaints(currentUserId).toSafeUiState("complaints")
 
+    val myNotificationsState: StateFlow<UiState<List<AppNotification>>> =
+        repository.observeMyNotifications(currentUserId).toSafeUiState("notifications")
+
     val activeChatMessages: StateFlow<UiState<List<ChatMessage>>> =
         combine(_selectedEnquiryId, _isAdmin) { enqId, admin -> enqId to admin }
             .flatMapLatest { (enqId, admin) ->
@@ -295,6 +299,11 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAuditLogsForAdmin() else flowOf(emptyList())
         }.toSafeUiState("audit logs")
+
+    val adminNotificationsState: StateFlow<UiState<List<AppNotification>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAdminNotifications() else flowOf(emptyList())
+        }.toSafeUiState("admin notifications")
 
     init {
         viewModelScope.launch {
@@ -1131,6 +1140,31 @@ class HireAdvocateViewModel(
             repository.adminSaveComplianceConfig(config)
                 .onSuccess { showMessage("BCI Rule 36 compliance settings saved & logged.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save compliance settings") }
+        }
+    }
+
+    // ==================== REAL-TIME NOTIFICATIONS ====================
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(notificationId)
+        }
+    }
+
+    fun markAllNotificationsRead(notificationIds: List<String>) {
+        if (notificationIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.markAllNotificationsRead(notificationIds)
+                .onSuccess { showMessage("All notifications marked as read.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not mark notifications as read") }
+        }
+    }
+
+    fun deleteNotification(notificationId: String) {
+        viewModelScope.launch {
+            repository.deleteNotification(notificationId)
+                .onSuccess { showMessage("Notification removed.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not delete notification") }
         }
     }
 }

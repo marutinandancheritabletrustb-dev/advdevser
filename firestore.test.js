@@ -140,6 +140,7 @@ test("Unauthenticated users are denied across all collections", async () => {
   await assertFails(unauthDb.collection("complaints").where("reporterId", "==", CLIENT_UID).get());
   await assertFails(unauthDb.collection("audit_logs").get());
   await assertFails(unauthDb.collection("consents").get());
+  await assertFails(unauthDb.collection("notifications").get());
   await assertFails(unauthDb.collection("platform_config").doc("compliance").get());
 });
 
@@ -1272,6 +1273,163 @@ test("India legal compliance enforces DPDP consent ledger, BSA s.132 privilege i
     })
   );
 });
+
+// ==================== 10. REAL-TIME NOTIFICATIONS & CLIENT-FIRST / AGENT DIGITAL AGREEMENT SIGNING ====================
+
+test("Real-time notifications enforce recipient/admin isolation and digital agreements support Client-first, Agent, and Advocate-first signing", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+    // Enquiry where Client signs FIRST (legacy short description + optional fields unset)
+    await db.collection("enquiries").doc("enq_sign_client_first").set(
+      makeEnquiryPayload({ description: "Short brief" })
+    );
+    // Enquiry coordinated by an Agent
+    await db.collection("enquiries").doc("enq_sign_agent").set(
+      makeEnquiryPayload({
+        clientId: CLIENT_UID,
+        agentId: AGENT_UID,
+        agentName: "Gujarat Legal Desk",
+        participantUids: [CLIENT_UID, AGENT_UID, ADVOCATE_UID],
+      })
+    );
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const agentDb = testEnv.authenticatedContext(AGENT_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // --- A) Real-time /notifications/{notificationId} ---
+  const now = pastDate(5000);
+  const paymentDemandNotif = {
+    recipientId: CLIENT_UID,
+    recipientRole: "CLIENT",
+    senderId: ADVOCATE_UID,
+    senderName: "Adv. Meera Desai",
+    category: "PAYMENT",
+    title: "Payment Demand: ₹11800",
+    body: "Adv. Meera Desai requested ₹11800 (Invoice INV-2026-901) for Bail Petition drafting.",
+    enquiryId: "enq_sign_client_first",
+    paymentId: "pay_901",
+    read: false,
+    createdAt: now,
+  };
+
+  // Advocate sends payment demand notification to Client -> SUCCEEDS
+  await assertSucceeds(advDb.collection("notifications").doc("ntf_pay_1").set(paymentDemandNotif));
+
+  // Forged senderId != auth.uid or pre-marked read: true on create -> DENIED
+  await assertFails(
+    advDb.collection("notifications").doc("ntf_forged").set({
+      ...paymentDemandNotif,
+      senderId: CLIENT_UID,
+    })
+  );
+  await assertFails(
+    advDb.collection("notifications").doc("ntf_preread").set({
+      ...paymentDemandNotif,
+      read: true,
+    })
+  );
+
+  // Client can read/list own notifications, mark as read, and delete
+  await assertSucceeds(clientDb.collection("notifications").where("recipientId", "==", CLIENT_UID).get());
+  await assertSucceeds(clientDb.collection("notifications").doc("ntf_pay_1").get());
+  await assertSucceeds(
+    clientDb.collection("notifications").doc("ntf_pay_1").update({
+      read: true,
+      readAt: pastDate(3000),
+    })
+  );
+
+  // Outsider cannot read, list, update, or delete Client's notifications
+  await assertFails(otherDb.collection("notifications").doc("ntf_pay_1").get());
+  await assertFails(
+    otherDb.collection("notifications").doc("ntf_pay_1").update({ read: true, readAt: pastDate(2500) })
+  );
+  await assertFails(otherDb.collection("notifications").doc("ntf_pay_1").delete());
+
+  // Client deletes own notification -> SUCCEEDS
+  await assertSucceeds(clientDb.collection("notifications").doc("ntf_pay_1").delete());
+
+  // Admin Broadcast notifications: any signed-in user can create for ADMIN_BROADCAST, ONLY Admin can read/update
+  await assertSucceeds(
+    clientDb.collection("notifications").doc("ntf_admin_1").set({
+      recipientId: "ADMIN_BROADCAST",
+      recipientRole: "ADMIN",
+      senderId: CLIENT_UID,
+      senderName: "Aarav Patel",
+      category: "PAYMENT",
+      title: "Payment Dispute Escalated",
+      body: "Client escalated payment INV-2026-901 for Super Admin arbitration.",
+      paymentId: "pay_901",
+      read: false,
+      createdAt: pastDate(2000),
+    })
+  );
+  await assertFails(clientDb.collection("notifications").doc("ntf_admin_1").get());
+  await assertFails(
+    otherDb.collection("notifications").where("recipientId", "==", "ADMIN_BROADCAST").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("notifications").where("recipientId", "==", "ADMIN_BROADCAST").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("ntf_admin_1").update({
+      read: true,
+      readAt: pastDate(1500),
+    })
+  );
+
+  // --- B) Client-First Digital Agreement Signing & Advocate Counter-Sign ---
+  // Client signs FIRST with agreementTerms, maxRevisions, agreementHash, clientSignedAt -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_sign_client_first").update({
+      agreementStatus: "CLIENT_SIGNED",
+      agreementTerms: "DIGITAL LEGAL ENGAGEMENT AGREEMENT (IT Act 2000) — Scope & Milestones",
+      agreementHash: "1".repeat(64),
+      maxRevisions: 2,
+      clientSignedAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  // Client STILL cannot forge advocateSignedAt
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_sign_client_first").update({
+      agreementStatus: "DUAL_SIGNED",
+      advocateSignedAt: pastDate(1600),
+      updatedAt: pastDate(1600),
+    })
+  );
+  // Advocate counter-signs -> DUAL_SIGNED SUCCEEDS
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_sign_client_first").update({
+      agreementStatus: "DUAL_SIGNED",
+      agreementTerms: "DIGITAL LEGAL ENGAGEMENT AGREEMENT (IT Act 2000) — Scope & Milestones",
+      agreementHash: "2".repeat(64),
+      maxRevisions: 2,
+      advocateSignedAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // --- C) Agent Signing on Behalf of Client ---
+  await assertSucceeds(
+    agentDb.collection("enquiries").doc("enq_sign_agent").update({
+      agreementStatus: "CLIENT_SIGNED",
+      agreementTerms: "Agent-coordinated legal engagement terms",
+      agreementHash: "3".repeat(64),
+      maxRevisions: 1,
+      clientSignedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
 
 
 

@@ -1,13 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +35,14 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkHistory
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -76,14 +83,17 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
+import com.example.core.AppNotificationHelper
 import com.example.core.AppPreferences
 import com.example.core.LocalAppStrings
 import com.example.core.PreferencesManager
 import com.example.core.SecurityEngine
 import com.example.core.stringsForLanguage
 import com.example.data.AdvocateProfile
+import com.example.data.AppNotification
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
+import com.example.data.NotificationCategory
 import com.example.data.UserRole
 import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.LocationPickerDialog
@@ -106,6 +116,7 @@ import com.example.ui.screens.LanguageSelectionScreen
 import com.example.ui.screens.LegalComplianceCenterScreen
 import com.example.ui.screens.MatterWorkspaceScreen
 import com.example.ui.screens.MessagesListScreen
+import com.example.ui.screens.NotificationsCenterScreen
 import com.example.ui.screens.PendingManualRegistration
 import com.example.ui.screens.PinAuthModal
 import com.example.ui.screens.PinDialogPurpose
@@ -115,6 +126,8 @@ import com.example.ui.screens.SecurityCenterScreen
 import com.example.ui.screens.SplashLoadingScreen
 import com.example.ui.screens.SubmitLegalEnquiryScreen
 import com.example.ui.screens.SuperAdminConsoleScreen
+import com.example.ui.screens.UserManualAndFlowScreen
+import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.EscrowEmerald
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.HireAdvocateTheme
@@ -164,6 +177,8 @@ private sealed interface ActiveSubScreen {
     data object EditAdvocateProfile : ActiveSubScreen
     data class LegalCenter(val initialDocId: String? = null) : ActiveSubScreen
     data object GrievanceCenter : ActiveSubScreen
+    data object Notifications : ActiveSubScreen
+    data object UserManual : ActiveSubScreen
 }
 
 private data class PendingPaymentPinAction(
@@ -254,6 +269,7 @@ fun HireAdvocateRootApp() {
             var pendingManualRegistration by remember { mutableStateOf<PendingManualRegistration?>(null) }
             var showPreAuthLegalCenter by remember { mutableStateOf(false) }
             var preAuthLegalDocId by remember { mutableStateOf<String?>(null) }
+            var showPreAuthUserManual by remember { mutableStateOf(false) }
 
             LaunchedEffect(currentUser) {
                 if (currentUser != null) {
@@ -371,6 +387,13 @@ fun HireAdvocateRootApp() {
                     )
                 }
 
+                activeUser == null && showPreAuthUserManual -> {
+                    UserManualAndFlowScreen(
+                        initialLanguage = preferences.languageCode,
+                        onBack = { showPreAuthUserManual = false }
+                    )
+                }
+
                 activeUser == null -> {
                     AuthScreen(
                         selectedLanguage = preferences.languageCode,
@@ -384,6 +407,7 @@ fun HireAdvocateRootApp() {
                             preAuthLegalDocId = docId
                             showPreAuthLegalCenter = true
                         },
+                        onOpenUserManual = { showPreAuthUserManual = true },
                         onAuthSuccess = { user ->
                             manualSignedInUser = user
                             autoSignInChecked = true
@@ -465,6 +489,7 @@ private fun AuthenticatedHireAdvocateShell(
     val allReviewsState by vm.allReviewsState.collectAsStateWithLifecycle()
     val myConsentsState by vm.myConsentsState.collectAsStateWithLifecycle()
     val myComplaintsState by vm.myComplaintsState.collectAsStateWithLifecycle()
+    val myNotificationsState by vm.myNotificationsState.collectAsStateWithLifecycle()
 
     val allReviews = (allReviewsState as? UiState.Success)?.data.orEmpty()
     val reviewsByAdvocate = remember(allReviews) { allReviews.groupBy { it.advocateId } }
@@ -483,6 +508,75 @@ private fun AuthenticatedHireAdvocateShell(
     val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
     val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
+    val adminNotificationsState by vm.adminNotificationsState.collectAsStateWithLifecycle()
+
+    val myNotifications = (myNotificationsState as? UiState.Success)?.data.orEmpty()
+    val userUnreadCount = remember(myNotifications) { myNotifications.count { !it.read } }
+    val adminNotifications = (adminNotificationsState as? UiState.Success)?.data.orEmpty()
+    val adminUnreadCount = remember(adminNotifications) { adminNotifications.count { !it.read } }
+
+    // Android 13+ (API 33+) runtime notification permission + native status-bar alert engine
+    var hasNotificationPermission by remember {
+        mutableStateOf(AppNotificationHelper.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || AppNotificationHelper.hasNotificationPermission(context)
+        if (granted) {
+            AppNotificationHelper.ensureChannels(context)
+            vm.showMessage("Device notification alerts enabled.")
+        } else {
+            vm.showMessage("In-app notifications stay active. Enable system alerts anytime in Notifications Center.")
+        }
+    }
+    val requestSystemNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            AppNotificationHelper.ensureChannels(context)
+            hasNotificationPermission = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        AppNotificationHelper.ensureChannels(context)
+    }
+
+    // Deliver native Android status-bar notification whenever a brand-new unread notification arrives in real time
+    val seenUserNotifIds = remember(user.uid) { mutableSetOf<String>() }
+    var initializedUserNotifs by remember(user.uid) { mutableStateOf(false) }
+    LaunchedEffect(myNotificationsState) {
+        if (myNotificationsState is UiState.Success) {
+            val list = (myNotificationsState as UiState.Success<List<AppNotification>>).data
+            if (!initializedUserNotifs) {
+                seenUserNotifIds.addAll(list.map { it.id })
+                initializedUserNotifs = true
+            } else {
+                list.filter { !it.read && it.id !in seenUserNotifIds }.forEach { item ->
+                    seenUserNotifIds.add(item.id)
+                    AppNotificationHelper.showSystemNotification(context, item)
+                }
+            }
+        }
+    }
+
+    val seenAdminNotifIds = remember(user.uid) { mutableSetOf<String>() }
+    var initializedAdminNotifs by remember(user.uid) { mutableStateOf(false) }
+    LaunchedEffect(adminNotificationsState, isAdmin) {
+        if (isAdmin && adminNotificationsState is UiState.Success) {
+            val list = (adminNotificationsState as UiState.Success<List<AppNotification>>).data
+            if (!initializedAdminNotifs) {
+                seenAdminNotifIds.addAll(list.map { it.id })
+                initializedAdminNotifs = true
+            } else {
+                list.filter { !it.read && it.id !in seenAdminNotifIds }.forEach { item ->
+                    seenAdminNotifIds.add(item.id)
+                    AppNotificationHelper.showSystemNotification(context, item)
+                }
+            }
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val isSubmittingRegistration by vm.isSubmittingRegistration.collectAsStateWithLifecycle()
@@ -491,6 +585,8 @@ private fun AuthenticatedHireAdvocateShell(
     var showLocationPicker by remember { mutableStateOf(false) }
     var postAuthRegistrationRole by remember { mutableStateOf<UserRole?>(null) }
     var showAdminLegalCenter by remember { mutableStateOf(false) }
+    var showAdminNotifications by remember { mutableStateOf(false) }
+    var showAdminUserManual by remember { mutableStateOf(false) }
 
     // Vault Lock & Payment Confirmation PIN gate states
     var sessionUnlocked by remember { mutableStateOf(false) }
@@ -559,40 +655,71 @@ private fun AuthenticatedHireAdvocateShell(
                 }
             )
         } else if (adminModeActive && isAdmin) {
-            // 1. Super Admin Console Full-Screen Mode (or Admin Legal Policies export view)
-            if (showAdminLegalCenter) {
-                LegalComplianceCenterScreen(
-                    isAuthenticated = true,
-                    consentsState = myConsentsState,
-                    onRecordConsent = { vm.recordDpdpConsent(it) },
-                    onWithdrawConsent = { id, scope -> vm.withdrawDpdpConsent(id, scope) },
-                    onShowMessage = { vm.showMessage(it) },
-                    onBack = { showAdminLegalCenter = false }
-                )
-            } else {
-                SuperAdminConsoleScreen(
-                    adminEmail = vm.currentUserEmail,
-                    usersState = adminUsersState,
-                    advocatesState = adminAdvocatesState,
-                    enquiriesState = adminEnquiriesState,
-                    paymentsState = adminPaymentsState,
-                    complaintsState = adminComplaintsState,
-                    auditLogsState = adminAuditLogsState,
-                    complianceConfig = complianceConfig,
-                    onToggleUserStatus = { vm.adminToggleUserStatus(it) },
-                    onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
-                    onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
-                    onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
-                    onUpdateComplaint = { id, st, note, actionTaken, officer ->
-                        vm.adminUpdateComplaint(id, st, note, actionTaken, officer)
-                    },
-                    onSaveCompliance = { vm.adminSaveCompliance(it) },
-                    onOpenLegalCenter = { showAdminLegalCenter = true },
-                    onExitAdminConsole = {
-                        showAdminLegalCenter = false
-                        vm.setAdminMode(false)
-                    }
-                )
+            // 1. Super Admin Console Full-Screen Mode (with Admin Notifications, User Manual & Legal Policies overlays)
+            when {
+                showAdminNotifications -> {
+                    NotificationsCenterScreen(
+                        notificationsState = adminNotificationsState,
+                        title = "Super Admin Alerts",
+                        subtitle = "New registrations, Bar verifications, payment disputes, escrow & grievances",
+                        hasSystemPermission = hasNotificationPermission,
+                        onRequestSystemPermission = requestSystemNotifications,
+                        onMarkRead = { vm.markNotificationRead(it) },
+                        onMarkAllRead = { vm.markAllNotificationsRead(it) },
+                        onDeleteNotification = { vm.deleteNotification(it) },
+                        onOpenNotificationTarget = { showAdminNotifications = false },
+                        onBack = { showAdminNotifications = false }
+                    )
+                }
+
+                showAdminUserManual -> {
+                    UserManualAndFlowScreen(
+                        initialLanguage = preferences.languageCode,
+                        onBack = { showAdminUserManual = false }
+                    )
+                }
+
+                showAdminLegalCenter -> {
+                    LegalComplianceCenterScreen(
+                        isAuthenticated = true,
+                        consentsState = myConsentsState,
+                        onRecordConsent = { vm.recordDpdpConsent(it) },
+                        onWithdrawConsent = { id, scope -> vm.withdrawDpdpConsent(id, scope) },
+                        onShowMessage = { vm.showMessage(it) },
+                        onBack = { showAdminLegalCenter = false }
+                    )
+                }
+
+                else -> {
+                    SuperAdminConsoleScreen(
+                        adminEmail = vm.currentUserEmail,
+                        usersState = adminUsersState,
+                        advocatesState = adminAdvocatesState,
+                        enquiriesState = adminEnquiriesState,
+                        paymentsState = adminPaymentsState,
+                        complaintsState = adminComplaintsState,
+                        auditLogsState = adminAuditLogsState,
+                        complianceConfig = complianceConfig,
+                        onToggleUserStatus = { vm.adminToggleUserStatus(it) },
+                        onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
+                        onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
+                        onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
+                        onUpdateComplaint = { id, st, note, actionTaken, officer ->
+                            vm.adminUpdateComplaint(id, st, note, actionTaken, officer)
+                        },
+                        onSaveCompliance = { vm.adminSaveCompliance(it) },
+                        onOpenLegalCenter = { showAdminLegalCenter = true },
+                        adminUnreadCount = adminUnreadCount,
+                        onOpenAdminNotifications = { showAdminNotifications = true },
+                        onOpenUserManual = { showAdminUserManual = true },
+                        onExitAdminConsole = {
+                            showAdminLegalCenter = false
+                            showAdminNotifications = false
+                            showAdminUserManual = false
+                            vm.setAdminMode(false)
+                        }
+                    )
+                }
             }
         } else {
             // 2. Profile Loading / Role Selection / Suspended Gate
@@ -993,6 +1120,70 @@ private fun AuthenticatedHireAdvocateShell(
                                 )
                             }
 
+                            is ActiveSubScreen.Notifications -> {
+                                NotificationsCenterScreen(
+                                    notificationsState = myNotificationsState,
+                                    title = "Notifications Center",
+                                    subtitle = "Real-time updates for payments, cases, agreements & account",
+                                    hasSystemPermission = hasNotificationPermission,
+                                    onRequestSystemPermission = requestSystemNotifications,
+                                    onMarkRead = { vm.markNotificationRead(it) },
+                                    onMarkAllRead = { vm.markAllNotificationsRead(it) },
+                                    onDeleteNotification = { vm.deleteNotification(it) },
+                                    onOpenNotificationTarget = { notif ->
+                                        val allEnqs = (myEnquiriesState as? UiState.Success)?.data.orEmpty()
+                                        val matchedEnq = notif.enquiryId?.let { id -> allEnqs.firstOrNull { it.id == id } }
+                                        when (NotificationCategory.fromWire(notif.category)) {
+                                            NotificationCategory.PAYMENT -> {
+                                                subScreen = ActiveSubScreen.Payments
+                                            }
+                                            NotificationCategory.CHAT -> {
+                                                if (matchedEnq != null) {
+                                                    vm.openChatForEnquiry(matchedEnq.id)
+                                                    subScreen = ActiveSubScreen.Chat(matchedEnq)
+                                                } else {
+                                                    subScreen = ActiveSubScreen.None
+                                                    activeTab = MainTab.MESSAGES
+                                                }
+                                            }
+                                            NotificationCategory.MILESTONE,
+                                            NotificationCategory.AGREEMENT,
+                                            NotificationCategory.DOCUMENT,
+                                            NotificationCategory.ENQUIRY -> {
+                                                if (matchedEnq != null) {
+                                                    openMatterWorkspace(matchedEnq)
+                                                } else {
+                                                    subScreen = ActiveSubScreen.None
+                                                    activeTab = if (profile.role == UserRole.CLIENT.wireValue) MainTab.WORK else MainTab.HOME
+                                                }
+                                            }
+                                            NotificationCategory.GRIEVANCE -> {
+                                                subScreen = ActiveSubScreen.GrievanceCenter
+                                            }
+                                            NotificationCategory.VERIFICATION -> {
+                                                if (profile.role == UserRole.ADVOCATE.wireValue) {
+                                                    subScreen = ActiveSubScreen.EditAdvocateProfile
+                                                } else {
+                                                    subScreen = ActiveSubScreen.None
+                                                }
+                                            }
+                                            NotificationCategory.ACCOUNT -> {
+                                                subScreen = ActiveSubScreen.None
+                                                activeTab = MainTab.PROFILE
+                                            }
+                                        }
+                                    },
+                                    onBack = { subScreen = ActiveSubScreen.None }
+                                )
+                            }
+
+                            is ActiveSubScreen.UserManual -> {
+                                UserManualAndFlowScreen(
+                                    initialLanguage = preferences.languageCode,
+                                    onBack = { subScreen = ActiveSubScreen.None }
+                                )
+                            }
+
                             ActiveSubScreen.None -> {
                                 // 4. Primary Role-Based Workspace Shell
                                 val role = UserRole.fromWire(profile.role)
@@ -1050,6 +1241,29 @@ private fun AuthenticatedHireAdvocateShell(
                         },
                         actions = {
                             IconButton(
+                                onClick = { subScreen = ActiveSubScreen.Notifications },
+                                modifier = Modifier.testTag("topbar_notifications_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (userUnreadCount > 0) {
+                                            Badge(
+                                                containerColor = ErrorCrimson,
+                                                contentColor = Color.White
+                                            ) {
+                                                Text(if (userUnreadCount > 99) "99+" else userUnreadCount.toString())
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Notifications,
+                                        contentDescription = "Open Notifications Center ($userUnreadCount unread)",
+                                        tint = if (userUnreadCount > 0) ErrorCrimson else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(
                                 onClick = { subScreen = ActiveSubScreen.SecurityCenter },
                                 modifier = Modifier.testTag("topbar_security_button")
                             ) {
@@ -1074,16 +1288,29 @@ private fun AuthenticatedHireAdvocateShell(
                                     onClick = { vm.setAdminMode(true) },
                                     modifier = Modifier.testTag("topbar_admin_button")
                                 ) {
-                                    Surface(
-                                        color = NavyPrimary,
-                                        shape = MaterialTheme.shapes.small
+                                    BadgedBox(
+                                        badge = {
+                                            if (adminUnreadCount > 0) {
+                                                Badge(
+                                                    containerColor = ErrorCrimson,
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
+                                                }
+                                            }
+                                        }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AdminPanelSettings,
-                                            contentDescription = "Open Super Admin Console",
-                                            tint = GoldAccent,
-                                            modifier = Modifier.padding(6.dp).size(20.dp)
-                                        )
+                                        Surface(
+                                            color = NavyPrimary,
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AdminPanelSettings,
+                                                contentDescription = "Open Super Admin Console ($adminUnreadCount alerts)",
+                                                tint = GoldAccent,
+                                                modifier = Modifier.padding(6.dp).size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1264,6 +1491,9 @@ private fun AuthenticatedHireAdvocateShell(
                             onOpenSecurityCenter = { subScreen = ActiveSubScreen.SecurityCenter },
                             onOpenLegalCenter = { subScreen = ActiveSubScreen.LegalCenter() },
                             onOpenGrievanceCenter = { subScreen = ActiveSubScreen.GrievanceCenter },
+                            unreadNotificationsCount = userUnreadCount,
+                            onOpenNotifications = { subScreen = ActiveSubScreen.Notifications },
+                            onOpenUserManual = { subScreen = ActiveSubScreen.UserManual },
                             onOpenAdminConsole = { vm.setAdminMode(true) },
                             onFilePlatformComplaint = { cat, desc ->
                                 vm.submitComplaint("platform", "Hire Advocate Support", cat, desc)

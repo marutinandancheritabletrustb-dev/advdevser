@@ -125,6 +125,137 @@ class HireAdvocateRepository(
         }
     }
 
+    // ==================== REAL-TIME ROLE-BASED NOTIFICATIONS (/notifications) ====================
+
+    fun observeMyNotifications(userId: String): Flow<List<AppNotification>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user notifications stream." }
+        val path = "notifications"
+        emitAll(
+            db.collection("notifications")
+                .whereEqualTo("recipientId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAdminNotifications(): Flow<List<AppNotification>> = flow {
+        val uid = requireUserId()
+        val path = "notifications"
+        emitAll(
+            db.collection("notifications")
+                .whereEqualTo("recipientId", ADMIN_NOTIFICATION_RECIPIENT)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun sendNotification(
+        recipientId: String,
+        recipientRole: String,
+        category: NotificationCategory,
+        title: String,
+        body: String,
+        senderNameOverride: String? = null,
+        enquiryId: String? = null,
+        paymentId: String? = null,
+        complaintId: String? = null
+    ) {
+        val cleanRecipient = recipientId.trim()
+        if (cleanRecipient.isBlank()) return
+        runCatching {
+            val senderUid = auth.currentUser?.uid ?: return@runCatching
+            // Avoid notifying self for direct user alerts (still allow ADMIN_BROADCAST)
+            if (cleanRecipient == senderUid && cleanRecipient != ADMIN_NOTIFICATION_RECIPIENT) return@runCatching
+            val safeRole = if (recipientRole in listOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN")) recipientRole else "CLIENT"
+            val senderDisplay = senderNameOverride?.trim()?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: currentUserEmail().substringBefore("@").ifBlank { "Hire Advocate" }
+            val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val payload = sanitizeMap(
+                mapOf(
+                    "recipientId" to cleanRecipient.take(128),
+                    "recipientRole" to safeRole,
+                    "senderId" to senderUid,
+                    "senderName" to senderDisplay.take(120),
+                    "category" to category.wireValue,
+                    "title" to title.trim().ifBlank { "Account Update" }.take(160),
+                    "body" to body.trim().ifBlank { "There is a new update in your account." }.take(600),
+                    "enquiryId" to enquiryId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "paymentId" to paymentId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "complaintId" to complaintId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("notifications").document(notifId).set(payload).await()
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String): Result<Unit> {
+        val path = "notifications/$notificationId"
+        return try {
+            requireUserId()
+            db.collection("notifications").document(notificationId).update(
+                mapOf(
+                    "read" to true,
+                    "readAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: List<String>): Result<Unit> {
+        if (notificationIds.isEmpty()) return Result.success(Unit)
+        return try {
+            requireUserId()
+            notificationIds.chunked(25).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.update(
+                        db.collection("notifications").document(id),
+                        mapOf("read" to true, "readAt" to FieldValue.serverTimestamp())
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "notifications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val path = "notifications/$notificationId"
+        return try {
+            requireUserId()
+            db.collection("notifications").document(notificationId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // ==================== USER PROFILE ====================
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
@@ -195,6 +326,14 @@ class HireAdvocateRepository(
                 category = "AUTH",
                 targetId = uid,
                 details = "Registered as ${role.wireValue} ($cleanName)"
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.ACCOUNT,
+                title = "New ${role.wireValue} Registered",
+                body = "$cleanName (${email.trim()}) registered as ${role.wireValue}${city?.let { " in $it" } ?: ""}.",
+                senderNameOverride = cleanName
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -532,6 +671,16 @@ class HireAdvocateRepository(
                 targetId = advocateId,
                 details = "Saved advocate profile for ${profile.fullName} (${profile.enrollmentNumber})"
             )
+            if (!isAdminAction) {
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.VERIFICATION,
+                    title = if (isExisting) "Advocate Profile Updated" else "New Advocate Verification Needed",
+                    body = "${profile.fullName} (Bar Reg: ${profile.enrollmentNumber}, ${profile.city}) submitted professional details for verification.",
+                    senderNameOverride = profile.fullName
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -608,6 +757,13 @@ class HireAdvocateRepository(
                 category = "VERIFICATION",
                 targetId = advocateId,
                 details = "Uploaded $docType ($fileName) for Bar enrollment check"
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.VERIFICATION,
+                title = "Bar Verification Document Uploaded",
+                body = "Advocate uploaded $title ($docType — $fileName) for Bar Council enrollment review."
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -698,6 +854,24 @@ class HireAdvocateRepository(
                 targetId = enquiryId,
                 details = "Submitted $practiceArea enquiry to ${advocate.fullName}"
             )
+            sendNotification(
+                recipientId = advocate.id,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.ENQUIRY,
+                title = "New Legal Enquiry: ${subject.trim().take(60)}",
+                body = "${clientName.trim()} requested legal consultation in $practiceArea ($district, $state). Tap to review & respond.",
+                senderNameOverride = clientName.trim(),
+                enquiryId = enquiryId
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.ENQUIRY,
+                title = "New Legal Matter Created",
+                body = "${clientName.trim()} submitted '$practiceArea' enquiry to ${advocate.fullName}.",
+                senderNameOverride = clientName.trim(),
+                enquiryId = enquiryId
+            )
             Result.success(enquiryId)
         } catch (e: CancellationException) {
             throw e
@@ -731,6 +905,37 @@ class HireAdvocateRepository(
                 targetId = enquiryId,
                 details = "Moved enquiry to ${newStatus.label}"
             )
+            runCatching {
+                val snap = db.collection("enquiries").document(enquiryId).get().await()
+                val enqClientId = snap.getString("clientId").orEmpty()
+                val enqAgentId = snap.getString("agentId").orEmpty()
+                val enqAdvName = snap.getString("advocateName").orEmpty().ifBlank { "Your Advocate" }
+                val enqSubject = snap.getString("subject").orEmpty().ifBlank { "Legal Matter" }
+                val feeNote = feeEstimateInr?.takeIf { it > 0L }?.let { " • Estimate: ₹$it" } ?: ""
+                val msgBody = "$enqAdvName moved '$enqSubject' to ${newStatus.label}$feeNote.${responseText?.trim()?.takeIf { it.isNotBlank() }?.let { " Note: ${it.take(120)}" } ?: ""}"
+                if (enqClientId.isNotBlank()) {
+                    sendNotification(
+                        recipientId = enqClientId,
+                        recipientRole = "CLIENT",
+                        category = NotificationCategory.ENQUIRY,
+                        title = "Matter Update: ${newStatus.label}",
+                        body = msgBody,
+                        senderNameOverride = enqAdvName,
+                        enquiryId = enquiryId
+                    )
+                }
+                if (enqAgentId.isNotBlank() && enqAgentId != enqClientId) {
+                    sendNotification(
+                        recipientId = enqAgentId,
+                        recipientRole = "AGENT",
+                        category = NotificationCategory.ENQUIRY,
+                        title = "Coordinated Matter Update: ${newStatus.label}",
+                        body = msgBody,
+                        senderNameOverride = enqAdvName,
+                        enquiryId = enquiryId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -760,6 +965,23 @@ class HireAdvocateRepository(
                 targetId = enquiryId,
                 details = "Client updated enquiry status to ${newStatus.label}"
             )
+            runCatching {
+                val snap = db.collection("enquiries").document(enquiryId).get().await()
+                val enqAdvId = snap.getString("advocateId").orEmpty()
+                val enqClientName = snap.getString("clientName").orEmpty().ifBlank { "Client" }
+                val enqSubject = snap.getString("subject").orEmpty().ifBlank { "Legal Matter" }
+                if (enqAdvId.isNotBlank()) {
+                    sendNotification(
+                        recipientId = enqAdvId,
+                        recipientRole = "ADVOCATE",
+                        category = NotificationCategory.ENQUIRY,
+                        title = "Client Updated Matter: ${newStatus.label}",
+                        body = "$enqClientName updated '$enqSubject' to ${newStatus.label}.",
+                        senderNameOverride = enqClientName,
+                        enquiryId = enquiryId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -858,6 +1080,22 @@ class HireAdvocateRepository(
             db.collection("enquiries").document(enquiry.id)
                 .collection("messages").document(msgId)
                 .set(payload).await()
+            enquiry.participantUids.filter { it != uid }.forEach { targetUid ->
+                val targetRole = when (targetUid) {
+                    enquiry.advocateId -> "ADVOCATE"
+                    enquiry.agentId -> "AGENT"
+                    else -> "CLIENT"
+                }
+                sendNotification(
+                    recipientId = targetUid,
+                    recipientRole = targetRole,
+                    category = NotificationCategory.CHAT,
+                    title = "New Message from ${senderName.trim().ifBlank { "Participant" }}",
+                    body = "${enquiry.subject}: ${cleanBody.take(140)}",
+                    senderNameOverride = senderName.trim(),
+                    enquiryId = enquiry.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -950,6 +1188,22 @@ class HireAdvocateRepository(
                 targetId = docId,
                 details = "Uploaded ${category.label} '${safeTitle}' (${attachment.fileName}) to case ${enquiry.id}"
             )
+            enquiry.participantUids.filter { it != uid }.forEach { targetUid ->
+                val targetRole = when (targetUid) {
+                    enquiry.advocateId -> "ADVOCATE"
+                    enquiry.agentId -> "AGENT"
+                    else -> "CLIENT"
+                }
+                sendNotification(
+                    recipientId = targetUid,
+                    recipientRole = targetRole,
+                    category = NotificationCategory.DOCUMENT,
+                    title = "New Case Document: $safeTitle",
+                    body = "${uploaderName.trim()} uploaded ${category.label} (${attachment.fileName}) in '${enquiry.subject}'.",
+                    senderNameOverride = uploaderName.trim(),
+                    enquiryId = enquiry.id
+                )
+            }
             Result.success(docId)
         } catch (e: CancellationException) {
             throw e
@@ -1047,6 +1301,15 @@ class HireAdvocateRepository(
                 targetId = reviewId,
                 details = "Submitted $safeRating★ review for ${enquiry.advocateName} on completed matter ${enquiry.id}"
             )
+            sendNotification(
+                recipientId = enquiry.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.ENQUIRY,
+                title = "Client Feedback Received ($safeRating★)",
+                body = "${clientName.trim()} submitted feedback on '${enquiry.subject}'.",
+                senderNameOverride = clientName.trim(),
+                enquiryId = enquiry.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1137,6 +1400,26 @@ class HireAdvocateRepository(
                 targetId = milestoneId,
                 details = "Proposed milestone '$title' (₹$amountInr, max $safeRevisions revisions) on ${enquiry.id}"
             )
+            sendNotification(
+                recipientId = enquiry.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.MILESTONE,
+                title = "New Milestone Proposed: ₹$amountInr",
+                body = "${enquiry.advocateName} proposed Milestone #$safeOrder '${title.trim()}' (₹$amountInr) for '${enquiry.subject}'. Review & fund Escrow when ready.",
+                senderNameOverride = enquiry.advocateName,
+                enquiryId = enquiry.id
+            )
+            enquiry.agentId?.takeIf { it.isNotBlank() && it != enquiry.clientId }?.let { agId ->
+                sendNotification(
+                    recipientId = agId,
+                    recipientRole = "AGENT",
+                    category = NotificationCategory.MILESTONE,
+                    title = "Milestone Proposed: ₹$amountInr",
+                    body = "${enquiry.advocateName} proposed '${title.trim()}' (₹$amountInr) for '${enquiry.subject}'.",
+                    senderNameOverride = enquiry.advocateName,
+                    enquiryId = enquiry.id
+                )
+            }
             Result.success(milestoneId)
         } catch (e: CancellationException) {
             throw e
@@ -1194,6 +1477,40 @@ class HireAdvocateRepository(
                 targetId = milestoneId,
                 details = "Advocate updated milestone to ${nextStatus.label}: ${deliverableNote?.take(120) ?: "Work update"}"
             )
+            runCatching {
+                val snap = db.collection("enquiries").document(enquiryId).get().await()
+                val enqClientId = snap.getString("clientId").orEmpty()
+                val enqAgentId = snap.getString("agentId").orEmpty()
+                val enqAdvName = snap.getString("advocateName").orEmpty().ifBlank { "Advocate" }
+                val enqSubject = snap.getString("subject").orEmpty().ifBlank { "Legal Matter" }
+                val bodyMsg = if (nextStatus == MilestoneStatus.DELIVERED) {
+                    "$enqAdvName submitted a milestone deliverable for '$enqSubject'. Review and approve to release Escrow."
+                } else {
+                    "$enqAdvName updated milestone status to ${nextStatus.label} for '$enqSubject'."
+                }
+                if (enqClientId.isNotBlank()) {
+                    sendNotification(
+                        recipientId = enqClientId,
+                        recipientRole = "CLIENT",
+                        category = NotificationCategory.MILESTONE,
+                        title = if (nextStatus == MilestoneStatus.DELIVERED) "Deliverable Ready for Review" else "Milestone: ${nextStatus.label}",
+                        body = bodyMsg,
+                        senderNameOverride = enqAdvName,
+                        enquiryId = enquiryId
+                    )
+                }
+                if (enqAgentId.isNotBlank() && enqAgentId != enqClientId) {
+                    sendNotification(
+                        recipientId = enqAgentId,
+                        recipientRole = "AGENT",
+                        category = NotificationCategory.MILESTONE,
+                        title = "Milestone: ${nextStatus.label}",
+                        body = bodyMsg,
+                        senderNameOverride = enqAdvName,
+                        enquiryId = enquiryId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1233,6 +1550,14 @@ class HireAdvocateRepository(
                 severity = "WARNING",
                 targetId = milestone.id,
                 details = "Client requested revision #$nextRev/${milestone.maxRevisions}: ${revisionFeedback.take(140)}"
+            )
+            sendNotification(
+                recipientId = milestone.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.MILESTONE,
+                title = "Revision Requested (#$nextRev/${milestone.maxRevisions})",
+                body = "Client requested changes on '${milestone.title}': ${revisionFeedback.trim().take(160)}",
+                enquiryId = enquiryId
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1286,6 +1611,10 @@ class HireAdvocateRepository(
                     updates["status"] = EnquiryStatus.DISCUSSION.wireValue
                 }
             } else {
+                if (enquiry.agreementTerms.isNullOrBlank()) {
+                    updates["agreementTerms"] = safeTerms
+                    updates["maxRevisions"] = maxRevisions.coerceIn(0, 10)
+                }
                 updates["clientSignedAt"] = FieldValue.serverTimestamp()
                 if (nextStatus == AgreementStatus.DUAL_SIGNED) {
                     updates["status"] = EnquiryStatus.CONFIRMED.wireValue
@@ -1300,6 +1629,35 @@ class HireAdvocateRepository(
                 targetId = enquiry.id,
                 details = "Digital engagement agreement signed by ${if (isAdvocateSigner) "Advocate" else "Client"} ($uid). Seal: ${SecurityEngine.shortHash(contractHash)}"
             )
+            if (isAdvocateSigner) {
+                sendNotification(
+                    recipientId = enquiry.clientId,
+                    recipientRole = "CLIENT",
+                    category = NotificationCategory.AGREEMENT,
+                    title = if (nextStatus == AgreementStatus.DUAL_SIGNED) "Agreement Dual-Signed & Sealed!" else "Advocate Signed Digital Agreement",
+                    body = if (nextStatus == AgreementStatus.DUAL_SIGNED) {
+                        "${enquiry.advocateName} counter-signed the Engagement Agreement for '${enquiry.subject}' (SHA-256 sealed)."
+                    } else {
+                        "${enquiry.advocateName} signed the Digital Engagement Agreement for '${enquiry.subject}'. Please review and counter-sign."
+                    },
+                    senderNameOverride = enquiry.advocateName,
+                    enquiryId = enquiry.id
+                )
+            } else {
+                sendNotification(
+                    recipientId = enquiry.advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.AGREEMENT,
+                    title = if (nextStatus == AgreementStatus.DUAL_SIGNED) "Agreement Dual-Signed & Sealed!" else "Client Signed Digital Agreement",
+                    body = if (nextStatus == AgreementStatus.DUAL_SIGNED) {
+                        "${enquiry.clientName} counter-signed the Engagement Agreement for '${enquiry.subject}'. Matter is now Confirmed!"
+                    } else {
+                        "${enquiry.clientName} signed the Digital Engagement Agreement for '${enquiry.subject}'. Tap to review and counter-sign."
+                    },
+                    senderNameOverride = enquiry.clientName,
+                    enquiryId = enquiry.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1373,6 +1731,39 @@ class HireAdvocateRepository(
                 category = "PAYMENT",
                 targetId = paymentId,
                 details = "Created $invNum (Base ₹${gst.baseAmountInr} + GST ₹${gst.gstAmountInr} = ₹${gst.totalAmountInr}, Sandbox). Hash ${SecurityEngine.shortHash(initialHash)}"
+            )
+            // Payment Demand Notification to Client (+ Agent if present) & Super Admin
+            sendNotification(
+                recipientId = enquiry.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.PAYMENT,
+                title = "Payment Requested: ₹${gst.totalAmountInr} ($invNum)",
+                body = "${enquiry.advocateName} raised invoice $invNum for '${enquiry.subject}' — ${description.trim().take(120)} (Total ₹${gst.totalAmountInr}). Tap to fund Sandbox Escrow.",
+                senderNameOverride = enquiry.advocateName,
+                enquiryId = enquiry.id,
+                paymentId = paymentId
+            )
+            enquiry.agentId?.takeIf { it.isNotBlank() && it != enquiry.clientId }?.let { agId ->
+                sendNotification(
+                    recipientId = agId,
+                    recipientRole = "AGENT",
+                    category = NotificationCategory.PAYMENT,
+                    title = "Invoice Raised: ₹${gst.totalAmountInr} ($invNum)",
+                    body = "${enquiry.advocateName} requested ₹${gst.totalAmountInr} for '${enquiry.subject}'.",
+                    senderNameOverride = enquiry.advocateName,
+                    enquiryId = enquiry.id,
+                    paymentId = paymentId
+                )
+            }
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "New Invoice Created: $invNum (₹${gst.totalAmountInr})",
+                body = "${enquiry.advocateName} billed ${enquiry.clientName} ₹${gst.totalAmountInr} for '${enquiry.subject}'.",
+                senderNameOverride = enquiry.advocateName,
+                enquiryId = enquiry.id,
+                paymentId = paymentId
             )
             Result.success(paymentId)
         } catch (e: CancellationException) {
@@ -1455,6 +1846,26 @@ class HireAdvocateRepository(
                 targetId = paymentId,
                 details = "Client funded Sandbox Escrow $invNum (₹${gst.totalAmountInr}) via ${paymentMethod.label} for '${milestone.title}'. Seal ${SecurityEngine.shortHash(hash)}"
             )
+            sendNotification(
+                recipientId = enquiry.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Escrow Funded: ₹${gst.totalAmountInr} Locked!",
+                body = "${enquiry.clientName} funded Sandbox Escrow ($invNum) for Milestone '${milestone.title}' in '${enquiry.subject}'. You may now begin work.",
+                senderNameOverride = enquiry.clientName,
+                enquiryId = enquiry.id,
+                paymentId = paymentId
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Escrow Vault Funded: ₹${gst.totalAmountInr}",
+                body = "${enquiry.clientName} locked ₹${gst.totalAmountInr} ($invNum) for ${enquiry.advocateName} ('${milestone.title}').",
+                senderNameOverride = enquiry.clientName,
+                enquiryId = enquiry.id,
+                paymentId = paymentId
+            )
             Result.success(paymentId)
         } catch (e: CancellationException) {
             throw e
@@ -1516,6 +1927,26 @@ class HireAdvocateRepository(
                 targetId = payment.id,
                 details = "Client locked ₹${payment.effectiveTotalInr} in Sandbox Escrow via ${paymentMethod.label} ($sandboxRef). Seal ${SecurityEngine.shortHash(nextHash)}"
             )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Invoice Funded in Escrow: ₹${payment.effectiveTotalInr}",
+                body = "${payment.clientName} funded ${payment.invoiceNumber} (₹${payment.effectiveTotalInr}) into Sandbox Escrow Vault via ${paymentMethod.label}.",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Invoice Escrow Funded: ${payment.invoiceNumber}",
+                body = "${payment.clientName} locked ₹${payment.effectiveTotalInr} for ${payment.advocateName}.",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1568,6 +1999,26 @@ class HireAdvocateRepository(
                 category = "PAYMENT",
                 targetId = payment.id,
                 details = "Client released ₹${payment.effectiveTotalInr} from Escrow Vault to ${payment.advocateName}. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Escrow Released: ₹${payment.effectiveTotalInr} Credited!",
+                body = "${payment.clientName} approved the work and released ₹${payment.effectiveTotalInr} for ${payment.invoiceNumber}.",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Escrow Released: ${payment.invoiceNumber} (₹${payment.effectiveTotalInr})",
+                body = "${payment.clientName} released ₹${payment.effectiveTotalInr} to ${payment.advocateName}.",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1638,6 +2089,26 @@ class HireAdvocateRepository(
                 severity = "WARNING",
                 targetId = payment.id,
                 details = "Advocate issued $creditNote refund of ₹$refundAmountInr to ${payment.clientName}: ${refundReason.take(120)}. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            sendNotification(
+                recipientId = payment.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.PAYMENT,
+                title = "Refund Issued: ₹$refundAmountInr ($creditNote)",
+                body = "${payment.advocateName} issued a ${nextStatus.label.lowercase()} of ₹$refundAmountInr for ${payment.invoiceNumber}. Reason: ${refundReason.trim().take(120)}",
+                senderNameOverride = payment.advocateName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Advocate Refund Issued: $creditNote (₹$refundAmountInr)",
+                body = "${payment.advocateName} refunded ₹$refundAmountInr to ${payment.clientName} on ${payment.invoiceNumber}.",
+                senderNameOverride = payment.advocateName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1710,6 +2181,28 @@ class HireAdvocateRepository(
                 targetId = payment.id,
                 details = "${issueNote?.take(160) ?: "Client updated payment status to ${newStatus.label}"}. Seal ${SecurityEngine.shortHash(nextHash)}"
             )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Payment ${newStatus.label}: ${payment.invoiceNumber}",
+                body = "${payment.clientName} marked ${payment.invoiceNumber} (₹${payment.effectiveTotalInr}) as ${newStatus.label}.${issueNote?.trim()?.takeIf { it.isNotBlank() }?.let { " Note: ${it.take(120)}" } ?: ""}",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            if (newStatus == PaymentStatus.DISPUTED || newStatus == PaymentStatus.REFUND_REQUESTED) {
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.PAYMENT,
+                    title = "Escrow Dispute / Refund Requested: ${payment.invoiceNumber}",
+                    body = "${payment.clientName} flagged ${payment.invoiceNumber} (₹${payment.effectiveTotalInr}) as ${newStatus.label} for arbitration.",
+                    senderNameOverride = payment.clientName,
+                    enquiryId = payment.enquiryId,
+                    paymentId = payment.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1752,6 +2245,16 @@ class HireAdvocateRepository(
                 severity = "INFO",
                 targetId = payment.id,
                 details = "Advocate acknowledged payment receipt (${paymentReference ?: "Direct receipt"}). Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            sendNotification(
+                recipientId = payment.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.PAYMENT,
+                title = "Payment Acknowledged: ${payment.invoiceNumber}",
+                body = "${payment.advocateName} confirmed receipt of ₹${payment.effectiveTotalInr} for ${payment.invoiceNumber}.",
+                senderNameOverride = payment.advocateName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1824,6 +2327,15 @@ class HireAdvocateRepository(
                 severity = if (category in listOf("FRAUD_SUSPICIOUS", "SOLICITATION_BCI", "DATA_PRIVACY_SECURITY")) "HIGH" else "WARNING",
                 targetId = complaintId,
                 details = "Ticket $complaintId (${resolvedTrack.label} / $category) filed regarding $targetName"
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.GRIEVANCE,
+                title = "New Statutory Grievance: #$complaintId",
+                body = "$reporterName ($reporterRole) filed ${resolvedTrack.label} ($category) regarding $targetName. SLA Ack: ${resolvedTrack.ackSla}.",
+                senderNameOverride = reporterName,
+                complaintId = complaintId
             )
             Result.success(complaintId)
         } catch (e: CancellationException) {
@@ -1952,6 +2464,18 @@ class HireAdvocateRepository(
                 targetId = targetUserId,
                 details = "Super Admin set account status of $userName to $newStatus"
             )
+            sendNotification(
+                recipientId = targetUserId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.ACCOUNT,
+                title = "Account Status Updated: $newStatus",
+                body = if (newStatus == "SUSPENDED") {
+                    "Your Hire Advocate account has been temporarily suspended by Platform Administration. Contact the Grievance Officer for review."
+                } else {
+                    "Your Hire Advocate account is now ACTIVE and restored."
+                },
+                senderNameOverride = "Hire Advocate Admin"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1985,6 +2509,14 @@ class HireAdvocateRepository(
                 severity = if (newStatus == VerificationStatus.REJECTED) "WARNING" else "INFO",
                 targetId = advocateId,
                 details = "Super Admin marked $advocateName as ${newStatus.label}: ${note.take(180)}"
+            )
+            sendNotification(
+                recipientId = advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.VERIFICATION,
+                title = "Bar Council Verification: ${newStatus.label}",
+                body = "Your Advocate credentials status is now ${newStatus.label}.${note.trim().takeIf { it.isNotBlank() }?.let { " Note: ${it.take(160)}" } ?: ""}",
+                senderNameOverride = "Hire Advocate Verification Desk"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2065,6 +2597,29 @@ class HireAdvocateRepository(
                 targetId = payment.id,
                 details = "Admin arbitrated ${payment.invoiceNumber} -> ${newStatus.label} (Refund ₹$finalRefund): ${resolutionNote.take(140)}. Seal ${SecurityEngine.shortHash(nextHash)}"
             )
+            val arbBody = "Dispute on ${payment.invoiceNumber} resolved as ${newStatus.label}" +
+                (if (finalRefund > 0L) " (Refund ₹$finalRefund)" else "") +
+                ". Note: ${resolutionNote.trim().take(160)}"
+            sendNotification(
+                recipientId = payment.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.PAYMENT,
+                title = "Payment Dispute Arbitrated: ${newStatus.label}",
+                body = arbBody,
+                senderNameOverride = "Super Admin Arbitration",
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Payment Dispute Arbitrated: ${newStatus.label}",
+                body = arbBody,
+                senderNameOverride = "Super Admin Arbitration",
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2105,6 +2660,21 @@ class HireAdvocateRepository(
                 targetId = complaintId,
                 details = "Grievance Officer updated $complaintId -> ${newStatus.label}: ${(actionTaken ?: adminNote).take(180)}"
             )
+            runCatching {
+                val snap = db.collection("complaints").document(complaintId).get().await()
+                val reporterId = snap.getString("reporterId").orEmpty()
+                if (reporterId.isNotBlank()) {
+                    sendNotification(
+                        recipientId = reporterId,
+                        recipientRole = "CLIENT",
+                        category = NotificationCategory.GRIEVANCE,
+                        title = "Grievance #$complaintId: ${newStatus.label}",
+                        body = "Grievance Officer updated your ticket: ${(actionTaken ?: adminNote).take(180)}",
+                        senderNameOverride = assignedOfficer ?: GRIEVANCE_OFFICER_NAME,
+                        complaintId = complaintId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

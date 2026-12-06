@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Policy
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -130,6 +134,9 @@ fun SuperAdminConsoleScreen(
     onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit,
     onSaveCompliance: (PlatformComplianceConfig) -> Unit,
     onOpenLegalCenter: () -> Unit = {},
+    adminUnreadCount: Int = 0,
+    onOpenAdminNotifications: () -> Unit = {},
+    onOpenUserManual: () -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
@@ -193,6 +200,39 @@ fun SuperAdminConsoleScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenAdminNotifications,
+                        modifier = Modifier.testTag("admin_topbar_notifications_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (adminUnreadCount > 0) {
+                                    Badge(
+                                        containerColor = ErrorCrimson,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = "Open Super Admin Notifications ($adminUnreadCount unread)",
+                                tint = if (adminUnreadCount > 0) GoldAccent else Color.White
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenUserManual,
+                        modifier = Modifier.testTag("admin_topbar_manual_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoStories,
+                            contentDescription = "Open Trilingual User Manual & App Flow",
+                            tint = Color.White
+                        )
+                    }
                     TextButton(
                         onClick = onExitAdminConsole,
                         modifier = Modifier.testTag("exit_admin_console_button")

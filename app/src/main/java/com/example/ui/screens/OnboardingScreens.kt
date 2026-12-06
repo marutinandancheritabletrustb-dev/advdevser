@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Gavel
@@ -223,6 +224,7 @@ fun AuthScreen(
     onChangeLanguage: (String) -> Unit,
     onOpenManualRegister: (UserRole) -> Unit,
     onOpenLegalCenter: (initialDocId: String?) -> Unit = {},
+    onOpenUserManual: () -> Unit = {},
     onAuthSuccess: (FirebaseUser) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -429,6 +431,22 @@ fun AuthScreen(
                 ) {
                     Text("All 12 Policies", style = MaterialTheme.typography.labelMedium)
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenUserManual,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .testTag("auth_open_user_manual_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoStories,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("User Manual, App Flow & Payment Guide (EN / हिन्दी / ગુજરાતી)")
             }
 
             Spacer(modifier = Modifier.height(6.dp))
