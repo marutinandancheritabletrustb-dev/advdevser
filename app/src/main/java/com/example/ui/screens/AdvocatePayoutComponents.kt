@@ -57,11 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateWalletSummary
 import com.example.data.PAYOUT_CLEARING_DAYS
@@ -1002,7 +1005,24 @@ fun PayoutReceiptDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) { Text("Close") }
+            val ctx = LocalContext.current
+            Button(
+                onClick = {
+                    ProDocumentPrintEngine.printPayoutAdvice(
+                        context = ctx,
+                        withdrawal = withdrawal
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                modifier = Modifier.testTag("payout_receipt_print_pdf_button")
+            ) {
+                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Print / Save PDF")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

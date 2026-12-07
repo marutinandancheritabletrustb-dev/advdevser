@@ -525,6 +525,7 @@ fun AdvocateProfileFormScreen(
 
     var fullName by remember(existing) { mutableStateOf(existing?.fullName ?: if (defaultName.startsWith("Adv.")) defaultName else "Adv. $defaultName") }
     var photoUrl by remember(existing) { mutableStateOf(existing?.photoUrl) }
+    var chamberLogoUrl by remember(existing) { mutableStateOf(existing?.chamberLogoUrl) }
     var enrollmentNumber by remember(existing) { mutableStateOf(existing?.enrollmentNumber ?: "G/") }
     var enrollmentDate by remember(existing) { mutableStateOf(existing?.enrollmentDate ?: "2018-08-15") }
     var stateBarCouncil by remember(existing) { mutableStateOf(existing?.stateBarCouncil ?: "Bar Council of Gujarat") }
@@ -550,6 +551,16 @@ fun AdvocateProfileFormScreen(
             scope.launch {
                 DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
                     .onSuccess { encoded -> photoUrl = encoded }
+                    .onFailure { err -> gpsStatus = err.localizedMessage }
+            }
+        }
+    }
+
+    val chamberLogoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
+                    .onSuccess { encoded -> chamberLogoUrl = encoded }
                     .onFailure { err -> gpsStatus = err.localizedMessage }
             }
         }
@@ -632,6 +643,53 @@ fun AdvocateProfileFormScreen(
                 Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(if (photoUrl.isNullOrBlank()) "Upload Portrait Photo" else "Change Portrait Photo")
+            }
+        }
+
+        // Official Chamber / Law Firm Logo for Agreements & Receipts
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                UserAvatar(
+                    name = "CL",
+                    photoUrl = chamberLogoUrl,
+                    sizeDp = 50,
+                    showGoldRing = !chamberLogoUrl.isNullOrBlank()
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Chamber Logo (For Agreements & Receipts)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (chamberLogoUrl.isNullOrBlank()) "Optional official chamber emblem shown on printed Engagement Agreements." else "Chamber logo ready for formal Engagement Agreements.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                chamberLogoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.testTag("advocate_form_chamber_logo_button")
+                        ) {
+                            Text(if (chamberLogoUrl.isNullOrBlank()) "Upload Logo" else "Change Logo")
+                        }
+                        if (!chamberLogoUrl.isNullOrBlank()) {
+                            TextButton(onClick = { chamberLogoUrl = null }) {
+                                Text("Remove")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -758,6 +816,7 @@ fun AdvocateProfileFormScreen(
                         AdvocateProfile(
                             fullName = fullName.trim(),
                             photoUrl = photoUrl,
+                            chamberLogoUrl = chamberLogoUrl,
                             enrollmentNumber = enrollmentNumber.trim(),
                             enrollmentDate = enrollmentDate.trim(),
                             stateBarCouncil = stateBarCouncil.trim(),

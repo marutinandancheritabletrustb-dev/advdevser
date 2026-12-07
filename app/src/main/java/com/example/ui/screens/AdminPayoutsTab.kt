@@ -47,9 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.ProDocumentPrintEngine
 import com.example.data.PAYOUT_CLEARING_MILLIS
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
@@ -584,6 +587,7 @@ private fun AdminWithdrawalCard(
                 )
             }
 
+            val cardCtx = LocalContext.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -594,18 +598,34 @@ private fun AdminWithdrawalCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(
-                        Icons.Filled.Verified,
-                        contentDescription = null,
-                        tint = if (hashValid) IntegrityTeal else ErrorCrimson,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (hashValid) "SHA-256 Sealed" else "Hash Alert",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (hashValid) IntegrityTeal else ErrorCrimson
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(
+                            Icons.Filled.Verified,
+                            contentDescription = null,
+                            tint = if (hashValid) IntegrityTeal else ErrorCrimson,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (hashValid) "SHA-256" else "Alert",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hashValid) IntegrityTeal else ErrorCrimson
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            ProDocumentPrintEngine.printPayoutAdvice(
+                                context = cardCtx,
+                                withdrawal = withdrawal
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("admin_wd_print_${withdrawal.id}")
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = "Print Payout Voucher", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print PDF", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
 

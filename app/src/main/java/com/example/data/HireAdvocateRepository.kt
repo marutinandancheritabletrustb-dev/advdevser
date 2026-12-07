@@ -589,10 +589,12 @@ class HireAdvocateRepository(
             val docExists = isExisting || db.collection("advocates").document(advocateId).get().await().exists()
             val resolvedPhotoUrl = profile.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
                 ?: if (!isAdminAction) auth.currentUser?.photoUrl?.toString()?.take(140000) else null
+            val resolvedChamberLogo = profile.chamberLogoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
             if (docExists) {
                 val updates = LinkedHashMap<String, Any>()
                 updates["fullName"] = profile.fullName.trim().take(120)
                 resolvedPhotoUrl?.let { updates["photoUrl"] = it }
+                resolvedChamberLogo?.let { updates["chamberLogoUrl"] = it }
                 updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)
                 updates["enrollmentDate"] = safeEnrollmentDate
                 updates["stateBarCouncil"] = safeBarCouncil
@@ -631,6 +633,7 @@ class HireAdvocateRepository(
                         "userId" to ownerUid,
                         "fullName" to profile.fullName.trim().take(120),
                         "photoUrl" to resolvedPhotoUrl,
+                        "chamberLogoUrl" to resolvedChamberLogo,
                         "enrollmentNumber" to profile.enrollmentNumber.trim().take(60),
                         "enrollmentDate" to safeEnrollmentDate,
                         "stateBarCouncil" to safeBarCouncil,
@@ -1573,14 +1576,16 @@ class HireAdvocateRepository(
         isAdvocateSigner: Boolean,
         termsText: String,
         totalFeeInr: Long,
-        maxRevisions: Int
+        maxRevisions: Int,
+        includeAdvocateLogo: Boolean? = null,
+        agreementLogoUrl: String? = null
     ): Result<Unit> {
         val path = "enquiries/${enquiry.id}"
         return try {
             val uid = requireUserId()
             val safeTerms = termsText.trim().ifBlank {
                 "Standard BCI Rule 36 Compliant Engagement Agreement for ${enquiry.subject}. Milestones are held in Sandbox Escrow Vault and released upon deliverable review."
-            }.take(2500)
+            }.take(5000)
             val currentAgreement = AgreementStatus.fromWire(enquiry.agreementStatus)
             val nextStatus = when {
                 isAdvocateSigner && (currentAgreement == AgreementStatus.CLIENT_SIGNED || currentAgreement == AgreementStatus.DUAL_SIGNED) ->
@@ -1604,6 +1609,10 @@ class HireAdvocateRepository(
             if (isAdvocateSigner) {
                 updates["agreementTerms"] = safeTerms
                 updates["maxRevisions"] = maxRevisions.coerceIn(0, 10)
+                includeAdvocateLogo?.let { updates["includeAdvocateLogo"] = it }
+                agreementLogoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)?.let {
+                    updates["agreementLogoUrl"] = it
+                }
                 updates["advocateSignedAt"] = FieldValue.serverTimestamp()
                 if (nextStatus == AgreementStatus.DUAL_SIGNED) {
                     updates["status"] = EnquiryStatus.CONFIRMED.wireValue
@@ -3239,6 +3248,660 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== ADVOCATE CHAMBER LOGO & AGREEMENT BRANDING ====================
+
+    suspend fun updateAdvocateChamberLogo(logoDataUri: String?): Result<Unit> {
+        val uid = requireUserId()
+        val path = "advocates/$uid"
+        return try {
+            val cleanLogo = logoDataUri?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+            val updates = HashMap<String, Any>()
+            updates["chamberLogoUrl"] = cleanLogo ?: FieldValue.delete()
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("advocates").document(uid).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = if (cleanLogo != null) "ADVOCATE_CHAMBER_LOGO_UPDATED" else "ADVOCATE_CHAMBER_LOGO_REMOVED",
+                category = "PROFILE",
+                targetId = uid,
+                details = if (cleanLogo != null) "Advocate updated official chamber logo for legal agreements." else "Advocate removed chamber logo."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEnquiryAgreementLogo(
+        enquiryId: String,
+        logoDataUri: String?,
+        includeLogo: Boolean
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val cleanLogo = logoDataUri?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+            val updates = HashMap<String, Any>()
+            updates["includeAdvocateLogo"] = includeLogo
+            if (cleanLogo != null) {
+                updates["agreementLogoUrl"] = cleanLogo
+            } else if (!includeLogo) {
+                updates["agreementLogoUrl"] = FieldValue.delete()
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== SUPER ADMIN FULL CRUD DATA MANAGEMENT ====================
+
+    suspend fun adminInsertUser(
+        displayName: String,
+        email: String,
+        phone: String?,
+        role: String,
+        accountStatus: String,
+        city: String?,
+        district: String?,
+        state: String?
+    ): Result<String> {
+        val userId = "usr_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "users/$userId"
+        return try {
+            requireUserId()
+            val cleanName = displayName.trim()
+            val cleanEmail = email.trim().lowercase()
+            require(cleanName.length in 1..100) { "Full name is required (1-100 chars)." }
+            require(cleanEmail.length in 3..150 && cleanEmail.contains("@")) { "Valid email address is required." }
+            val safeRole = role.uppercase().takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT") } ?: "CLIENT"
+            val safeStatus = accountStatus.uppercase().takeIf { it in listOf("ACTIVE", "SUSPENDED") } ?: "ACTIVE"
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "userId" to userId,
+                    "displayName" to cleanName.take(100),
+                    "email" to cleanEmail.take(150),
+                    "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                    "role" to safeRole,
+                    "accountStatus" to safeStatus,
+                    "preferredLanguage" to "EN",
+                    "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "consentAccepted" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("users").document(userId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_INSERT_USER",
+                category = "USER",
+                targetId = userId,
+                details = "Super Admin inserted user '$cleanName' ($cleanEmail, $safeRole, $safeStatus)."
+            )
+            Result.success(userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateUser(
+        user: UserProfile,
+        displayName: String,
+        phone: String?,
+        role: String,
+        accountStatus: String,
+        city: String?,
+        district: String?,
+        state: String?
+    ): Result<Unit> {
+        val targetId = user.id.ifBlank { user.userId }
+        val path = "users/$targetId"
+        return try {
+            val uid = requireUserId()
+            val cleanName = displayName.trim()
+            require(cleanName.length in 1..100) { "Full name is required." }
+            val safeRole = role.uppercase().takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT") } ?: user.role
+            val safeStatus = accountStatus.uppercase().takeIf { it in listOf("ACTIVE", "SUSPENDED") } ?: user.accountStatus
+            if (targetId == uid && safeStatus == "SUSPENDED") {
+                return Result.failure(IllegalArgumentException("You cannot deactivate your own active Super Admin account."))
+            }
+            val updates = LinkedHashMap<String, Any>()
+            updates["displayName"] = cleanName.take(100)
+            updates["role"] = safeRole
+            updates["accountStatus"] = safeStatus
+            phone?.trim()?.takeIf { it.isNotBlank() }?.let { updates["phone"] = it.take(25) }
+            city?.trim()?.takeIf { it.isNotBlank() }?.let { updates["city"] = it.take(80) }
+            district?.trim()?.takeIf { it.isNotBlank() }?.let { updates["district"] = it.take(80) }
+            state?.trim()?.takeIf { it.isNotBlank() }?.let { updates["state"] = it.take(80) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("users").document(targetId).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_UPDATE_USER",
+                category = "USER",
+                targetId = targetId,
+                details = "Super Admin updated user '$cleanName' ($safeRole, $safeStatus)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteUser(targetUserId: String, displayName: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            val uid = requireUserId()
+            if (targetUserId == uid) {
+                return Result.failure(IllegalArgumentException("You cannot delete your own currently signed-in Super Admin account."))
+            }
+            db.collection("users").document(targetUserId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_USER",
+                category = "USER",
+                severity = "WARNING",
+                targetId = targetUserId,
+                details = "Super Admin deleted user record '$displayName' ($targetUserId)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteAdvocate(advocateId: String, fullName: String): Result<Unit> {
+        val path = "advocates/$advocateId"
+        return try {
+            requireUserId()
+            val vDocs = db.collection("advocates").document(advocateId)
+                .collection("verification_docs").get().await()
+            deleteDocumentRefsInChunks(vDocs.documents.map { it.reference })
+            db.collection("advocates").document(advocateId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_ADVOCATE",
+                category = "VERIFICATION",
+                severity = "WARNING",
+                targetId = advocateId,
+                details = "Super Admin deleted Advocate profile '$fullName' ($advocateId) and ${vDocs.size()} verification docs."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminInsertEnquiry(
+        client: UserProfile,
+        advocate: AdvocateProfile,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String?,
+        conflictParty: String?,
+        feeEstimateInr: Long?
+    ): Result<String> {
+        val enquiryId = "enq_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val cleanSubj = subject.trim()
+            val cleanDesc = description.trim()
+            require(cleanSubj.length >= 3) { "Matter subject must be at least 3 characters." }
+            require(cleanDesc.isNotEmpty()) { "Matter description is required." }
+            val clientUid = client.id.ifBlank { client.userId }
+            val advUid = advocate.id.ifBlank { advocate.userId }
+            val participants = listOf(clientUid, advUid).distinct()
+            val payload = sanitizeMap(
+                mapOf(
+                    "clientId" to clientUid,
+                    "clientName" to client.displayName.ifBlank { "Client" }.take(120),
+                    "clientPhotoUrl" to client.photoUrl?.take(140000),
+                    "advocateId" to advUid,
+                    "advocateName" to advocate.fullName.ifBlank { "Advocate" }.take(120),
+                    "advocatePhotoUrl" to advocate.photoUrl?.take(140000),
+                    "subject" to cleanSubj.take(180),
+                    "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                    "description" to cleanDesc.take(2500),
+                    "state" to state.trim().ifBlank { advocate.state.ifBlank { "Gujarat" } }.take(80),
+                    "district" to district.trim().ifBlank { advocate.district.ifBlank { "Surat" } }.take(80),
+                    "courtName" to courtName?.trim()?.takeIf { it.isNotBlank() }?.take(150),
+                    "conflictParty" to conflictParty?.trim()?.takeIf { it.isNotBlank() }?.take(200),
+                    "preferredChannel" to "IN_APP_CHAT",
+                    "status" to EnquiryStatus.SUBMITTED.wireValue,
+                    "feeEstimateInr" to feeEstimateInr?.coerceIn(0L, 50000000L),
+                    "agreementStatus" to AgreementStatus.DRAFT.wireValue,
+                    "consentDeclared" to true,
+                    "participantUids" to participants,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("enquiries").document(enquiryId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_INSERT_ENQUIRY",
+                category = "ENQUIRY",
+                targetId = enquiryId,
+                details = "Super Admin created matter '$cleanSubj' (${client.displayName} -> ${advocate.fullName})."
+            )
+            Result.success(enquiryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateEnquiry(
+        enquiry: LegalEnquiry,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String?,
+        status: EnquiryStatus,
+        milestoneSummary: String?,
+        feeEstimateInr: Long?,
+        advocateResponse: String?
+    ): Result<Unit> {
+        val path = "enquiries/${enquiry.id}"
+        return try {
+            requireUserId()
+            require(subject.trim().length >= 3) { "Subject must be at least 3 characters." }
+            require(description.trim().isNotEmpty()) { "Description is required." }
+            val updates = LinkedHashMap<String, Any>()
+            updates["subject"] = subject.trim().take(180)
+            updates["practiceArea"] = practiceArea.trim().ifBlank { enquiry.practiceArea }.take(80)
+            updates["description"] = description.trim().take(2500)
+            updates["state"] = state.trim().ifBlank { enquiry.state }.take(80)
+            updates["district"] = district.trim().ifBlank { enquiry.district }.take(80)
+            courtName?.trim()?.takeIf { it.isNotBlank() }?.let { updates["courtName"] = it.take(150) }
+            updates["status"] = status.wireValue
+            milestoneSummary?.trim()?.takeIf { it.isNotBlank() }?.let { updates["milestoneSummary"] = it.take(800) }
+            feeEstimateInr?.let { updates["feeEstimateInr"] = it.coerceIn(0L, 50000000L) }
+            advocateResponse?.trim()?.takeIf { it.isNotBlank() }?.let { updates["advocateResponse"] = it.take(1500) }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("enquiries").document(enquiry.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_UPDATE_ENQUIRY",
+                category = "ENQUIRY",
+                targetId = enquiry.id,
+                details = "Super Admin updated matter '${subject.trim().take(80)}' (Status: ${status.label})."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteEnquiry(enquiryId: String, subject: String): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val milestonesSnap = db.collection("enquiries").document(enquiryId)
+                .collection("milestones").get().await()
+            deleteDocumentRefsInChunks(milestonesSnap.documents.map { it.reference })
+            db.collection("enquiries").document(enquiryId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_ENQUIRY",
+                category = "ENQUIRY",
+                severity = "WARNING",
+                targetId = enquiryId,
+                details = "Super Admin deleted matter '$subject' ($enquiryId) and ${milestonesSnap.size()} milestones."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminInsertPayment(
+        enquiry: LegalEnquiry,
+        baseAmountInr: Long,
+        description: String,
+        applyGst18: Boolean,
+        status: PaymentStatus
+    ): Result<String> {
+        val paymentId = "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payments/$paymentId"
+        return try {
+            val uid = requireUserId()
+            require(baseAmountInr in 1L..50000000L) { "Amount must be between ₹1 and ₹5,00,00,000." }
+            require(description.trim().length >= 3) { "Description must be at least 3 characters." }
+            val gst = SecurityEngine.computeGstBreakdown(baseAmountInr, applyGst18)
+            val invNum = "INV-${(100000..999999).random()}"
+            val initialHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = paymentId,
+                enquiryId = enquiry.id,
+                milestoneId = null,
+                totalAmountInr = gst.totalAmountInr,
+                refundedAmountInr = 0L,
+                status = status.wireValue,
+                actorUid = uid,
+                previousHash = "GENESIS"
+            )
+            val payload = sanitizeMap(
+                mapOf(
+                    "enquiryId" to enquiry.id,
+                    "clientId" to enquiry.clientId,
+                    "clientName" to enquiry.clientName,
+                    "advocateId" to enquiry.advocateId,
+                    "advocateName" to enquiry.advocateName,
+                    "invoiceNumber" to invNum,
+                    "amountInr" to gst.totalAmountInr,
+                    "baseAmountInr" to gst.baseAmountInr,
+                    "gstRatePercent" to gst.gstRatePercent,
+                    "gstAmountInr" to gst.gstAmountInr,
+                    "totalAmountInr" to gst.totalAmountInr,
+                    "refundedAmountInr" to 0L,
+                    "direction" to PaymentDirection.CLIENT_TO_ADVOCATE.wireValue,
+                    "description" to description.trim().take(500),
+                    "status" to status.wireValue,
+                    "sandboxMode" to true,
+                    "ledgerHash" to initialHash,
+                    "previousLedgerHash" to "GENESIS",
+                    "lastActorUid" to uid,
+                    "escrowFundedAt" to if (status in listOf(PaymentStatus.ESCROW_FUNDED, PaymentStatus.RELEASED, PaymentStatus.PAID)) FieldValue.serverTimestamp() else null,
+                    "releasedAt" to if (status == PaymentStatus.RELEASED) FieldValue.serverTimestamp() else null,
+                    "participantUids" to listOf(enquiry.clientId, enquiry.advocateId).distinct(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payments").document(paymentId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_INSERT_PAYMENT",
+                category = "PAYMENT",
+                targetId = paymentId,
+                details = "Super Admin created invoice $invNum (₹${gst.totalAmountInr}, ${status.label}) for ${enquiry.subject}."
+            )
+            Result.success(paymentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdatePayment(
+        payment: PaymentRecord,
+        description: String,
+        baseAmountInr: Long,
+        applyGst18: Boolean,
+        status: PaymentStatus,
+        paymentReference: String?,
+        adminResolutionNote: String?
+    ): Result<Unit> {
+        val path = "payments/${payment.id}"
+        return try {
+            val uid = requireUserId()
+            require(baseAmountInr in 1L..50000000L) { "Amount must be between ₹1 and ₹5,00,00,000." }
+            require(description.trim().length >= 3) { "Description must be at least 3 characters." }
+            val gst = SecurityEngine.computeGstBreakdown(baseAmountInr, applyGst18)
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = gst.totalAmountInr,
+                refundedAmountInr = payment.effectiveRefundedInr.coerceAtMost(gst.totalAmountInr),
+                status = status.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            val updates = LinkedHashMap<String, Any>()
+            updates["description"] = description.trim().take(500)
+            updates["amountInr"] = gst.totalAmountInr
+            updates["baseAmountInr"] = gst.baseAmountInr
+            updates["gstRatePercent"] = gst.gstRatePercent
+            updates["gstAmountInr"] = gst.gstAmountInr
+            updates["totalAmountInr"] = gst.totalAmountInr
+            updates["status"] = status.wireValue
+            paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
+            adminResolutionNote?.trim()?.takeIf { it.isNotBlank() }?.let { updates["adminResolutionNote"] = it.take(600) }
+            if (status == PaymentStatus.RELEASED && payment.releasedAt == null) {
+                updates["releasedAt"] = FieldValue.serverTimestamp()
+            }
+            updates["previousLedgerHash"] = prevHash
+            updates["ledgerHash"] = nextHash
+            updates["lastActorUid"] = uid
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("payments").document(payment.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_UPDATE_PAYMENT",
+                category = "PAYMENT",
+                targetId = payment.id,
+                details = "Super Admin updated payment ${payment.invoiceNumber} -> ₹${gst.totalAmountInr}, ${status.label}."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePayment(paymentId: String, invoiceNumber: String): Result<Unit> {
+        val path = "payments/$paymentId"
+        return try {
+            requireUserId()
+            db.collection("payments").document(paymentId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_PAYMENT",
+                category = "PAYMENT",
+                severity = "WARNING",
+                targetId = paymentId,
+                details = "Super Admin deleted payment record $invoiceNumber ($paymentId)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteWithdrawal(withdrawalId: String, advocateName: String, amountInr: Long): Result<Unit> {
+        val path = "withdrawals/$withdrawalId"
+        return try {
+            requireUserId()
+            db.collection("withdrawals").document(withdrawalId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_WITHDRAWAL",
+                category = "PAYMENT",
+                severity = "WARNING",
+                targetId = withdrawalId,
+                details = "Super Admin deleted withdrawal record ₹$amountInr for $advocateName ($withdrawalId)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteComplaint(complaintId: String): Result<Unit> {
+        val path = "complaints/$complaintId"
+        return try {
+            requireUserId()
+            db.collection("complaints").document(complaintId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_COMPLAINT",
+                category = "COMPLAINT",
+                severity = "WARNING",
+                targetId = complaintId,
+                details = "Super Admin deleted complaint/grievance ticket $complaintId."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteReview(reviewId: String): Result<Unit> {
+        val path = "reviews/$reviewId"
+        return try {
+            requireUserId()
+            db.collection("reviews").document(reviewId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETE_REVIEW",
+                category = "ENQUIRY",
+                severity = "WARNING",
+                targetId = reviewId,
+                details = "Super Admin deleted advocate review $reviewId."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== SUPER ADMIN DYNAMIC DB TRUNCATE (ALWAYS PRESERVES USERS) ====================
+
+    private suspend fun deleteDocumentRefsInChunks(refs: List<com.google.firebase.firestore.DocumentReference>) {
+        refs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
+        }
+    }
+
+    suspend fun adminFetchTableCounts(): Result<Pair<Int, Map<AdminDatabaseTable, Int>>> {
+        return try {
+            requireUserId()
+            val usersCount = db.collection("users").get().await().size()
+            val counts = LinkedHashMap<AdminDatabaseTable, Int>()
+            AdminDatabaseTable.entries.forEach { table ->
+                val count = try {
+                    db.collection(table.collectionName).get().await().size()
+                } catch (_: Exception) {
+                    0
+                }
+                counts[table] = count
+            }
+            Result.success(usersCount to counts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "admin_table_counts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminTruncateSelectedTables(
+        selectedTables: Set<AdminDatabaseTable>
+    ): Result<Map<AdminDatabaseTable, Int>> {
+        if (selectedTables.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one database table to clear."))
+        }
+        return try {
+            requireUserId()
+            val deletedSummary = LinkedHashMap<AdminDatabaseTable, Int>()
+
+            // Strictly iterate only over AdminDatabaseTable enum values; 'users', 'admins', and 'platform_config' are NEVER touched.
+            for (table in selectedTables) {
+                val snap = db.collection(table.collectionName).get().await()
+                val parentRefs = snap.documents.map { it.reference }
+
+                if (table == AdminDatabaseTable.ADVOCATES) {
+                    for (doc in snap.documents) {
+                        val vSnap = doc.reference.collection("verification_docs").get().await()
+                        if (!vSnap.isEmpty) {
+                            deleteDocumentRefsInChunks(vSnap.documents.map { it.reference })
+                        }
+                    }
+                } else if (table == AdminDatabaseTable.ENQUIRIES) {
+                    for (doc in snap.documents) {
+                        val mSnap = doc.reference.collection("milestones").get().await()
+                        if (!mSnap.isEmpty) {
+                            deleteDocumentRefsInChunks(mSnap.documents.map { it.reference })
+                        }
+                    }
+                }
+
+                if (parentRefs.isNotEmpty()) {
+                    deleteDocumentRefsInChunks(parentRefs)
+                }
+                deletedSummary[table] = parentRefs.size
+            }
+
+            val totalDeleted = deletedSummary.values.sum()
+            val tableSummaryText = deletedSummary.entries.joinToString(", ") { "${it.key.collectionName}=${it.value}" }
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DB_TRUNCATE",
+                category = "SECURITY",
+                severity = "HIGH",
+                targetId = "database",
+                details = "Super Admin truncated ${selectedTables.size} table(s) ($totalDeleted docs removed: $tableSummaryText). Users table preserved intact."
+            )
+            Result.success(deletedSummary)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "admin_truncate")
             Result.failure(e)
         }
     }

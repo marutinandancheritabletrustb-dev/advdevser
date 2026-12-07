@@ -75,7 +75,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
+import com.example.data.AdvocateProfile
 import com.example.data.AdvocateWalletSummary
 import com.example.data.LegalEnquiry
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
@@ -888,13 +892,18 @@ private fun ProPaymentLedgerCard(
                 }
             }
 
-            // Cryptographic Integrity & GST Invoice Row
+            // Cryptographic Integrity & GST Invoice + Print Row
+            val cardContext = LocalContext.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Verified,
                         contentDescription = "Ledger Integrity",
@@ -908,13 +917,30 @@ private fun ProPaymentLedgerCard(
                         color = if (integrityOk) IntegrityTeal else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(
-                    onClick = onViewInvoice,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("GST Invoice")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onViewInvoice,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Invoice")
+                    }
+                    IconButton(
+                        onClick = {
+                            ProDocumentPrintEngine.printPaymentReceipt(
+                                context = cardContext,
+                                payment = payment
+                            )
+                        },
+                        modifier = Modifier.testTag("pay_print_receipt_${payment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Print,
+                            contentDescription = "Print or Save PDF Payment Receipt",
+                            tint = NavyPrimary
+                        )
+                    }
                 }
             }
 
@@ -1332,7 +1358,24 @@ private fun ProGstInvoiceViewerDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) { Text("Close") }
+            val dialogContext = LocalContext.current
+            Button(
+                onClick = {
+                    ProDocumentPrintEngine.printPaymentReceipt(
+                        context = dialogContext,
+                        payment = payment
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                modifier = Modifier.testTag("invoice_dialog_print_pdf_button")
+            ) {
+                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Print / Save PDF")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

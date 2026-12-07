@@ -151,6 +151,7 @@ data class AdvocateProfile(
     val userId: String = "",
     val fullName: String = "",
     val photoUrl: String? = null,
+    val chamberLogoUrl: String? = null,
     val enrollmentNumber: String = "",
     val enrollmentDate: String = "",
     val stateBarCouncil: String = "",
@@ -225,6 +226,8 @@ data class LegalEnquiry(
     val agreementStatus: String? = null,
     val agreementTerms: String? = null,
     val agreementHash: String? = null,
+    val agreementLogoUrl: String? = null,
+    val includeAdvocateLogo: Boolean? = null,
     val maxRevisions: Long? = null,
     val advocateSignedAt: Timestamp? = null,
     val clientSignedAt: Timestamp? = null,
@@ -659,5 +662,23 @@ data class AdvocateWalletSummary(
     val availableToWithdrawInr: Long = 0L,
     val clearingItems: List<ClearingPaymentItem> = emptyList()
 )
+
+enum class AdminDatabaseTable(
+    val collectionName: String,
+    val displayName: String,
+    val description: String
+) {
+    ADVOCATES("advocates", "Advocates & Verification Docs", "Advocate directory profiles and Bar Council verification records"),
+    ENQUIRIES("enquiries", "Legal Enquiries & Milestones", "Client matters, digital agreements, and milestones"),
+    PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST invoices, and credit notes"),
+    PAYOUT_METHODS("payout_methods", "Advocate Bank & UPI Vault", "Saved masked IFSC bank accounts and UPI IDs"),
+    WITHDRAWALS("withdrawals", "Payout Withdrawals & UTRs", "Advocate withdrawal requests and settlement receipts"),
+    COMPLAINTS("complaints", "Complaints & Grievances", "3-track statutory grievance & dispute tickets"),
+    REVIEWS("reviews", "Advocate Reviews", "Post-completion verified client star ratings"),
+    NOTIFICATIONS("notifications", "Notifications Feed", "All client, advocate, agent, and admin alerts"),
+    CONSENTS("consents", "DPDP Consent Ledger", "Recorded user privacy and policy consent logs"),
+    AUDIT_LOGS("audit_logs", "Operational Audit Logs", "Platform security and compliance audit trail")
+}
+
 
 
