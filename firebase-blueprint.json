@@ -249,6 +249,11 @@
         "releasedAt": { "type": "string", "format": "date-time" },
         "refundedAt": { "type": "string", "format": "date-time" },
         "paymentReference": { "type": "string" },
+        "gatewayProvider": { "type": "string", "enum": ["SANDBOX_SIMULATOR", "RAZORPAY", "CASHFREE", "PHONEPE_PG", "STRIPE_INDIA"] },
+        "gatewayOrderId": { "type": "string" },
+        "gatewayTransactionId": { "type": "string" },
+        "gatewaySignature": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
         "issueNote": { "type": "string" },
         "adminResolutionNote": { "type": "string" },
         "clearingReleasedEarly": { "type": "boolean" },
@@ -326,6 +331,9 @@
         "publicRatingsEnabled": { "type": "boolean" },
         "agentCommissionEnabled": { "type": "boolean" },
         "advocatePhotosPublic": { "type": "boolean" },
+        "paymentEnvironment": { "type": "string", "enum": ["SANDBOX_TESTING", "LIVE_PRODUCTION"] },
+        "paymentGatewayProvider": { "type": "string", "enum": ["SANDBOX_SIMULATOR", "RAZORPAY", "CASHFREE", "PHONEPE_PG", "STRIPE_INDIA"] },
+        "requirePaymentPinForAll": { "type": "boolean" },
         "complianceNotice": { "type": "string" },
         "updatedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -417,6 +425,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["advocateId", "advocateName", "payoutMethodId", "methodType", "destinationLabel", "accountHolderName", "amountInr", "platformFeeInr", "netPayoutInr", "status", "sandboxMode", "requestedAt", "updatedAt"]
+    },
+    "BackupScheduleConfig": {
+      "title": "BackupScheduleConfig",
+      "description": "Super Admin automated backup schedule, retention policy, and selected database tables stored at /platform_config/backup_schedule.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "frequency": { "type": "string", "enum": ["MANUAL_ONLY", "EVERY_12_HOURS", "DAILY", "WEEKLY", "MONTHLY"] },
+        "scheduledHour24": { "type": "integer" },
+        "scheduledMinute": { "type": "integer" },
+        "retentionCount": { "type": "integer" },
+        "includedTables": { "type": "array" },
+        "autoBackupBeforeReset": { "type": "boolean" },
+        "autoSaveLocalCopy": { "type": "boolean" },
+        "lastRunAt": { "type": "string", "format": "date-time" },
+        "nextScheduledAtMillis": { "type": "integer" },
+        "lastBackupId": { "type": "string" },
+        "lastStatus": { "type": "string", "enum": ["IDLE", "SUCCESS", "DUE", "FAILED"] },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "frequency", "scheduledHour24", "scheduledMinute", "retentionCount", "includedTables", "autoBackupBeforeReset", "autoSaveLocalCopy", "lastStatus", "updatedBy", "updatedAt"]
+    },
+    "BackupSnapshotRecord": {
+      "title": "BackupSnapshotRecord",
+      "description": "Admin-only database backup snapshot metadata, SHA-256 integrity seal, and optional inline JSON payload for 1-tap cloud restore.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "backupType": { "type": "string", "enum": ["MANUAL", "SCHEDULED_DAILY", "SCHEDULED_RECURRING", "PRE_RESET_SAFETY", "IMPORTED_FILE"] },
+        "storageMode": { "type": "string", "enum": ["CLOUD_SNAPSHOT", "LOCAL_JSON_FILE", "CLOUD_AND_LOCAL"] },
+        "includedTables": { "type": "array" },
+        "totalRecords": { "type": "integer" },
+        "tableCountsSummary": { "type": "string" },
+        "payloadSizeBytes": { "type": "integer" },
+        "checksumSha256": { "type": "string" },
+        "encryptionFormat": { "type": "string", "enum": ["JSON_SHA256_V1", "AES_GCM_PASSPHRASE_V1"] },
+        "payloadJson": { "type": "string" },
+        "localFileName": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "VERIFIED", "RESTORED", "FAILED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "backupType", "storageMode", "includedTables", "totalRecords", "payloadSizeBytes", "checksumSha256", "encryptionFormat", "createdByUid", "createdByEmail", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -470,7 +524,11 @@
     },
     "/platform_config/{configId}": {
       "schema": { "$ref": "#/entities/PlatformComplianceConfig" },
-      "description": "Platform BCI Rule 36 compliance configuration document."
+      "description": "Platform BCI Rule 36 compliance configuration document and Super Admin backup schedule document."
+    },
+    "/backup_snapshots/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupSnapshotRecord" },
+      "description": "Admin-only database backup snapshot registry with SHA-256 verification seals and restore payloads."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRoleDoc" },

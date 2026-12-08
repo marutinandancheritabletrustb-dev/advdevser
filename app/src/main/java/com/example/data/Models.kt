@@ -366,6 +366,11 @@ data class PaymentRecord(
     val releasedAt: Timestamp? = null,
     val refundedAt: Timestamp? = null,
     val paymentReference: String? = null,
+    val gatewayProvider: String? = null,
+    val gatewayOrderId: String? = null,
+    val gatewayTransactionId: String? = null,
+    val gatewaySignature: String? = null,
+    val idempotencyKey: String? = null,
     val issueNote: String? = null,
     val adminResolutionNote: String? = null,
     val clearingReleasedEarly: Boolean? = null,
@@ -488,6 +493,9 @@ data class PlatformComplianceConfig(
     val publicRatingsEnabled: Boolean = false,
     val agentCommissionEnabled: Boolean = false,
     val advocatePhotosPublic: Boolean = false,
+    val paymentEnvironment: String = "SANDBOX_TESTING",
+    val paymentGatewayProvider: String = "SANDBOX_SIMULATOR",
+    val requirePaymentPinForAll: Boolean = true,
     val complianceNotice: String = "Operates strictly as a BCI Rule 36 compliant factual information, milestone collaboration, and sandbox fee tracking platform. No solicitation, advertising, paid ranking, or real money payment processing during testing.",
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -692,6 +700,180 @@ enum class AdminReportType(
     COMPLAINTS_GOVERNANCE("Grievances", "Statutory complaints, categories & SLA redressal tracker"),
     AUDIT_SECURITY("Audit & Security", "Immutable platform security, payment & operational audit trail")
 }
+
+// ==================== PAYMENT GATEWAY READINESS (SANDBOX TESTING NOW -> LIVE READY) ====================
+
+enum class PaymentEnvironment(val wireValue: String, val label: String, val liveChargesEnabled: Boolean) {
+    SANDBOX_TESTING("SANDBOX_TESTING", "Sandbox Testing Mode (₹0 Real Charge)", false),
+    LIVE_PRODUCTION("LIVE_PRODUCTION", "Live Gateway (Locked — Future Integration)", true);
+
+    companion object {
+        fun fromWire(raw: String?): PaymentEnvironment =
+            entries.firstOrNull { it.wireValue == raw } ?: SANDBOX_TESTING
+    }
+}
+
+enum class PaymentGatewayProvider(
+    val wireValue: String,
+    val displayName: String,
+    val subtitle: String,
+    val readyForSandbox: Boolean
+) {
+    SANDBOX_SIMULATOR(
+        wireValue = "SANDBOX_SIMULATOR",
+        displayName = "Hire Advocate Sandbox Vault",
+        subtitle = "Active testing gateway • ₹0 charged • Order, Escrow, Refund & SHA-256 Seal",
+        readyForSandbox = true
+    ),
+    RAZORPAY(
+        wireValue = "RAZORPAY",
+        displayName = "Razorpay Route (Future Ready)",
+        subtitle = "Indian UPI, Cards, NetBanking & Split Escrow — plug server key in production",
+        readyForSandbox = false
+    ),
+    CASHFREE(
+        wireValue = "CASHFREE",
+        displayName = "Cashfree Easy Split (Future Ready)",
+        subtitle = "Automated Escrow Split & Instant IMPS/UPI Advocate Payouts",
+        readyForSandbox = false
+    ),
+    PHONEPE_PG(
+        wireValue = "PHONEPE_PG",
+        displayName = "PhonePe Payment Gateway (Future Ready)",
+        subtitle = "Zero-friction Indian UPI Intent & QR Collect integration slot",
+        readyForSandbox = false
+    ),
+    STRIPE_INDIA(
+        wireValue = "STRIPE_INDIA",
+        displayName = "Stripe India (Future Ready)",
+        subtitle = "Domestic & International Cards for NRI legal clients",
+        readyForSandbox = false
+    );
+
+    companion object {
+        fun fromWire(raw: String?): PaymentGatewayProvider =
+            entries.firstOrNull { it.wireValue == raw } ?: SANDBOX_SIMULATOR
+    }
+}
+
+enum class SandboxCheckoutScenario(val wireValue: String, val label: String, val subtitle: String) {
+    INSTANT_SUCCESS("INSTANT_SUCCESS", "Instant Approved", "Simulates instant bank authorization & escrow lock"),
+    OTP_3DS_SUCCESS("OTP_3DS_SUCCESS", "3DS / OTP Verified", "Simulates OTP challenge + verified bank capture"),
+    BANK_DECLINED("BANK_DECLINED", "Simulate Decline (Test Retry)", "Tests graceful error recovery without charging or mutating escrow");
+
+    companion object {
+        fun fromWire(raw: String?): SandboxCheckoutScenario =
+            entries.firstOrNull { it.wireValue == raw } ?: INSTANT_SUCCESS
+    }
+}
+
+// ==================== ADMIN ENTERPRISE BACKUP & RECOVERY ====================
+
+enum class BackupTableOption(
+    val collectionName: String,
+    val displayName: String,
+    val subtitle: String,
+    val defaultSelected: Boolean = true
+) {
+    USERS("users", "Users & Roles", "Registered clients, advocates, agents & account statuses"),
+    ADVOCATES("advocates", "Advocates & Verification Docs", "Directory profiles, chamber logos & Bar Council verification docs"),
+    ENQUIRIES("enquiries", "Legal Matters & Milestones", "Enquiries, digital agreements & milestone schedules (BSA s.132 chats excluded)"),
+    PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST breakdowns & SHA-256 seals"),
+    PAYOUT_METHODS("payout_methods", "Advocate Bank & UPI Vault", "Masked IFSC bank accounts & UPI payout destinations"),
+    WITHDRAWALS("withdrawals", "Payout Withdrawals & UTRs", "Advocate withdrawal queue & UTR settlement receipts"),
+    COMPLAINTS("complaints", "Complaints & Grievances", "3-track statutory grievance tickets & officer notes"),
+    REVIEWS("reviews", "Advocate Reviews", "Verified post-completion client ratings & comments"),
+    NOTIFICATIONS("notifications", "Notifications Feed", "Role-scoped platform & admin alert records"),
+    CONSENTS("consents", "DPDP Consent Ledger", "Versioned DPDP Act consent & withdrawal history"),
+    AUDIT_LOGS("audit_logs", "Audit & Security Trail", "Operational, payment & compliance audit records"),
+    PLATFORM_CONFIG("platform_config", "Platform & Compliance Config", "BCI Rule 36 toggles & gateway readiness settings");
+
+    companion object {
+        val defaultSelection: Set<BackupTableOption> = entries.filter { it.defaultSelected }.toSet()
+        fun fromCollectionName(name: String): BackupTableOption? =
+            entries.firstOrNull { it.collectionName.equals(name, ignoreCase = true) }
+    }
+}
+
+enum class BackupFrequency(val wireValue: String, val label: String, val intervalMillis: Long) {
+    MANUAL_ONLY("MANUAL_ONLY", "Manual Only", 0L),
+    EVERY_12_HOURS("EVERY_12_HOURS", "Every 12 Hours", 12L * 60L * 60L * 1000L),
+    DAILY("DAILY", "Daily Backup", 24L * 60L * 60L * 1000L),
+    WEEKLY("WEEKLY", "Weekly Backup", 7L * 24L * 60L * 60L * 1000L),
+    MONTHLY("MONTHLY", "Monthly Backup", 30L * 24L * 60L * 60L * 1000L);
+
+    companion object {
+        fun fromWire(raw: String?): BackupFrequency =
+            entries.firstOrNull { it.wireValue == raw } ?: DAILY
+    }
+}
+
+enum class BackupType(val wireValue: String, val label: String) {
+    MANUAL("MANUAL", "Manual Backup"),
+    SCHEDULED_DAILY("SCHEDULED_DAILY", "Daily Auto Backup"),
+    SCHEDULED_RECURRING("SCHEDULED_RECURRING", "Scheduled Backup"),
+    PRE_RESET_SAFETY("PRE_RESET_SAFETY", "Pre-Reset Safety"),
+    IMPORTED_FILE("IMPORTED_FILE", "Imported Archive");
+
+    companion object {
+        fun fromWire(raw: String?): BackupType =
+            entries.firstOrNull { it.wireValue == raw } ?: MANUAL
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BackupScheduleConfig(
+    @DocumentId val id: String = "backup_schedule",
+    val enabled: Boolean = true,
+    val frequency: String = "DAILY",
+    val scheduledHour24: Long = 2L,
+    val scheduledMinute: Long = 0L,
+    val retentionCount: Long = 7L,
+    val includedTables: List<String> = BackupTableOption.entries.map { it.collectionName },
+    val autoBackupBeforeReset: Boolean = true,
+    val autoSaveLocalCopy: Boolean = true,
+    val lastRunAt: Timestamp? = null,
+    val nextScheduledAtMillis: Long = 0L,
+    val lastBackupId: String? = null,
+    val lastStatus: String = "IDLE",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BackupSnapshotRecord(
+    @DocumentId val id: String = "",
+    val label: String = "",
+    val backupType: String = "MANUAL",
+    val storageMode: String = "CLOUD_AND_LOCAL",
+    val includedTables: List<String> = emptyList(),
+    val totalRecords: Long = 0L,
+    val tableCountsSummary: String = "",
+    val payloadSizeBytes: Long = 0L,
+    val checksumSha256: String = "",
+    val encryptionFormat: String = "JSON_SHA256_V1",
+    val payloadJson: String? = null,
+    val localFileName: String? = null,
+    val createdByUid: String = "",
+    val createdByEmail: String = "",
+    val status: String = "COMPLETED",
+    val notes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class LedgerIntegrityAuditResult(
+    val totalPaymentsChecked: Int = 0,
+    val verifiedPayments: Int = 0,
+    val unsealedOrLegacyPayments: Int = 0,
+    val tamperedPayments: Int = 0,
+    val totalWithdrawalsChecked: Int = 0,
+    val verifiedWithdrawals: Int = 0,
+    val flaggedIds: List<String> = emptyList(),
+    val auditedAtMillis: Long = System.currentTimeMillis()
+)
+
 
 
 

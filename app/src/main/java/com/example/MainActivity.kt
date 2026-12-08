@@ -94,6 +94,7 @@ import com.example.data.AppNotification
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
 import com.example.data.NotificationCategory
+import com.example.data.PaymentGatewayProvider
 import com.example.data.UserRole
 import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.LocationPickerDialog
@@ -517,6 +518,17 @@ private fun AuthenticatedHireAdvocateShell(
     val adminDbTableCounts by vm.adminDbTableCounts.collectAsStateWithLifecycle()
     val adminDbCountsLoading by vm.adminDbCountsLoading.collectAsStateWithLifecycle()
     val adminDbTruncating by vm.adminDbTruncating.collectAsStateWithLifecycle()
+    val backupSchedule by vm.backupScheduleState.collectAsStateWithLifecycle()
+    val backupSnapshots by vm.backupSnapshotsState.collectAsStateWithLifecycle()
+    val backupBusy by vm.backupBusy.collectAsStateWithLifecycle()
+    val lastBackupExportJson by vm.lastBackupExportJson.collectAsStateWithLifecycle()
+    val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
+        if (isAdmin && adminModeActive && backupSchedule.enabled) {
+            vm.checkAndRunDueScheduledBackup(context)
+        }
+    }
 
     val myNotifications = (myNotificationsState as? UiState.Success)?.data.orEmpty()
     val userUnreadCount = remember(myNotifications) { myNotifications.count { !it.read } }
@@ -765,7 +777,24 @@ private fun AuthenticatedHireAdvocateShell(
                         adminDbCountsLoading = adminDbCountsLoading,
                         adminDbTruncating = adminDbTruncating,
                         onRefreshAdminTableCounts = { vm.refreshAdminTableCounts() },
-                        onTruncateSelectedTables = { vm.adminTruncateSelectedTables(it) },
+                        onTruncateSelectedTables = { vm.adminTruncateSelectedTables(context, it) },
+                        backupSchedule = backupSchedule,
+                        backupSnapshots = backupSnapshots,
+                        backupBusy = backupBusy,
+                        lastBackupExportJson = lastBackupExportJson,
+                        ledgerAuditResult = ledgerAuditResult,
+                        onRunLedgerIntegrityAudit = { vm.runFullLedgerIntegrityAudit() },
+                        onCreateBackup = { tables, label, type, saveLocal, passphrase, retention, onReady ->
+                            vm.adminCreateBackup(context, tables, label, type, saveLocal, passphrase, retention, onReady)
+                        },
+                        onSaveBackupSchedule = { vm.adminSaveBackupSchedule(it) },
+                        onVerifyBackupSnapshot = { snap, rawJson, pass ->
+                            vm.adminVerifyBackupSnapshot(snap, rawJson, pass)
+                        },
+                        onRestoreBackupJson = { json, pass, tables, snapId ->
+                            vm.adminRestoreFromBackupJson(json, pass, tables, snapId)
+                        },
+                        onDeleteBackupSnapshot = { vm.adminDeleteBackupSnapshot(it) },
                         onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
@@ -1066,8 +1095,8 @@ private fun AuthenticatedHireAdvocateShell(
                                     onCreateInvoice = { enq, baseAmt, desc, applyGst18 ->
                                         vm.createInvoice(enq, baseAmt, desc, applyGst18)
                                     },
-                                    onFundPendingEscrow = { payment, method ->
-                                        vm.fundPendingInvoiceEscrow(payment, method)
+                                    onFundPendingEscrow = { payment, method, scenario, payerHint, idemKey ->
+                                        vm.fundPendingInvoiceEscrow(payment, method, scenario, payerHint, idemKey)
                                     },
                                     onReleaseEscrow = { payment ->
                                         vm.releaseEscrowToAdvocate(payment)
@@ -1082,6 +1111,7 @@ private fun AuthenticatedHireAdvocateShell(
                                         vm.acknowledgePaymentByAdvocate(payment, ref)
                                     },
                                     onRequirePaymentPin = requestPaymentPin,
+                                    activeGatewayProvider = PaymentGatewayProvider.fromWire(complianceConfig.paymentGatewayProvider),
                                     advocateWallet = advocateWalletSummary,
                                     payoutMethodsState = myPayoutMethodsState,
                                     withdrawalsState = myWithdrawalsState,

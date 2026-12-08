@@ -530,8 +530,13 @@ test("Payments, complaints, immutable audit logs, and compliance config enforce 
     })
   );
   await assertFails(clientDb.collection("audit_logs").get());
-  await assertFails(adminDb.collection("audit_logs").doc("log_001").delete());
+  await assertFails(clientDb.collection("audit_logs").doc("log_001").delete());
+  await assertFails(
+    adminDb.collection("audit_logs").doc("log_001").update({ details: "Tampered log" })
+  );
   await assertSucceeds(adminDb.collection("audit_logs").get());
+  // Super Admin can delete audit_logs during Dynamic DB Reset maintenance
+  await assertSucceeds(adminDb.collection("audit_logs").doc("log_001").delete());
 
   // Reject tampered future timestamp on audit_logs
   await assertFails(
@@ -1165,9 +1170,9 @@ test("India legal compliance enforces DPDP consent ledger, BSA s.132 privilege i
       withdrawnAt: pastDate(3500),
     })
   );
-  // Admin can read consents for DPDP compliance auditing, but cannot delete
+  // Admin can read consents for DPDP compliance auditing and delete during Dynamic DB Reset
   await assertSucceeds(adminDb.collection("consents").get());
-  await assertFails(adminDb.collection("consents").doc("cns_001").delete());
+  await assertSucceeds(adminDb.collection("consents").doc("cns_001").delete());
 
   // 2) Attorney-Client Privilege (BSA s.132 / DPDP): Admin is DENIED reading private chats & case docs
   await assertSucceeds(
@@ -1639,7 +1644,7 @@ test("Advocate payout methods, withdrawals (min Rs.500, zero fee, Admin UTR sett
     })
   );
 
-  // Terminal state lock: once SETTLED, neither Admin nor Advocate can alter or delete
+  // Terminal state lock: once SETTLED, neither Admin nor Advocate can alter; Advocate cannot delete; Super Admin can delete for DB maintenance
   await assertFails(
     adminDb.collection("withdrawals").doc("wd_001").update({
       status: "REJECTED",
@@ -1647,8 +1652,8 @@ test("Advocate payout methods, withdrawals (min Rs.500, zero fee, Admin UTR sett
       updatedAt: pastDate(1500),
     })
   );
-  await assertFails(adminDb.collection("withdrawals").doc("wd_001").delete());
   await assertFails(advDb.collection("withdrawals").doc("wd_001").delete());
+  await assertSucceeds(adminDb.collection("withdrawals").doc("wd_001").delete());
 
   // --- C) Admin-Only Sandbox 3-Day Clearing Fast-Forward on /payments ---
   // Advocate CANNOT self-bypass 3-day clearing hold
@@ -1667,6 +1672,498 @@ test("Advocate payout methods, withdrawals (min Rs.500, zero fee, Admin UTR sett
     })
   );
 });
+
+// ==================== 12. CHAMBER LOGO, AGREEMENT BRANDING, ADMIN FULL CRUD & DYNAMIC DB RESET ====================
+test("12. Chamber Logo, Formal Agreement Branding, Admin Full CRUD, Hardened Rules & Dynamic DB Reset", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const now = pastDate(8000);
+  const deleteSentinel =
+    advDb.app && advDb.app.firebase_ && advDb.app.firebase_.firestore && advDb.app.firebase_.firestore.FieldValue
+      ? advDb.app.firebase_.firestore.FieldValue.delete()
+      : null;
+
+  // Seed base users & advocate
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(CLIENT_UID).set(makeUserPayload(CLIENT_UID, "CLIENT"));
+    await db.collection("users").doc(ADVOCATE_UID).set(makeUserPayload(ADVOCATE_UID, "ADVOCATE"));
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+  });
+
+  // A) Advocate chamber logo set & delete + audit log parity ("VERIFICATION" category allowed, invalid "PROFILE" denied)
+  const sampleLogoUri = "data:image/png;base64," + "A".repeat(120);
+  await assertSucceeds(
+    advDb.collection("advocates").doc(ADVOCATE_UID).update({
+      chamberLogoUrl: sampleLogoUri,
+      updatedAt: pastDate(7000),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("audit_logs").doc("log_logo_ok").set({
+      actorId: ADVOCATE_UID,
+      actorEmail: "adv@example.com",
+      actorRole: "ADVOCATE",
+      action: "ADVOCATE_CHAMBER_LOGO_UPDATED",
+      category: "VERIFICATION",
+      severity: "INFO",
+      targetId: ADVOCATE_UID,
+      details: "Advocate updated official chamber logo for legal agreements.",
+      createdAt: pastDate(6900),
+    })
+  );
+  await assertFails(
+    advDb.collection("audit_logs").doc("log_logo_bad_cat").set({
+      actorId: ADVOCATE_UID,
+      actorEmail: "adv@example.com",
+      actorRole: "ADVOCATE",
+      action: "ADVOCATE_CHAMBER_LOGO_UPDATED",
+      category: "PROFILE",
+      severity: "INFO",
+      targetId: ADVOCATE_UID,
+      details: "Invalid category must be rejected.",
+      createdAt: pastDate(6800),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("advocates").doc(ADVOCATE_UID).update({
+      chamberLogoUrl: deleteSentinel,
+      updatedAt: pastDate(6500),
+    })
+  );
+  // Other user CANNOT alter advocate's chamberLogoUrl
+  await assertFails(
+    otherDb.collection("advocates").doc(ADVOCATE_UID).update({
+      chamberLogoUrl: sampleLogoUri,
+      updatedAt: pastDate(6400),
+    })
+  );
+
+  // B) Super Admin Full CRUD on /users + hardened docId == userId check
+  await assertSucceeds(
+    adminDb.collection("users").doc("usr_admin_new_1").set(
+      makeUserPayload("usr_admin_new_1", "CLIENT", {
+        displayName: "Rajesh Shah",
+        email: "rajesh@example.com",
+        accountStatus: "ACTIVE",
+      })
+    )
+  );
+  // Mismatched userId vs docId rejected even for Super Admin
+  await assertFails(
+    adminDb.collection("users").doc("usr_mismatch").set(
+      makeUserPayload("different_uid", "CLIENT")
+    )
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc("usr_admin_new_1").update({
+      displayName: "Rajesh K. Shah",
+      role: "AGENT",
+      accountStatus: "SUSPENDED",
+      city: "Ahmedabad",
+      updatedAt: pastDate(6000),
+    })
+  );
+  // Non-admin CANNOT delete another user
+  await assertFails(clientDb.collection("users").doc("usr_admin_new_1").delete());
+  await assertSucceeds(adminDb.collection("users").doc("usr_admin_new_1").delete());
+
+  // C) Super Admin Full CRUD on /advocates + hardened docId == userId check
+  await assertFails(
+    adminDb.collection("advocates").doc("adv_mismatch").set(
+      makeAdvocatePayload("different_adv_uid")
+    )
+  );
+  await assertSucceeds(
+    adminDb.collection("advocates").doc("adv_admin_new_1").set(
+      makeAdvocatePayload("adv_admin_new_1", { verificationStatus: "VERIFIED" })
+    )
+  );
+  await assertFails(clientDb.collection("advocates").doc("adv_admin_new_1").delete());
+  await assertSucceeds(adminDb.collection("advocates").doc("adv_admin_new_1").delete());
+
+  // D) Super Admin Full CRUD on /enquiries + Agreement Logo & 5000-char Terms + hardened validation
+  // Missing clientId in participantUids rejected even for Admin
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_bad_part").set({
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      subject: "Title Verification Matter",
+      practiceArea: "Property",
+      description: "Comprehensive property title verification across revenue records.",
+      state: "Gujarat",
+      district: "Surat",
+      preferredChannel: "IN_APP_CHAT",
+      status: "SUBMITTED",
+      consentDeclared: true,
+      participantUids: [ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("enquiries").doc("enq_admin_1").set({
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      subject: "Commercial Lease Drafting",
+      practiceArea: "Corporate",
+      description: "Draft and register 5-year commercial lease deed in Surat.",
+      state: "Gujarat",
+      district: "Surat",
+      preferredChannel: "IN_APP_CHAT",
+      status: "SUBMITTED",
+      agreementStatus: "DRAFT",
+      consentDeclared: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Advocate updates agreementLogoUrl, includeAdvocateLogo, and long formal 4500-char legal agreementTerms
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_admin_1").update({
+      includeAdvocateLogo: true,
+      agreementLogoUrl: sampleLogoUri,
+      agreementTerms: "FORMAL LEGAL ENGAGEMENT AGREEMENT. " + "X".repeat(4400),
+      agreementStatus: "ADVOCATE_SIGNED",
+      advocateSignedAt: pastDate(5500),
+      updatedAt: pastDate(5500),
+    })
+  );
+  // Advocate toggles logo off and deletes agreementLogoUrl
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_admin_1").update({
+      includeAdvocateLogo: false,
+      agreementLogoUrl: deleteSentinel,
+      updatedAt: pastDate(5200),
+    })
+  );
+  // Admin enquiry update with invalid 1-char subject MUST be rejected by hardened isValidLegalEnquiry
+  await assertFails(
+    adminDb.collection("enquiries").doc("enq_admin_1").update({
+      subject: "A",
+      updatedAt: pastDate(5000),
+    })
+  );
+  // Valid Admin enquiry update succeeds
+  await assertSucceeds(
+    adminDb.collection("enquiries").doc("enq_admin_1").update({
+      subject: "Commercial Lease Deed & Registration",
+      practiceArea: "Corporate",
+      status: "IN_PROGRESS",
+      feeEstimateInr: 25000,
+      updatedAt: pastDate(4900),
+    })
+  );
+
+  // E) Super Admin Full CRUD on /payments + hardened bounds & escrowFundedAt validation
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_admin_1").set({
+      enquiryId: "enq_admin_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-900101",
+      amountInr: 11800,
+      baseAmountInr: 10000,
+      gstRatePercent: 18,
+      gstAmountInr: 1800,
+      totalAmountInr: 11800,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      description: "Legal drafting fee with 18% GST",
+      status: "PENDING",
+      sandboxMode: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(4800),
+      updatedAt: pastDate(4800),
+    })
+  );
+  // Hardened payment update rejects invalid GST rate (e.g., 28%) or refundedAmountInr > totalAmountInr
+  await assertFails(
+    adminDb.collection("payments").doc("pay_admin_1").update({
+      gstRatePercent: 28,
+      updatedAt: pastDate(4500),
+    })
+  );
+  await assertFails(
+    adminDb.collection("payments").doc("pay_admin_1").update({
+      refundedAmountInr: 99999,
+      updatedAt: pastDate(4400),
+    })
+  );
+  // Hardened payment update allows Admin to set escrowFundedAt and adjust base/GST/total
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_admin_1").update({
+      description: "Revised drafting fee with 18% GST",
+      amountInr: 17700,
+      baseAmountInr: 15000,
+      gstRatePercent: 18,
+      gstAmountInr: 2700,
+      totalAmountInr: 17700,
+      status: "ESCROW_FUNDED",
+      escrowFundedAt: pastDate(4200),
+      updatedAt: pastDate(4200),
+    })
+  );
+  // Non-admin CANNOT delete payment or enquiry; Super Admin CAN (Dynamic DB Reset)
+  await assertFails(clientDb.collection("payments").doc("pay_admin_1").delete());
+  await assertFails(advDb.collection("enquiries").doc("enq_admin_1").delete());
+  await assertSucceeds(adminDb.collection("payments").doc("pay_admin_1").delete());
+  await assertSucceeds(adminDb.collection("enquiries").doc("enq_admin_1").delete());
+
+  // F) Non-admin cannot inject adminNote on complaint create
+  await assertFails(
+    clientDb.collection("complaints").doc("cmp_inject_1").set({
+      reporterId: CLIENT_UID,
+      reporterName: "Aarav Patel",
+      targetUserId: ADVOCATE_UID,
+      targetName: "Adv. Meera Desai",
+      category: "CONDUCT",
+      description: "Attempting to forge admin resolution note on create.",
+      status: "OPEN",
+      adminNote: "Forged approval",
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+  // Super Admin can delete complaint during CRUD / DB Reset, while users remain intact
+  await assertSucceeds(
+    clientDb.collection("complaints").doc("cmp_clean_1").set({
+      reporterId: CLIENT_UID,
+      reporterName: "Aarav Patel",
+      targetUserId: ADVOCATE_UID,
+      targetName: "Adv. Meera Desai",
+      category: "CONDUCT",
+      description: "Valid complaint filed for review.",
+      status: "OPEN",
+      createdAt: pastDate(3800),
+      updatedAt: pastDate(3800),
+    })
+  );
+  await assertFails(clientDb.collection("complaints").doc("cmp_clean_1").delete());
+  await assertSucceeds(adminDb.collection("complaints").doc("cmp_clean_1").delete());
+
+  // Verify users table remains intact after truncating operational tables
+  const clientSnap = await assertSucceeds(adminDb.collection("users").doc(CLIENT_UID).get());
+  if (!clientSnap.exists) {
+    throw new Error("Expected users table record to remain preserved intact.");
+  }
+});
+
+// ==================== 13. ADMIN BACKUP SUITE, SCHEDULE CONFIG, PAYMENT GATEWAY METADATA & GST MATH PARITY ====================
+test("13. Admin Backup Snapshots, Schedule Config, Payment Gateway Metadata & GST Math Parity", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const now = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+    await db.collection("enquiries").doc("enq_gw_1").set(makeEnquiryPayload());
+  });
+
+  // A) /backup_snapshots/{id} — strictly Super Admin only + SHA-256 64-char validation
+  const validSnapshot = {
+    label: "Daily Scheduled Vault",
+    backupType: "SCHEDULED_DAILY",
+    storageMode: "CLOUD_AND_LOCAL",
+    includedTables: ["users", "advocates", "enquiries", "payments"],
+    totalRecords: 42,
+    tableCountsSummary: "users:10, advocates:5, enquiries:12, payments:15",
+    payloadSizeBytes: 8192,
+    checksumSha256: "a".repeat(64),
+    encryptionFormat: "JSON_SHA256_V1",
+    payloadJson: "{\"formatVersion\":\"1.0\"}",
+    localFileName: "hire_advocate_backup_20261208.json",
+    createdByUid: ADMIN_UID,
+    createdByEmail: ADMIN_EMAIL,
+    status: "COMPLETED",
+    notes: "Automated daily snapshot.",
+    createdAt: now,
+  };
+
+  // Non-admin create/read/list/delete DENIED
+  await assertFails(
+    clientDb.collection("backup_snapshots").doc("bkp_client").set({
+      ...validSnapshot,
+      createdByUid: CLIENT_UID,
+      createdByEmail: "client@example.com",
+    })
+  );
+  await assertFails(clientDb.collection("backup_snapshots").get());
+
+  // Invalid checksum length (< 64 chars) DENIED even for Super Admin
+  await assertFails(
+    adminDb.collection("backup_snapshots").doc("bkp_bad_hash").set({
+      ...validSnapshot,
+      checksumSha256: "short_hash",
+    })
+  );
+
+  // Super Admin create, get, list, status update (VERIFIED), and delete SUCCEED
+  await assertSucceeds(adminDb.collection("backup_snapshots").doc("bkp_001").set(validSnapshot));
+  await assertSucceeds(adminDb.collection("backup_snapshots").doc("bkp_001").get());
+  await assertSucceeds(adminDb.collection("backup_snapshots").get());
+  await assertFails(clientDb.collection("backup_snapshots").doc("bkp_001").get());
+  await assertSucceeds(
+    adminDb.collection("backup_snapshots").doc("bkp_001").update({
+      status: "VERIFIED",
+      notes: "SHA-256 verified clean.",
+    })
+  );
+  // Checksum immutability on update: tampering checksumSha256 is DENIED
+  await assertFails(
+    adminDb.collection("backup_snapshots").doc("bkp_001").update({
+      checksumSha256: "b".repeat(64),
+    })
+  );
+  await assertFails(clientDb.collection("backup_snapshots").doc("bkp_001").delete());
+  await assertSucceeds(adminDb.collection("backup_snapshots").doc("bkp_001").delete());
+
+  // B) /platform_config/backup_schedule — strictly Super Admin read/write, never deletable
+  const validSchedule = {
+    enabled: true,
+    frequency: "DAILY",
+    scheduledHour24: 2,
+    scheduledMinute: 0,
+    retentionCount: 7,
+    includedTables: ["users", "advocates", "enquiries", "payments"],
+    autoBackupBeforeReset: true,
+    autoSaveLocalCopy: true,
+    nextScheduledAtMillis: Date.now() + 86400000,
+    lastStatus: "NEVER_RUN",
+    updatedBy: ADMIN_EMAIL,
+    updatedAt: now,
+  };
+  await assertFails(clientDb.collection("platform_config").doc("backup_schedule").set(validSchedule));
+  await assertSucceeds(adminDb.collection("platform_config").doc("backup_schedule").set(validSchedule));
+  await assertSucceeds(adminDb.collection("platform_config").doc("backup_schedule").get());
+  await assertFails(clientDb.collection("platform_config").doc("backup_schedule").get());
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("backup_schedule").update({
+      frequency: "EVERY_12_HOURS",
+      retentionCount: 14,
+      lastStatus: "OK",
+      lastRunAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(adminDb.collection("platform_config").doc("backup_schedule").delete());
+
+  // C) /platform_config/compliance — gateway readiness fields & PIN requirement
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: false,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: false,
+      paymentEnvironment: "SANDBOX_TESTING",
+      paymentGatewayProvider: "RAZORPAY",
+      requirePaymentPinForAll: true,
+      complianceNotice: "Sandbox testing mode locked.",
+      updatedBy: ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // D) /payments — GST mathematical parity check & gateway metadata on client funding
+  // GST math tampering on create (base 10000 + gst 1800 != total 500) is DENIED
+  await assertFails(
+    advDb.collection("payments").doc("pay_bad_gst").set({
+      enquiryId: "enq_gw_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-BADGST",
+      amountInr: 500,
+      baseAmountInr: 10000,
+      gstRatePercent: 18,
+      gstAmountInr: 1800,
+      totalAmountInr: 500,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      description: "Tampered GST math invoice",
+      status: "PENDING",
+      sandboxMode: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid PENDING invoice with exact GST parity SUCCEEDS
+  await assertSucceeds(
+    advDb.collection("payments").doc("pay_gw_1").set({
+      enquiryId: "enq_gw_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-GW01",
+      amountInr: 11800,
+      baseAmountInr: 10000,
+      gstRatePercent: 18,
+      gstAmountInr: 1800,
+      totalAmountInr: 11800,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      description: "Drafting commercial agreement with 18% GST",
+      status: "PENDING",
+      sandboxMode: true,
+      gatewayProvider: "RAZORPAY",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Client funds PENDING -> ESCROW_FUNDED with full gateway order/txn/signature/idempotency metadata
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_gw_1").update({
+      status: "ESCROW_FUNDED",
+      paymentMethod: "SANDBOX_UPI",
+      sandboxMode: true,
+      paymentReference: "SBX-UPI-998877",
+      gatewayProvider: "RAZORPAY",
+      gatewayOrderId: "ord_sbx_20261208_001",
+      gatewayTransactionId: "pay_sbx_20261208_001",
+      gatewaySignature: "e".repeat(64),
+      idempotencyKey: "IDEM-20261208-ABCD1234",
+      escrowFundedAt: pastDate(2000),
+      ledgerHash: "f".repeat(64),
+      previousLedgerHash: "GENESIS",
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Invalid gatewayProvider enum is DENIED
+  await assertFails(
+    adminDb.collection("payments").doc("pay_gw_1").update({
+      gatewayProvider: "UNKNOWN_UNSUPPORTED_GW",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+
 
 
 

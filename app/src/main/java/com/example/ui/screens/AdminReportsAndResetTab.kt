@@ -482,6 +482,9 @@ fun AdminDatabaseResetTab(
     tableCounts: Map<AdminDatabaseTable, Int>,
     isLoadingCounts: Boolean,
     isTruncating: Boolean,
+    autoBackupBeforeReset: Boolean = true,
+    isBackupBusy: Boolean = false,
+    onTakePreResetBackup: () -> Unit = {},
     onRefreshCounts: () -> Unit,
     onTruncateSelectedTables: (Set<AdminDatabaseTable>) -> Unit
 ) {
@@ -530,6 +533,48 @@ fun AdminDatabaseResetTab(
                         )
                     }
                     Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = EscrowEmerald)
+                }
+            }
+        }
+
+        // Pre-Reset Safety Backup Guard Card
+        item {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = WarningAmberBg),
+                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (autoBackupBeforeReset) "Auto-Backup Before Reset: ENABLED" else "Safety Snapshot Recommended",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = WarningAmber
+                        )
+                        Text(
+                            text = if (autoBackupBeforeReset) {
+                                "A full SHA-256 safety backup is automatically saved before any table truncate."
+                            } else {
+                                "Take a 1-tap safety backup before clearing tables so you can restore anytime."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NavyDark
+                        )
+                    }
+                    OutlinedButton(
+                        enabled = !isBackupBusy && !isTruncating,
+                        onClick = onTakePreResetBackup,
+                        border = BorderStroke(1.dp, WarningAmber),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber),
+                        modifier = Modifier.testTag("admin_db_pre_reset_backup_btn")
+                    ) {
+                        Text(if (isBackupBusy) "Backing up..." else "Backup Now")
+                    }
                 }
             }
         }

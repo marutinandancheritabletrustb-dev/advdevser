@@ -76,17 +76,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
+import com.example.core.PaymentGatewayRegistry
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateWalletSummary
 import com.example.data.LegalEnquiry
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
+import com.example.data.PaymentGatewayProvider
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutMethod
 import com.example.data.PayoutWithdrawal
+import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserRole
 import com.example.ui.theme.ErrorCrimson
@@ -134,12 +139,19 @@ fun EscrowPaymentHubScreen(
     currentUserId: String,
     onBack: () -> Unit,
     onCreateInvoice: (enquiry: LegalEnquiry, baseAmountInr: Long, description: String, applyGst18: Boolean) -> Unit,
-    onFundPendingEscrow: (payment: PaymentRecord, method: SandboxPaymentMethod) -> Unit,
+    onFundPendingEscrow: (
+        payment: PaymentRecord,
+        method: SandboxPaymentMethod,
+        scenario: SandboxCheckoutScenario,
+        payerHint: String,
+        idempotencyKey: String
+    ) -> Unit,
     onReleaseEscrow: (payment: PaymentRecord) -> Unit,
     onIssueAdvocateRefund: (payment: PaymentRecord, refundAmountInr: Long, reason: String) -> Unit,
     onClientDisputeOrRefundRequest: (payment: PaymentRecord, status: PaymentStatus, reason: String) -> Unit,
     onAdvocateAcknowledgePaid: (payment: PaymentRecord, reference: String?) -> Unit,
     onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit,
+    activeGatewayProvider: PaymentGatewayProvider = PaymentGatewayProvider.SANDBOX_SIMULATOR,
     advocateWallet: AdvocateWalletSummary = AdvocateWalletSummary(),
     payoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
     withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
@@ -153,6 +165,7 @@ fun EscrowPaymentHubScreen(
 ) {
     BackHandler(onBack = onBack)
     var selectedFilter by remember { mutableStateOf(EscrowFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
     var advocateTab by remember { mutableStateOf(AdvocateHubTab.LEDGER) }
     var showCreateInvoiceDialog by remember { mutableStateOf(false) }
     var showAddPayoutMethodDialog by remember { mutableStateOf(false) }
@@ -179,8 +192,9 @@ fun EscrowPaymentHubScreen(
         st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED || st == PaymentStatus.PENDING
     }.sumOf { it.effectiveTotalInr }
 
-    val filteredPayments = remember(allPayments, selectedFilter) {
-        when (selectedFilter) {
+    val filteredPayments = remember(allPayments, selectedFilter, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        val byStatus = when (selectedFilter) {
             EscrowFilter.ALL -> allPayments
             EscrowFilter.ESCROW -> allPayments.filter { PaymentStatus.fromWire(it.status) == PaymentStatus.ESCROW_FUNDED }
             EscrowFilter.CLIENT_TO_ADV -> allPayments.filter { it.direction != "ADVOCATE_TO_CLIENT" }
@@ -193,6 +207,15 @@ fun EscrowPaymentHubScreen(
                 st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
             }
             EscrowFilter.PENDING -> allPayments.filter { PaymentStatus.fromWire(it.status) == PaymentStatus.PENDING }
+        }
+        if (q.isBlank()) byStatus else byStatus.filter { p ->
+            p.invoiceNumber.lowercase().contains(q) ||
+                p.clientName.lowercase().contains(q) ||
+                p.advocateName.lowercase().contains(q) ||
+                (p.milestoneTitle?.lowercase()?.contains(q) == true) ||
+                p.description.lowercase().contains(q) ||
+                (p.gatewayOrderId?.lowercase()?.contains(q) == true) ||
+                (p.paymentReference?.lowercase()?.contains(q) == true)
         }
     }
 
@@ -249,15 +272,15 @@ fun EscrowPaymentHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(Icons.Filled.Science, contentDescription = "Sandbox Test Mode", tint = WarningAmber)
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "SANDBOX TEST MODE — ₹0 Real Money Charged",
+                                text = "SANDBOX TESTING ONLY — ₹0 Real Money Charged",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = WarningAmber
                             )
                             Text(
-                                text = "Test full Client -> Advocate Escrow funding/releases and Advocate -> Client full/partial refunds with PBKDF2 PIN + SHA-256 receipts.",
+                                text = "Active Slot: ${activeGatewayProvider.displayName} • PBKDF2 PIN Gate • Idempotency Protection • SHA-256 Tamper-Evident Receipts. Ready for future live gateway keys.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = OnGoldContainer
                             )
@@ -403,6 +426,19 @@ fun EscrowPaymentHubScreen(
                             }
                         }
                     }
+                }
+
+                // Search Bar inside Escrow Ledger
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search invoice #, order ID, advocate, client...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search Ledger") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("escrow_ledger_search_input")
+                    )
                 }
 
                 // Filter Chips
@@ -632,14 +668,15 @@ fun EscrowPaymentHubScreen(
     fundTarget?.let { pay ->
         FundPendingEscrowDialog(
             payment = pay,
+            activeGatewayProvider = activeGatewayProvider,
             onDismiss = { fundTarget = null },
-            onProceed = { method ->
+            onProceed = { method, scenario, payerHint, idemKey ->
                 fundTarget = null
                 onRequirePaymentPin(
-                    "Fund Sandbox Escrow Vault",
-                    "Lock ₹${pay.effectiveTotalInr} (₹0 real charge) via ${method.label} for ${pay.invoiceNumber}."
+                    "Authorize Pro Sandbox Checkout",
+                    "Lock ₹${pay.effectiveTotalInr} (₹0 real charge) via ${method.label} [${scenario.label}] for ${pay.invoiceNumber}."
                 ) {
-                    onFundPendingEscrow(pay, method)
+                    onFundPendingEscrow(pay, method, scenario, payerHint, idemKey)
                 }
             }
         )
@@ -843,6 +880,37 @@ private fun ProPaymentLedgerCard(
                             text = "incl. GST ₹${payment.effectiveGstInr}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 4-Stage Visual Escrow Lifecycle Stepper
+            EscrowLifecycleStepper(status = status)
+
+            if (!payment.gatewayOrderId.isNullOrBlank() || !payment.gatewayProvider.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!payment.gatewayProvider.isNullOrBlank()) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Text(
+                                text = PaymentGatewayProvider.fromWire(payment.gatewayProvider).wireValue,
+                                fontFamily = MonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (!payment.gatewayOrderId.isNullOrBlank()) {
+                        Text(
+                            text = "Order: ${payment.gatewayOrderId}",
+                            fontFamily = MonoFontFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -1120,12 +1188,73 @@ private fun CreateProGstInvoiceDialog(
 }
 
 @Composable
+private fun EscrowLifecycleStepper(status: PaymentStatus) {
+    val activeStep = when (status) {
+        PaymentStatus.PENDING -> 1
+        PaymentStatus.ESCROW_FUNDED -> 2
+        PaymentStatus.DISPUTED, PaymentStatus.REFUND_REQUESTED -> 3
+        PaymentStatus.RELEASED, PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED, PaymentStatus.RESOLVED -> 4
+    }
+    val stepLabels = listOf(
+        "Issued",
+        "Escrow",
+        if (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED) "Review" else "Verified",
+        if (status == PaymentStatus.REFUNDED || status == PaymentStatus.PARTIALLY_REFUNDED) "Refunded" else "Settled"
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        stepLabels.forEachIndexed { idx, label ->
+            val stepNum = idx + 1
+            val reached = stepNum <= activeStep
+            val isAlert = stepNum == 3 && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)
+            val tint = when {
+                isAlert -> ErrorCrimson
+                reached -> EscrowEmerald
+                else -> MaterialTheme.colorScheme.outline
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(tint, RoundedCornerShape(999.dp))
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reached) tint else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (stepNum == activeStep) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FundPendingEscrowDialog(
     payment: PaymentRecord,
+    activeGatewayProvider: PaymentGatewayProvider,
     onDismiss: () -> Unit,
-    onProceed: (SandboxPaymentMethod) -> Unit
+    onProceed: (
+        method: SandboxPaymentMethod,
+        scenario: SandboxCheckoutScenario,
+        payerHint: String,
+        idempotencyKey: String
+    ) -> Unit
 ) {
     var selected by remember { mutableStateOf(SandboxPaymentMethod.SANDBOX_UPI) }
+    var scenario by remember { mutableStateOf(SandboxCheckoutScenario.INSTANT_SUCCESS) }
+    var payerHint by remember { mutableStateOf("client@okaxis") }
+    val idempotencyKey = remember(payment.id) { PaymentGatewayRegistry.newIdempotencyKey() }
+
     val rails = listOf(
         SandboxPaymentMethod.SANDBOX_UPI,
         SandboxPaymentMethod.SANDBOX_CARD,
@@ -1134,16 +1263,65 @@ private fun FundPendingEscrowDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Fund Sandbox Escrow Vault") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        icon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = GoldAccent) },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Pro Sandbox Escrow Checkout", fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Lock ₹${payment.effectiveTotalInr} for ${payment.invoiceNumber}. Funds stay protected in Sandbox Vault until you approve deliverables and release them.",
-                    style = MaterialTheme.typography.bodySmall
+                    text = "${activeGatewayProvider.displayName} • ₹0 Real Charge",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarningAmber
                 )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Itemized Summary Card
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NavyDark,
+                    border = BorderStroke(1.dp, GoldAccent)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Invoice", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text(payment.invoiceNumber, fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Base Legal Fee", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("₹${payment.effectiveBaseInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("GST (${payment.gstRatePercent ?: 0}%)", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("₹${payment.effectiveGstInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Platform Fee (BCI Rule 36)", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("₹0", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 2.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Escrow Lock Total", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("₹${payment.effectiveTotalInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = GoldBright)
+                        }
+                    }
+                }
+
+                Text("1. Select Test Payment Rail", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 rails.forEach { rail ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { selected = rail },
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            selected = rail
+                            payerHint = when (rail) {
+                                SandboxPaymentMethod.SANDBOX_UPI -> "client@okaxis"
+                                SandboxPaymentMethod.SANDBOX_CARD -> "VISA •••• 4242"
+                                SandboxPaymentMethod.SANDBOX_NETBANKING -> "HDFC Test Bank"
+                                else -> ""
+                            }
+                        },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(selected = selected == rail, onClick = { selected = rail })
@@ -1153,10 +1331,50 @@ private fun FundPendingEscrowDialog(
                         }
                     }
                 }
+
+                OutlinedTextField(
+                    value = payerHint,
+                    onValueChange = { payerHint = it.take(32) },
+                    label = { Text("Test Payer Handle / Card Last-4") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("2. Sandbox Test Outcome Simulator", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                SandboxCheckoutScenario.entries.forEach { sc ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { scenario = sc },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = scenario == sc, onClick = { scenario = sc })
+                        Column {
+                            Text(sc.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text(sc.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                Surface(shape = RoundedCornerShape(8.dp), color = IntegrityTealBg) {
+                    Text(
+                        text = "Idempotency Key: $idempotencyKey\nProtected against double-charge • Mandatory PIN/Biometric step next.",
+                        fontFamily = MonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IntegrityTeal,
+                        modifier = Modifier.fillMaxWidth().padding(8.dp)
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onProceed(selected) }) { Text("Authorize with PIN") }
+            Button(
+                onClick = { onProceed(selected, scenario, payerHint.trim(), idempotencyKey) },
+                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                modifier = Modifier.testTag("pro_checkout_authorize_pin_btn")
+            ) {
+                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Authorize with PIN")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1314,6 +1532,15 @@ private fun ProGstInvoiceViewerDialog(
                 InvoiceLine("Client", payment.clientName)
                 InvoiceLine("Advocate", payment.advocateName)
                 InvoiceLine("Status", status.label)
+                if (!payment.gatewayProvider.isNullOrBlank()) {
+                    InvoiceLine("Gateway Slot", payment.gatewayProvider)
+                }
+                if (!payment.gatewayOrderId.isNullOrBlank()) {
+                    InvoiceLine("Order ID", payment.gatewayOrderId)
+                }
+                if (!payment.gatewayTransactionId.isNullOrBlank()) {
+                    InvoiceLine("Transaction ID", payment.gatewayTransactionId)
+                }
                 if (!payment.paymentReference.isNullOrBlank()) {
                     InvoiceLine("Sandbox Ref", payment.paymentReference)
                 }

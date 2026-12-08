@@ -1,11 +1,14 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppPreferences
+import com.example.core.BackupEngine
 import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
+import com.example.core.PaymentSecurityAuditor
 import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
 import com.example.data.AdminDatabaseTable
@@ -14,6 +17,11 @@ import com.example.data.AdvocateReview
 import com.example.data.AdvocateWalletSummary
 import com.example.data.AppNotification
 import com.example.data.AuditLog
+import com.example.data.BackupFrequency
+import com.example.data.BackupScheduleConfig
+import com.example.data.BackupSnapshotRecord
+import com.example.data.BackupTableOption
+import com.example.data.BackupType
 import com.example.data.CaseDocument
 import com.example.data.ChatMessage
 import com.example.data.ClearingPaymentItem
@@ -25,6 +33,7 @@ import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
 import com.example.data.GrievanceTrack
 import com.example.data.HireAdvocateRepository
+import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
 import com.example.data.MilestoneStatus
 import com.example.data.PAYOUT_CLEARING_MILLIS
@@ -33,6 +42,7 @@ import com.example.data.PaymentStatus
 import com.example.data.PayoutMethod
 import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
+import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserProfile
 import com.example.data.UserRole
@@ -116,6 +126,18 @@ class HireAdvocateViewModel(
 
     private val _adminDbTruncating = MutableStateFlow(false)
     val adminDbTruncating: StateFlow<Boolean> = _adminDbTruncating.asStateFlow()
+
+    // Super Admin Backup & Payment Ledger Integrity Audit State
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    private val _lastBackupExportJson = MutableStateFlow<String?>(null)
+    val lastBackupExportJson: StateFlow<String?> = _lastBackupExportJson.asStateFlow()
+
+    private val _ledgerAuditResult = MutableStateFlow<LedgerIntegrityAuditResult?>(null)
+    val ledgerAuditResult: StateFlow<LedgerIntegrityAuditResult?> = _ledgerAuditResult.asStateFlow()
+
+    private var dueBackupCheckedThisSession = false
 
     private val _searchFilters = MutableStateFlow(SearchFilters())
     val searchFilters: StateFlow<SearchFilters> = _searchFilters.asStateFlow()
@@ -392,6 +414,22 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAllWithdrawalsForAdmin() else flowOf(emptyList())
         }.toSafeUiState("all withdrawals")
+
+    val backupScheduleState: StateFlow<BackupScheduleConfig> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeBackupSchedule() else flowOf(BackupScheduleConfig())
+        }.catch { e ->
+            if (e is CancellationException) throw e
+            emit(BackupScheduleConfig())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), BackupScheduleConfig())
+
+    val backupSnapshotsState: StateFlow<List<BackupSnapshotRecord>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeBackupSnapshots() else flowOf(emptyList())
+        }.catch { e ->
+            if (e is CancellationException) throw e
+            emit(emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
     init {
         viewModelScope.launch {
@@ -1102,19 +1140,48 @@ class HireAdvocateViewModel(
         enquiry: LegalEnquiry,
         milestone: EngagementMilestone,
         applyGst18: Boolean,
-        paymentMethod: SandboxPaymentMethod
+        paymentMethod: SandboxPaymentMethod,
+        sandboxScenario: SandboxCheckoutScenario = SandboxCheckoutScenario.INSTANT_SUCCESS,
+        payerHint: String = "",
+        idempotencyKey: String? = null
     ) {
         viewModelScope.launch {
-            repository.clientFundEscrowForMilestone(enquiry, milestone, applyGst18, paymentMethod)
-                .onSuccess { showMessage("Sandbox Escrow funded! ₹0 real charge — funds locked safely in Vault.") }
+            val providerWire = complianceConfig.value.paymentGatewayProvider
+            repository.clientFundEscrowForMilestone(
+                enquiry = enquiry,
+                milestone = milestone,
+                applyGst18 = applyGst18,
+                paymentMethod = paymentMethod,
+                gatewayProviderWire = providerWire,
+                sandboxScenario = sandboxScenario,
+                payerHint = payerHint,
+                idempotencyKeyOverride = idempotencyKey
+            )
+                .onSuccess { showMessage("Sandbox Escrow funded! ₹0 real charge — Order ID & SHA-256 receipt sealed.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not fund escrow") }
         }
     }
 
-    fun fundPendingInvoiceEscrow(payment: PaymentRecord, paymentMethod: SandboxPaymentMethod) {
+    fun fundPendingInvoiceEscrow(
+        payment: PaymentRecord,
+        paymentMethod: SandboxPaymentMethod,
+        sandboxScenario: SandboxCheckoutScenario = SandboxCheckoutScenario.INSTANT_SUCCESS,
+        payerHint: String = "",
+        idempotencyKey: String? = null
+    ) {
         viewModelScope.launch {
-            repository.clientFundPendingInvoiceEscrow(payment, paymentMethod)
-                .onSuccess { showMessage("Escrow Vault funded (Sandbox) & sealed with SHA-256.") }
+            val providerWire = complianceConfig.value.paymentGatewayProvider
+            repository.clientFundPendingInvoiceEscrow(
+                payment = payment,
+                paymentMethod = paymentMethod,
+                gatewayProviderWire = providerWire,
+                sandboxScenario = sandboxScenario,
+                payerHint = payerHint,
+                idempotencyKeyOverride = idempotencyKey
+            )
+                .onSuccess { updated ->
+                    showMessage("Escrow Vault funded (Sandbox) • Order ${updated.gatewayOrderId ?: payment.invoiceNumber} sealed with SHA-256.")
+                }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not fund escrow") }
         }
     }
@@ -1656,7 +1723,7 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun adminTruncateSelectedTables(selectedTables: Set<AdminDatabaseTable>) {
+    fun adminTruncateSelectedTables(context: Context, selectedTables: Set<AdminDatabaseTable>) {
         if (!_isAdmin.value) return
         if (selectedTables.isEmpty()) {
             showMessage("Select at least one table to clear.")
@@ -1665,10 +1732,26 @@ class HireAdvocateViewModel(
         viewModelScope.launch {
             _adminDbTruncating.value = true
             try {
+                val schedule = backupScheduleState.value
+                if (schedule.autoBackupBeforeReset) {
+                    repository.adminCreateBackup(
+                        context = context,
+                        selectedTables = BackupTableOption.entries.toSet(),
+                        label = "Auto Pre-Reset Safety Backup",
+                        backupType = BackupType.PRE_RESET_SAFETY,
+                        saveLocalCopy = true,
+                        encryptionPassphrase = null,
+                        retentionCount = schedule.retentionCount.toInt().coerceIn(1, 30)
+                    ).onSuccess { (snap, json) ->
+                        _lastBackupExportJson.value = json
+                        snap.localFileName?.let { preferencesManager.recordLocalBackupMeta(System.currentTimeMillis(), it) }
+                    }
+                }
                 repository.adminTruncateSelectedTables(selectedTables)
                     .onSuccess { summary ->
                         val total = summary.values.sum()
-                        showMessage("Truncated ${selectedTables.size} table(s) ($total docs cleared). Users table preserved safely.")
+                        val backupNote = if (schedule.autoBackupBeforeReset) " Safety backup saved first." else ""
+                        showMessage("Truncated ${selectedTables.size} table(s) ($total docs cleared). Users preserved.$backupNote")
                         refreshAdminTableCounts()
                     }
                     .onFailure { showMessage(it.localizedMessage ?: "Database truncate failed") }
@@ -1676,5 +1759,146 @@ class HireAdvocateViewModel(
                 _adminDbTruncating.value = false
             }
         }
+    }
+
+    // ==================== ADMIN BACKUP & LEDGER SECURITY AUDIT ACTIONS ====================
+
+    fun runFullLedgerIntegrityAudit() {
+        val payments = (adminPaymentsState.value as? UiState.Success)?.data.orEmpty()
+        val withdrawals = (adminWithdrawalsState.value as? UiState.Success)?.data.orEmpty()
+        val result = PaymentSecurityAuditor.auditLedger(payments, withdrawals)
+        _ledgerAuditResult.value = result
+        if (result.tamperedPayments == 0 && result.flaggedIds.isEmpty()) {
+            showMessage("SHA-256 Audit Passed: ${result.verifiedPayments}/${result.totalPaymentsChecked} payments & ${result.verifiedWithdrawals}/${result.totalWithdrawalsChecked} payouts intact.")
+        } else {
+            showMessage("Audit Alert: ${result.flaggedIds.size} ledger record(s) flagged for review.")
+        }
+    }
+
+    fun adminSaveBackupSchedule(config: BackupScheduleConfig) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminSaveBackupSchedule(config)
+                .onSuccess {
+                    val freq = BackupFrequency.fromWire(config.frequency)
+                    showMessage("Backup schedule saved (${if (config.enabled) freq.label else "Paused"}, Keep ${config.retentionCount}).")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to save backup schedule") }
+        }
+    }
+
+    fun adminCreateBackup(
+        context: Context,
+        selectedTables: Set<BackupTableOption>,
+        label: String,
+        backupType: BackupType,
+        saveLocalCopy: Boolean,
+        passphrase: String?,
+        retentionCount: Int,
+        onReadyForExport: ((suggestedFileName: String, jsonPayload: String) -> Unit)? = null
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                repository.adminCreateBackup(
+                    context = context,
+                    selectedTables = selectedTables,
+                    label = label,
+                    backupType = backupType,
+                    saveLocalCopy = saveLocalCopy,
+                    encryptionPassphrase = passphrase,
+                    retentionCount = retentionCount
+                ).onSuccess { (snapshot, payloadJson) ->
+                    _lastBackupExportJson.value = payloadJson
+                    snapshot.localFileName?.let { fName ->
+                        preferencesManager.recordLocalBackupMeta(System.currentTimeMillis(), fName)
+                    }
+                    showMessage("Backup '${snapshot.label}' saved (${snapshot.totalRecords} records, ${BackupEngine.formatByteSize(snapshot.payloadSizeBytes)}).")
+                    if (onReadyForExport != null) {
+                        val fName = BackupEngine.generateBackupFileName(snapshot.label, !passphrase.isNullOrBlank())
+                        onReadyForExport(fName, payloadJson)
+                    }
+                }.onFailure {
+                    showMessage(it.localizedMessage ?: "Backup failed")
+                }
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun adminVerifyBackupSnapshot(snapshot: BackupSnapshotRecord, rawJsonOverride: String?, passphrase: String?) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                repository.adminVerifyBackupSnapshot(snapshot, rawJsonOverride, passphrase)
+                    .onSuccess { valid ->
+                        showMessage(
+                            if (valid) "SHA-256 Checksum Verified: '${snapshot.label}' is 100% intact."
+                            else "Integrity Warning: '${snapshot.label}' failed SHA-256 verification!"
+                        )
+                    }
+                    .onFailure { showMessage(it.localizedMessage ?: "Verification failed") }
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun adminRestoreFromBackupJson(
+        rawJson: String,
+        passphrase: String?,
+        selectedTables: Set<BackupTableOption>,
+        snapshotIdToMark: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                repository.adminRestoreFromBackupJson(rawJson, passphrase, selectedTables, snapshotIdToMark)
+                    .onSuccess { counts ->
+                        val total = counts.values.sum()
+                        showMessage("Backup verified & restored safely ($total records across ${counts.size} collection(s)).")
+                        refreshAdminTableCounts()
+                    }
+                    .onFailure { showMessage(it.localizedMessage ?: "Backup restore failed") }
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun adminDeleteBackupSnapshot(backupId: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteBackupSnapshot(backupId)
+                .onSuccess { showMessage("Cloud backup snapshot deleted.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete snapshot") }
+        }
+    }
+
+    fun checkAndRunDueScheduledBackup(context: Context) {
+        if (!_isAdmin.value || dueBackupCheckedThisSession || _backupBusy.value) return
+        val cfg = backupScheduleState.value
+        if (!BackupEngine.isScheduleDue(cfg)) return
+        dueBackupCheckedThisSession = true
+        val tables = cfg.includedTables
+            .mapNotNull { BackupTableOption.fromCollectionName(it) }
+            .toSet()
+            .ifEmpty { BackupTableOption.entries.toSet() }
+        val freq = BackupFrequency.fromWire(cfg.frequency)
+        val type = if (freq == BackupFrequency.DAILY) BackupType.SCHEDULED_DAILY else BackupType.SCHEDULED_RECURRING
+        adminCreateBackup(
+            context = context,
+            selectedTables = tables,
+            label = "${freq.label} (Auto)",
+            backupType = type,
+            saveLocalCopy = cfg.autoSaveLocalCopy,
+            passphrase = null,
+            retentionCount = cfg.retentionCount.toInt().coerceIn(1, 30),
+            onReadyForExport = null
+        )
     }
 }

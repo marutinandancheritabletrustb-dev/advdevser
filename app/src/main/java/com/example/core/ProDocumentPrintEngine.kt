@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.data.AdvocateProfile
 import com.example.data.AgreementStatus
+import com.example.data.BackupSnapshotRecord
 import com.example.data.EngagementMilestone
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
@@ -334,6 +335,9 @@ object ProDocumentPrintEngine {
                             <td>
                                 <div class="meta-label">Transaction &amp; Payment Rail</div>
                                 <div class="meta-val">${esc(payment.paymentMethod ?: "ESCROW VAULT")}</div>
+                                ${if (!payment.gatewayProvider.isNullOrBlank()) """<div style="font-size:10.5px;color:#5C6B82;">Gateway: <b>${esc(payment.gatewayProvider)}</b></div>""" else ""}
+                                ${if (!payment.gatewayOrderId.isNullOrBlank()) """<div style="font-size:10.5px;color:#5C6B82;">Order ID: <span class="mono">${esc(payment.gatewayOrderId)}</span></div>""" else ""}
+                                ${if (!payment.gatewayTransactionId.isNullOrBlank()) """<div style="font-size:10.5px;color:#5C6B82;">Txn ID: <span class="mono">${esc(payment.gatewayTransactionId)}</span></div>""" else ""}
                                 ${if (!payment.paymentReference.isNullOrBlank()) """<div style="font-size:10.5px;color:#5C6B82;">Reference / UTR: <span class="mono">${esc(payment.paymentReference)}</span></div>""" else ""}
                             </td>
                             <td>
@@ -804,5 +808,102 @@ object ProDocumentPrintEngine {
 
         val safeJob = reportTitle.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(42)
         launchPrintJob(context, "Admin_Report_$safeJob", html, onError)
+    }
+
+    /**
+     * 5. Enterprise Database Backup Manifest & Cryptographic Integrity Certificate (PDF / Printer)
+     */
+    fun printBackupManifestCertificate(
+        context: Context,
+        snapshot: BackupSnapshotRecord,
+        onError: ((String) -> Unit)? = null
+    ) {
+        val tablesHtml = snapshot.includedTables.joinToString("") { table ->
+            """<span class="badge badge-navy" style="margin:2px 4px 2px 0;">${esc(table.uppercase())}</span>"""
+        }
+        val breakdownRows = snapshot.tableCountsSummary
+            .split("•")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString("") { entry ->
+                val parts = entry.split(":", limit = 2)
+                val col = parts.getOrNull(0)?.trim().orEmpty()
+                val cnt = parts.getOrNull(1)?.trim().orEmpty()
+                """<tr><td class="mono">${esc(col)}</td><td class="num">${esc(cnt)}</td></tr>"""
+            }
+
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head><meta charset="UTF-8"/>${baseCss()}</head>
+            <body class="sans">
+                <div class="header-band">
+                    <div>
+                        <p class="brand-title">DATABASE BACKUP MANIFEST &amp; INTEGRITY CERTIFICATE</p>
+                        <div class="brand-sub">Hire Advocate Super Admin Vault • SHA-256 Tamper-Evident Recovery Record</div>
+                    </div>
+                    <div class="logo-box" style="background:#1B365D;color:#E5C86A;font-weight:700;font-size:16px;">VAULT</div>
+                </div>
+                <div style="padding:18px 22px;border:1px solid #DCE3EE;border-top:none;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                        <span class="badge badge-navy">Snapshot ID: ${esc(snapshot.id)}</span>
+                        <span class="badge badge-green">${esc(snapshot.status)}</span>
+                    </div>
+
+                    <table class="meta-grid">
+                        <tr>
+                            <td>
+                                <div class="meta-label">Backup Label &amp; Trigger</div>
+                                <div class="meta-val">${esc(snapshot.label)}</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">Type: <b>${esc(snapshot.backupType)}</b> • Storage: <b>${esc(snapshot.storageMode)}</b></div>
+                            </td>
+                            <td>
+                                <div class="meta-label">Archive Size &amp; Format</div>
+                                <div class="meta-val">${snapshot.totalRecords} Records (${esc(BackupEngine.formatByteSize(snapshot.payloadSizeBytes))})</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">Format: <span class="mono">${esc(snapshot.encryptionFormat)}</span></div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                <div class="meta-label">Authorized Super Admin</div>
+                                <div class="meta-val">${esc(snapshot.createdByEmail)}</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">UID: <span class="mono">${esc(snapshot.createdByUid)}</span></div>
+                            </td>
+                            <td>
+                                <div class="meta-label">Backup Timestamp</div>
+                                <div class="meta-val">${esc(fmtDate(snapshot.createdAt))}</div>
+                                ${if (!snapshot.localFileName.isNullOrBlank()) """<div style="font-size:10.5px;color:#5C6B82;">Local File: <span class="mono">${esc(snapshot.localFileName)}</span></div>""" else ""}
+                            </td>
+                        </tr>
+                    </table>
+
+                    <div class="section-title">Included Collections (${snapshot.includedTables.size})</div>
+                    <div style="margin:6px 0 12px 0;">$tablesHtml</div>
+
+                    ${if (breakdownRows.isNotBlank()) """
+                    <table class="ledger">
+                        <thead><tr><th>Collection / Table</th><th style="text-align:right;">Records Captured</th></tr></thead>
+                        <tbody>
+                            $breakdownRows
+                            <tr class="total-row"><td>TOTAL SNAPSHOT RECORDS</td><td class="num">${snapshot.totalRecords}</td></tr>
+                        </tbody>
+                    </table>
+                    """ else ""}
+
+                    <div class="seal-box">
+                        <div style="font-weight:700;color:#0B6B44;">&#128737; SHA-256 PAYLOAD INTEGRITY CHECKSUM</div>
+                        <div class="mono" style="font-size:10px;word-break:break-all;margin-top:3px;">${esc(snapshot.checksumSha256)}</div>
+                    </div>
+
+                    <div class="footer-note">
+                        Official Super Admin Disaster Recovery Manifest • Generated on ${esc(fmtNow())}<br/>
+                        Attorney-Client Privileged Messages &amp; Case Documents strictly excluded per BSA Section 132.
+                    </div>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        launchPrintJob(context, "HireAdvocate_BackupCert_${snapshot.id.take(24)}", html, onError)
     }
 }

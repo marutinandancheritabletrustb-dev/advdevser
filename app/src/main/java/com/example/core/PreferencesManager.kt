@@ -35,7 +35,9 @@ data class AppPreferences(
     val paymentPinSalt: String = "",
     val paymentPinHash: String = "",
     val failedPinAttempts: Int = 0,
-    val pinLockoutUntilMs: Long = 0L
+    val pinLockoutUntilMs: Long = 0L,
+    val lastLocalBackupAtMs: Long = 0L,
+    val lastLocalBackupFile: String = ""
 ) {
     val hasAppPin: Boolean get() = appPinSalt.isNotBlank() && appPinHash.isNotBlank()
     val hasPaymentPin: Boolean get() = paymentPinSalt.isNotBlank() && paymentPinHash.isNotBlank()
@@ -60,6 +62,8 @@ class PreferencesManager(private val context: Context) {
         val PAYMENT_PIN_HASH = stringPreferencesKey("payment_pin_hash")
         val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
         val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
+        val LAST_LOCAL_BACKUP_MS = longPreferencesKey("last_local_backup_ms")
+        val LAST_LOCAL_BACKUP_FILE = stringPreferencesKey("last_local_backup_file")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.hireAdvocateDataStore.data.map { prefs ->
@@ -80,7 +84,9 @@ class PreferencesManager(private val context: Context) {
             paymentPinSalt = prefs[Keys.PAYMENT_PIN_SALT] ?: "",
             paymentPinHash = prefs[Keys.PAYMENT_PIN_HASH] ?: "",
             failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
-            pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L
+            pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L,
+            lastLocalBackupAtMs = prefs[Keys.LAST_LOCAL_BACKUP_MS] ?: 0L,
+            lastLocalBackupFile = prefs[Keys.LAST_LOCAL_BACKUP_FILE] ?: ""
         )
     }
 
@@ -164,6 +170,13 @@ class PreferencesManager(private val context: Context) {
         context.hireAdvocateDataStore.edit { prefs ->
             prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
             prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun recordLocalBackupMeta(timestampMs: Long, fileName: String) {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.LAST_LOCAL_BACKUP_MS] = timestampMs
+            prefs[Keys.LAST_LOCAL_BACKUP_FILE] = fileName
         }
     }
 }

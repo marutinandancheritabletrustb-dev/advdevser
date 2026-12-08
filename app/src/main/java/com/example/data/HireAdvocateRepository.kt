@@ -3,10 +3,15 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
+import com.example.core.BackupEngine
 import com.example.core.EncodedAttachment
 import com.example.core.GRIEVANCE_OFFICER_NAME
+import com.example.core.GatewayCaptureRequest
+import com.example.core.GatewayCaptureResult
+import com.example.core.GatewayOrderRequest
 import com.example.core.INDIA_LEGAL_POLICY_VERSION
 import com.example.core.OperationType
+import com.example.core.PaymentGatewayRegistry
 import com.example.core.SecurityEngine
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
@@ -414,11 +419,24 @@ class HireAdvocateRepository(
                 targetId = uid,
                 details = "User executed instant DPDP Act Section 12 account & profile erasure"
             )
-            // Remove public advocate directory listing if this user had one
+            // Remove public advocate directory listing & private verification docs / payout methods if present
             runCatching {
                 val advRef = db.collection("advocates").document(uid)
                 if (advRef.get().await().exists()) {
+                    val vDocs = advRef.collection("verification_docs").get().await()
+                    if (!vDocs.isEmpty) {
+                        deleteDocumentRefsInChunks(vDocs.documents.map { it.reference })
+                    }
                     advRef.delete().await()
+                }
+            }
+            runCatching {
+                val payoutMethods = db.collection("payout_methods")
+                    .whereEqualTo("advocateId", uid)
+                    .get()
+                    .await()
+                if (!payoutMethods.isEmpty) {
+                    deleteDocumentRefsInChunks(payoutMethods.documents.map { it.reference })
                 }
             }
             // Mark any active consents as withdrawn
@@ -582,8 +600,10 @@ class HireAdvocateRepository(
             val safeBarCouncil = profile.stateBarCouncil.trim().let { if (it.length >= 3) it else "Bar Council of India" }.take(120)
             val safeQualifications = profile.qualifications.trim().let { if (it.length >= 2) it else "LL.B." }.take(180)
             val safeCity = profile.city.trim().take(80)
-            val safeDistrict = profile.district.trim().let { if (it.length >= 2) it else safeCity }.take(80)
             val safeState = profile.state.trim().take(80)
+            require(safeCity.length >= 2) { "City is required (min 2 characters)." }
+            require(safeState.length >= 2) { "State is required (min 2 characters)." }
+            val safeDistrict = profile.district.trim().let { if (it.length >= 2) it else safeCity }.take(80)
             val safePin = profile.pinCode.trim().let { if (it.length >= 4) it else "395001" }.take(12)
 
             val docExists = isExisting || db.collection("advocates").document(advocateId).get().await().exists()
@@ -738,12 +758,16 @@ class HireAdvocateRepository(
         val path = "advocates/$advocateId/verification_docs/$docId"
         return try {
             requireUserId()
+            val cleanTitle = title.trim()
+            val cleanFileName = fileName.trim()
+            require(cleanTitle.length >= 2) { "Document title must be at least 2 characters." }
+            require(cleanFileName.isNotEmpty()) { "Document file name is required." }
             val payload = sanitizeMap(
                 mapOf(
                     "advocateId" to advocateId,
-                    "documentTitle" to title.trim().take(140),
+                    "documentTitle" to cleanTitle.take(140),
                     "documentType" to docType,
-                    "fileName" to fileName.trim().take(200),
+                    "fileName" to cleanFileName.take(200),
                     "enrollmentReference" to enrollmentReference?.trim()?.takeIf { it.isNotBlank() }?.take(80),
                     "mimeType" to "application/pdf",
                     "reviewStatus" to "SUBMITTED",
@@ -833,10 +857,10 @@ class HireAdvocateRepository(
                     "agentId" to agentId?.takeIf { it.isNotBlank() },
                     "agentName" to agentName?.trim()?.takeIf { it.isNotBlank() }?.take(120),
                     "subject" to subject.trim().take(180),
-                    "practiceArea" to practiceArea.trim().take(80),
+                    "practiceArea" to practiceArea.trim().let { if (it.length >= 2) it else "Civil" }.take(80),
                     "description" to description.trim().take(2500),
-                    "state" to state.trim().ifBlank { advocate.state }.take(80),
-                    "district" to district.trim().ifBlank { advocate.district }.take(80),
+                    "state" to state.trim().let { if (it.length >= 2) it else advocate.state.ifBlank { "Gujarat" } }.take(80),
+                    "district" to district.trim().let { if (it.length >= 2) it else advocate.district.ifBlank { "Surat" } }.take(80),
                     "courtName" to courtName?.trim()?.takeIf { it.isNotBlank() }?.take(150),
                     "conflictParty" to conflictParty?.trim()?.takeIf { it.isNotBlank() }?.take(200),
                     "preferredChannel" to preferredChannel,
@@ -1787,16 +1811,52 @@ class HireAdvocateRepository(
         enquiry: LegalEnquiry,
         milestone: EngagementMilestone,
         applyGst18: Boolean,
-        paymentMethod: SandboxPaymentMethod
+        paymentMethod: SandboxPaymentMethod,
+        gatewayProviderWire: String = PaymentGatewayProvider.SANDBOX_SIMULATOR.wireValue,
+        sandboxScenario: SandboxCheckoutScenario = SandboxCheckoutScenario.INSTANT_SUCCESS,
+        payerHint: String = "",
+        idempotencyKeyOverride: String? = null
     ): Result<String> {
         val paymentId = "pay_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "payments/$paymentId"
         return try {
             val uid = requireUserId()
             require(uid == enquiry.clientId) { "Only the client can fund escrow for this milestone." }
+            require(MilestoneStatus.fromWire(milestone.status) == MilestoneStatus.PROPOSED) {
+                "This milestone has already been funded or processed."
+            }
             val gst = SecurityEngine.computeGstBreakdown(milestone.amountInr, applyGst18)
             val invNum = "ESC-${(100000..999999).random()}"
-            val sandboxRef = "SBX-${paymentMethod.wireValue.takeLast(4)}-${(100000..999999).random()}"
+            val idemKey = idempotencyKeyOverride?.takeIf { it.isNotBlank() } ?: PaymentGatewayRegistry.newIdempotencyKey()
+            val adapter = PaymentGatewayRegistry.resolve(PaymentEnvironment.SANDBOX_TESTING.wireValue, gatewayProviderWire)
+            val order = adapter.createOrder(
+                GatewayOrderRequest(
+                    invoiceNumber = invNum,
+                    enquiryId = enquiry.id,
+                    milestoneId = milestone.id,
+                    clientId = enquiry.clientId,
+                    advocateId = enquiry.advocateId,
+                    amountInr = gst.totalAmountInr,
+                    paymentMethod = paymentMethod.wireValue,
+                    idempotencyKey = idemKey
+                )
+            ).getOrThrow()
+
+            val capture = adapter.authorizeAndCapture(
+                GatewayCaptureRequest(
+                    orderId = order.orderId,
+                    amountInr = gst.totalAmountInr,
+                    paymentMethod = paymentMethod.wireValue,
+                    idempotencyKey = idemKey,
+                    payerHint = payerHint,
+                    sandboxScenario = sandboxScenario
+                )
+            )
+            val captured = when (capture) {
+                is GatewayCaptureResult.Captured -> capture
+                is GatewayCaptureResult.Declined -> return Result.failure(IllegalStateException(capture.userMessage))
+            }
+
             val hash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = paymentId,
                 enquiryId = enquiry.id,
@@ -1827,8 +1887,13 @@ class HireAdvocateRepository(
                     "description" to "Escrow Vault: ${milestone.title} (${milestone.scopeDescription.take(180)})".take(500),
                     "status" to PaymentStatus.ESCROW_FUNDED.wireValue,
                     "paymentMethod" to paymentMethod.wireValue,
-                    "paymentReference" to sandboxRef,
-                    "sandboxMode" to true,
+                    "paymentReference" to captured.paymentReference.take(120),
+                    "gatewayProvider" to captured.provider.wireValue,
+                    "gatewayOrderId" to captured.orderId.take(80),
+                    "gatewayTransactionId" to captured.transactionId.take(80),
+                    "gatewaySignature" to captured.signature.take(128),
+                    "idempotencyKey" to captured.idempotencyKey.take(80),
+                    "sandboxMode" to captured.sandboxMode,
                     "ledgerHash" to hash,
                     "previousLedgerHash" to "GENESIS",
                     "lastActorUid" to uid,
@@ -1853,7 +1918,7 @@ class HireAdvocateRepository(
                 action = "ESCROW_FUNDED_SANDBOX",
                 category = "PAYMENT",
                 targetId = paymentId,
-                details = "Client funded Sandbox Escrow $invNum (₹${gst.totalAmountInr}) via ${paymentMethod.label} for '${milestone.title}'. Seal ${SecurityEngine.shortHash(hash)}"
+                details = "Client funded Sandbox Escrow $invNum (₹${gst.totalAmountInr}) via ${paymentMethod.label} [${captured.orderId}]. Seal ${SecurityEngine.shortHash(hash)}"
             )
             sendNotification(
                 recipientId = enquiry.advocateId,
@@ -1886,12 +1951,49 @@ class HireAdvocateRepository(
 
     suspend fun clientFundPendingInvoiceEscrow(
         payment: PaymentRecord,
-        paymentMethod: SandboxPaymentMethod
-    ): Result<Unit> {
+        paymentMethod: SandboxPaymentMethod,
+        gatewayProviderWire: String = PaymentGatewayProvider.SANDBOX_SIMULATOR.wireValue,
+        sandboxScenario: SandboxCheckoutScenario = SandboxCheckoutScenario.INSTANT_SUCCESS,
+        payerHint: String = "",
+        idempotencyKeyOverride: String? = null
+    ): Result<PaymentRecord> {
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
-            val sandboxRef = "SBX-${paymentMethod.wireValue.takeLast(4)}-${(100000..999999).random()}"
+            require(uid == payment.clientId) { "Only the billed client can fund this invoice." }
+            require(PaymentStatus.fromWire(payment.status) == PaymentStatus.PENDING) {
+                "Invoice ${payment.invoiceNumber} is already funded or settled."
+            }
+            val idemKey = idempotencyKeyOverride?.takeIf { it.isNotBlank() } ?: PaymentGatewayRegistry.newIdempotencyKey()
+            val adapter = PaymentGatewayRegistry.resolve(PaymentEnvironment.SANDBOX_TESTING.wireValue, gatewayProviderWire)
+            val order = adapter.createOrder(
+                GatewayOrderRequest(
+                    invoiceNumber = payment.invoiceNumber,
+                    enquiryId = payment.enquiryId,
+                    milestoneId = payment.milestoneId,
+                    clientId = payment.clientId,
+                    advocateId = payment.advocateId,
+                    amountInr = payment.effectiveTotalInr,
+                    paymentMethod = paymentMethod.wireValue,
+                    idempotencyKey = idemKey
+                )
+            ).getOrThrow()
+
+            val capture = adapter.authorizeAndCapture(
+                GatewayCaptureRequest(
+                    orderId = order.orderId,
+                    amountInr = payment.effectiveTotalInr,
+                    paymentMethod = paymentMethod.wireValue,
+                    idempotencyKey = idemKey,
+                    payerHint = payerHint,
+                    sandboxScenario = sandboxScenario
+                )
+            )
+            val captured = when (capture) {
+                is GatewayCaptureResult.Captured -> capture
+                is GatewayCaptureResult.Declined -> return Result.failure(IllegalStateException(capture.userMessage))
+            }
+
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = payment.id,
@@ -1907,8 +2009,13 @@ class HireAdvocateRepository(
                 mapOf(
                     "status" to PaymentStatus.ESCROW_FUNDED.wireValue,
                     "paymentMethod" to paymentMethod.wireValue,
-                    "paymentReference" to sandboxRef,
-                    "sandboxMode" to true,
+                    "paymentReference" to captured.paymentReference.take(120),
+                    "gatewayProvider" to captured.provider.wireValue,
+                    "gatewayOrderId" to captured.orderId.take(80),
+                    "gatewayTransactionId" to captured.transactionId.take(80),
+                    "gatewaySignature" to captured.signature.take(128),
+                    "idempotencyKey" to captured.idempotencyKey.take(80),
+                    "sandboxMode" to captured.sandboxMode,
                     "escrowFundedAt" to FieldValue.serverTimestamp(),
                     "previousLedgerHash" to prevHash,
                     "ledgerHash" to nextHash,
@@ -1934,7 +2041,7 @@ class HireAdvocateRepository(
                 action = "PAYMENT_ESCROW_FUNDED",
                 category = "PAYMENT",
                 targetId = payment.id,
-                details = "Client locked ₹${payment.effectiveTotalInr} in Sandbox Escrow via ${paymentMethod.label} ($sandboxRef). Seal ${SecurityEngine.shortHash(nextHash)}"
+                details = "Client locked ₹${payment.effectiveTotalInr} in Sandbox Escrow via ${paymentMethod.label} [${captured.orderId} / ${captured.transactionId}]. Seal ${SecurityEngine.shortHash(nextHash)}"
             )
             sendNotification(
                 recipientId = payment.advocateId,
@@ -1956,7 +2063,22 @@ class HireAdvocateRepository(
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
             )
-            Result.success(Unit)
+            val updatedPayment = payment.copy(
+                status = PaymentStatus.ESCROW_FUNDED.wireValue,
+                paymentMethod = paymentMethod.wireValue,
+                paymentReference = captured.paymentReference,
+                gatewayProvider = captured.provider.wireValue,
+                gatewayOrderId = captured.orderId,
+                gatewayTransactionId = captured.transactionId,
+                gatewaySignature = captured.signature,
+                idempotencyKey = captured.idempotencyKey,
+                sandboxMode = captured.sandboxMode,
+                previousLedgerHash = prevHash,
+                ledgerHash = nextHash,
+                lastActorUid = uid,
+                escrowFundedAt = Timestamp.now()
+            )
+            Result.success(updatedPayment)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2699,6 +2821,9 @@ class HireAdvocateRepository(
             requireUserId()
             val docRef = db.collection("platform_config").document("compliance")
             val exists = docRef.get().await().exists()
+            // Strict safety guard: keep SANDBOX_TESTING active until live gateway credentials are provisioned
+            val safeEnv = PaymentEnvironment.SANDBOX_TESTING.wireValue
+            val safeProvider = PaymentGatewayProvider.fromWire(config.paymentGatewayProvider).wireValue
             val baseFields = mutableMapOf<String, Any>(
                 "marketplaceProposalsEnabled" to config.marketplaceProposalsEnabled,
                 "paymentsModuleEnabled" to config.paymentsModuleEnabled,
@@ -2706,6 +2831,9 @@ class HireAdvocateRepository(
                 "publicRatingsEnabled" to config.publicRatingsEnabled,
                 "agentCommissionEnabled" to config.agentCommissionEnabled,
                 "advocatePhotosPublic" to config.advocatePhotosPublic,
+                "paymentEnvironment" to safeEnv,
+                "paymentGatewayProvider" to safeProvider,
+                "requirePaymentPinForAll" to config.requirePaymentPinForAll,
                 "complianceNotice" to config.complianceNotice.trim().take(600),
                 "updatedBy" to currentUserEmail().take(150),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -2722,7 +2850,7 @@ class HireAdvocateRepository(
                 category = "COMPLIANCE",
                 severity = "HIGH",
                 targetId = "compliance",
-                details = "Updated BCI Rule 36 flags (payments=${config.paymentsModuleEnabled}, paidRanking=${config.paidRankingEnabled}, ratings=${config.publicRatingsEnabled})"
+                details = "Updated BCI & Payment flags (payments=${config.paymentsModuleEnabled}, gateway=$safeProvider [$safeEnv], pinAll=${config.requirePaymentPinForAll})"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -3266,7 +3394,7 @@ class HireAdvocateRepository(
             recordAuditLog(
                 actorRole = "ADVOCATE",
                 action = if (cleanLogo != null) "ADVOCATE_CHAMBER_LOGO_UPDATED" else "ADVOCATE_CHAMBER_LOGO_REMOVED",
-                category = "PROFILE",
+                category = "VERIFICATION",
                 targetId = uid,
                 details = if (cleanLogo != null) "Advocate updated official chamber logo for legal agreements." else "Advocate removed chamber logo."
             )
@@ -3493,10 +3621,10 @@ class HireAdvocateRepository(
                     "advocateName" to advocate.fullName.ifBlank { "Advocate" }.take(120),
                     "advocatePhotoUrl" to advocate.photoUrl?.take(140000),
                     "subject" to cleanSubj.take(180),
-                    "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                    "practiceArea" to practiceArea.trim().let { if (it.length >= 2) it else "Civil" }.take(80),
                     "description" to cleanDesc.take(2500),
-                    "state" to state.trim().ifBlank { advocate.state.ifBlank { "Gujarat" } }.take(80),
-                    "district" to district.trim().ifBlank { advocate.district.ifBlank { "Surat" } }.take(80),
+                    "state" to state.trim().let { if (it.length >= 2) it else advocate.state.ifBlank { "Gujarat" } }.take(80),
+                    "district" to district.trim().let { if (it.length >= 2) it else advocate.district.ifBlank { "Surat" } }.take(80),
                     "courtName" to courtName?.trim()?.takeIf { it.isNotBlank() }?.take(150),
                     "conflictParty" to conflictParty?.trim()?.takeIf { it.isNotBlank() }?.take(200),
                     "preferredChannel" to "IN_APP_CHAT",
@@ -3546,10 +3674,10 @@ class HireAdvocateRepository(
             require(description.trim().isNotEmpty()) { "Description is required." }
             val updates = LinkedHashMap<String, Any>()
             updates["subject"] = subject.trim().take(180)
-            updates["practiceArea"] = practiceArea.trim().ifBlank { enquiry.practiceArea }.take(80)
+            updates["practiceArea"] = practiceArea.trim().let { if (it.length >= 2) it else enquiry.practiceArea.ifBlank { "Civil" } }.take(80)
             updates["description"] = description.trim().take(2500)
-            updates["state"] = state.trim().ifBlank { enquiry.state }.take(80)
-            updates["district"] = district.trim().ifBlank { enquiry.district }.take(80)
+            updates["state"] = state.trim().let { if (it.length >= 2) it else enquiry.state.ifBlank { "Gujarat" } }.take(80)
+            updates["district"] = district.trim().let { if (it.length >= 2) it else enquiry.district.ifBlank { "Surat" } }.take(80)
             courtName?.trim()?.takeIf { it.isNotBlank() }?.let { updates["courtName"] = it.take(150) }
             updates["status"] = status.wireValue
             milestoneSummary?.trim()?.takeIf { it.isNotBlank() }?.let { updates["milestoneSummary"] = it.take(800) }
@@ -3684,13 +3812,17 @@ class HireAdvocateRepository(
             require(baseAmountInr in 1L..50000000L) { "Amount must be between ₹1 and ₹5,00,00,000." }
             require(description.trim().length >= 3) { "Description must be at least 3 characters." }
             val gst = SecurityEngine.computeGstBreakdown(baseAmountInr, applyGst18)
+            val safeRefunded = when (status) {
+                PaymentStatus.REFUNDED -> gst.totalAmountInr
+                else -> payment.effectiveRefundedInr.coerceAtMost(gst.totalAmountInr)
+            }
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = payment.id,
                 enquiryId = payment.enquiryId,
                 milestoneId = payment.milestoneId,
                 totalAmountInr = gst.totalAmountInr,
-                refundedAmountInr = payment.effectiveRefundedInr.coerceAtMost(gst.totalAmountInr),
+                refundedAmountInr = safeRefunded,
                 status = status.wireValue,
                 actorUid = uid,
                 previousHash = prevHash
@@ -3702,11 +3834,20 @@ class HireAdvocateRepository(
             updates["gstRatePercent"] = gst.gstRatePercent
             updates["gstAmountInr"] = gst.gstAmountInr
             updates["totalAmountInr"] = gst.totalAmountInr
+            if (safeRefunded != payment.effectiveRefundedInr) {
+                updates["refundedAmountInr"] = safeRefunded
+            }
             updates["status"] = status.wireValue
             paymentReference?.trim()?.takeIf { it.isNotBlank() }?.let { updates["paymentReference"] = it.take(120) }
             adminResolutionNote?.trim()?.takeIf { it.isNotBlank() }?.let { updates["adminResolutionNote"] = it.take(600) }
+            if (status == PaymentStatus.ESCROW_FUNDED && payment.escrowFundedAt == null) {
+                updates["escrowFundedAt"] = FieldValue.serverTimestamp()
+            }
             if (status == PaymentStatus.RELEASED && payment.releasedAt == null) {
                 updates["releasedAt"] = FieldValue.serverTimestamp()
+            }
+            if (status == PaymentStatus.REFUNDED && payment.refundedAt == null) {
+                updates["refundedAt"] = FieldValue.serverTimestamp()
             }
             updates["previousLedgerHash"] = prevHash
             updates["ledgerHash"] = nextHash
@@ -3902,6 +4043,493 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "admin_truncate")
+            Result.failure(e)
+        }
+    }
+
+    // ==================== ADMIN ENTERPRISE BACKUP, SCHEDULE & RECOVERY ====================
+
+    fun observeBackupSchedule(): Flow<BackupScheduleConfig> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(BackupScheduleConfig())
+            return@flow
+        }
+        emitAll(
+            db.collection("platform_config").document("backup_schedule")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(BackupScheduleConfig::class.java) ?: BackupScheduleConfig()
+                    else BackupScheduleConfig()
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(BackupScheduleConfig())
+                }
+        )
+    }
+
+    fun observeBackupSnapshots(): Flow<List<BackupSnapshotRecord>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("backup_snapshots")
+                .snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { it.toObject(BackupSnapshotRecord::class.java) }
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun adminSaveBackupSchedule(config: BackupScheduleConfig): Result<Unit> {
+        val path = "platform_config/backup_schedule"
+        return try {
+            requireUserId()
+            val freq = BackupFrequency.fromWire(config.frequency)
+            val safeTables = config.includedTables
+                .filter { BackupTableOption.fromCollectionName(it) != null }
+                .ifEmpty { BackupTableOption.entries.map { it.collectionName } }
+            val nextMillis = if (config.enabled && freq != BackupFrequency.MANUAL_ONLY) {
+                BackupEngine.computeNextScheduledTimeMillis(
+                    frequency = freq,
+                    hour24 = config.scheduledHour24.toInt(),
+                    minute = config.scheduledMinute.toInt()
+                )
+            } else 0L
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "enabled" to config.enabled,
+                    "frequency" to freq.wireValue,
+                    "scheduledHour24" to config.scheduledHour24.coerceIn(0L, 23L),
+                    "scheduledMinute" to config.scheduledMinute.coerceIn(0L, 59L),
+                    "retentionCount" to config.retentionCount.coerceIn(1L, 30L),
+                    "includedTables" to safeTables,
+                    "autoBackupBeforeReset" to config.autoBackupBeforeReset,
+                    "autoSaveLocalCopy" to config.autoSaveLocalCopy,
+                    "lastRunAt" to config.lastRunAt,
+                    "nextScheduledAtMillis" to nextMillis,
+                    "lastBackupId" to config.lastBackupId?.take(128),
+                    "lastStatus" to config.lastStatus.ifBlank { "CONFIGURED" }.take(40),
+                    "updatedBy" to currentUserEmail().take(150),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("platform_config").document("backup_schedule").set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "BACKUP_SCHEDULE_UPDATED",
+                category = "SECURITY",
+                severity = "INFO",
+                targetId = "backup_schedule",
+                details = "Backup schedule saved: enabled=${config.enabled}, freq=${freq.wireValue}, time=${String.format("%02d:%02d", config.scheduledHour24, config.scheduledMinute)}, retention=${config.retentionCount}, tables=${safeTables.size}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Captures a full or selective database backup across allowed admin collections.
+     * BSA s.132 Compliance: NEVER reads enquiries/{id}/messages or enquiries/{id}/documents.
+     * Returns Pair(savedSnapshotRecord, exportReadyJsonString).
+     */
+    suspend fun adminCreateBackup(
+        context: Context,
+        selectedTables: Set<BackupTableOption>,
+        label: String,
+        backupType: BackupType,
+        saveLocalCopy: Boolean,
+        encryptionPassphrase: String? = null,
+        retentionCount: Int = 7
+    ): Result<Pair<BackupSnapshotRecord, String>> {
+        if (selectedTables.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one table to back up."))
+        }
+        val backupId = "bkp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "backup_snapshots/$backupId"
+        return try {
+            val uid = requireUserId()
+            val email = currentUserEmail()
+
+            val collectionsData = linkedMapOf<String, Map<String, Map<String, Any?>>>()
+            val verifDocsByAdv = linkedMapOf<String, Map<String, Map<String, Any?>>>()
+            val milestonesByEnq = linkedMapOf<String, Map<String, Map<String, Any?>>>()
+            val countParts = mutableListOf<String>()
+            var totalRecords = 0L
+
+            for (table in selectedTables.sortedBy { it.ordinal }) {
+                val snap = db.collection(table.collectionName).get().await()
+                val docsMap = linkedMapOf<String, Map<String, Any?>>()
+                for (doc in snap.documents) {
+                    val data = doc.data ?: continue
+                    docsMap[doc.id] = data
+                    totalRecords++
+
+                    if (table == BackupTableOption.ADVOCATES) {
+                        val vSnap = doc.reference.collection("verification_docs").get().await()
+                        if (!vSnap.isEmpty) {
+                            val vMap = linkedMapOf<String, Map<String, Any?>>()
+                            for (vDoc in vSnap.documents) {
+                                vDoc.data?.let {
+                                    vMap[vDoc.id] = it
+                                    totalRecords++
+                                }
+                            }
+                            if (vMap.isNotEmpty()) verifDocsByAdv[doc.id] = vMap
+                        }
+                    } else if (table == BackupTableOption.ENQUIRIES) {
+                        val mSnap = doc.reference.collection("milestones").get().await()
+                        if (!mSnap.isEmpty) {
+                            val mMap = linkedMapOf<String, Map<String, Any?>>()
+                            for (mDoc in mSnap.documents) {
+                                mDoc.data?.let {
+                                    mMap[mDoc.id] = it
+                                    totalRecords++
+                                }
+                            }
+                            if (mMap.isNotEmpty()) milestonesByEnq[doc.id] = mMap
+                        }
+                    }
+                }
+                collectionsData[table.collectionName] = docsMap
+                countParts.add("${table.collectionName}:${docsMap.size}")
+            }
+
+            val cleanLabel = label.trim().ifBlank { "${backupType.label} (${selectedTables.size} tables)" }.take(120)
+            val includedNames = selectedTables.map { it.collectionName }
+            val (plainJson, checksumSha256) = BackupEngine.buildBackupArchiveJson(
+                label = cleanLabel,
+                backupType = backupType.wireValue,
+                createdByEmail = email,
+                includedTables = includedNames,
+                collections = collectionsData,
+                verificationDocsByAdvocate = verifDocsByAdv,
+                milestonesByEnquiry = milestonesByEnq
+            )
+
+            val useEncryption = !encryptionPassphrase.isNullOrBlank()
+            val finalExportPayload = if (useEncryption) {
+                BackupEngine.encryptBackupPayload(plainJson, encryptionPassphrase!!.trim())
+            } else {
+                plainJson
+            }
+
+            val payloadBytes = finalExportPayload.toByteArray(Charsets.UTF_8).size.toLong()
+            val localFileName = if (saveLocalCopy) {
+                val fName = BackupEngine.generateBackupFileName(cleanLabel, useEncryption)
+                BackupEngine.saveLocalBackupFile(context, fName, finalExportPayload).getOrNull()?.name
+            } else null
+
+            if (saveLocalCopy) {
+                BackupEngine.pruneLocalBackups(context, retentionCount)
+            }
+
+            // Store inline payload in Firestore when under 680 KB so cloud snapshots support 1-tap restore
+            val cloudInlinePayload = if (finalExportPayload.length <= 680_000) finalExportPayload else null
+            val storageMode = when {
+                cloudInlinePayload != null && localFileName != null -> "CLOUD_AND_LOCAL"
+                cloudInlinePayload != null -> "CLOUD_ONLY"
+                else -> "LOCAL_ONLY"
+            }
+            val encryptionFormat = if (useEncryption) "AES256_GCM_V1" else "JSON_SHA256_V1"
+            val summaryStr = countParts.joinToString(" • ").take(600)
+            val notesStr = if (cloudInlinePayload == null) {
+                "Archive exceeded 680 KB cloud inline limit; stored in local rolling vault & ready for SAF file export."
+            } else if (useEncryption) {
+                "AES-256-GCM encrypted snapshot. Passphrase required to restore."
+            } else {
+                "SHA-256 verified cloud + local recovery snapshot."
+            }
+
+            val snapshotPayload = sanitizeMap(
+                mapOf(
+                    "label" to cleanLabel,
+                    "backupType" to backupType.wireValue,
+                    "storageMode" to storageMode,
+                    "includedTables" to includedNames,
+                    "totalRecords" to totalRecords,
+                    "tableCountsSummary" to summaryStr,
+                    "payloadSizeBytes" to payloadBytes,
+                    "checksumSha256" to checksumSha256,
+                    "encryptionFormat" to encryptionFormat,
+                    "payloadJson" to cloudInlinePayload,
+                    "localFileName" to localFileName,
+                    "createdByUid" to uid,
+                    "createdByEmail" to email.take(150),
+                    "status" to "COMPLETED",
+                    "notes" to notesStr,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("backup_snapshots").document(backupId).set(snapshotPayload).await()
+
+            // Update schedule lastRunAt / nextScheduledAtMillis if schedule doc exists
+            runCatching {
+                val schedRef = db.collection("platform_config").document("backup_schedule")
+                val schedSnap = schedRef.get().await()
+                val cur = if (schedSnap.exists()) {
+                    schedSnap.toObject(BackupScheduleConfig::class.java) ?: BackupScheduleConfig()
+                } else {
+                    BackupScheduleConfig()
+                }
+                val freq = BackupFrequency.fromWire(cur.frequency)
+                val nextMs = if (cur.enabled && freq != BackupFrequency.MANUAL_ONLY) {
+                    BackupEngine.computeNextScheduledTimeMillis(freq, cur.scheduledHour24.toInt(), cur.scheduledMinute.toInt())
+                } else 0L
+                val schedUpdate = sanitizeMap(
+                    mapOf(
+                        "enabled" to cur.enabled,
+                        "frequency" to cur.frequency,
+                        "scheduledHour24" to cur.scheduledHour24,
+                        "scheduledMinute" to cur.scheduledMinute,
+                        "retentionCount" to cur.retentionCount.coerceIn(1L, 30L),
+                        "includedTables" to cur.includedTables.ifEmpty { includedNames },
+                        "autoBackupBeforeReset" to cur.autoBackupBeforeReset,
+                        "autoSaveLocalCopy" to cur.autoSaveLocalCopy,
+                        "lastRunAt" to FieldValue.serverTimestamp(),
+                        "nextScheduledAtMillis" to nextMs,
+                        "lastBackupId" to backupId,
+                        "lastStatus" to "SUCCESS_${totalRecords}_RECS".take(40),
+                        "updatedBy" to email.take(150),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                schedRef.set(schedUpdate).await()
+            }
+
+            // Enforce retention policy on cloud snapshots (prune oldest beyond retentionCount)
+            runCatching {
+                val allSnaps = db.collection("backup_snapshots").get().await().documents
+                    .sortedByDescending { it.getTimestamp("createdAt")?.seconds ?: Long.MAX_VALUE }
+                val keepLimit = retentionCount.coerceIn(1, 30)
+                if (allSnaps.size > keepLimit) {
+                    val toDelete = allSnaps.drop(keepLimit).map { it.reference }
+                    deleteDocumentRefsInChunks(toDelete)
+                }
+            }
+
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_BACKUP_CREATED",
+                category = "SECURITY",
+                severity = "INFO",
+                targetId = backupId,
+                details = "Created ${backupType.label} '$cleanLabel' ($totalRecords records, ${BackupEngine.formatByteSize(payloadBytes)}, SHA-256 ${SecurityEngine.shortHash(checksumSha256)})"
+            )
+
+            val createdRecord = BackupSnapshotRecord(
+                id = backupId,
+                label = cleanLabel,
+                backupType = backupType.wireValue,
+                storageMode = storageMode,
+                includedTables = includedNames,
+                totalRecords = totalRecords,
+                tableCountsSummary = summaryStr,
+                payloadSizeBytes = payloadBytes,
+                checksumSha256 = checksumSha256,
+                encryptionFormat = encryptionFormat,
+                payloadJson = cloudInlinePayload,
+                localFileName = localFileName,
+                createdByUid = uid,
+                createdByEmail = email,
+                status = "COMPLETED",
+                notes = notesStr,
+                createdAt = Timestamp.now()
+            )
+            Result.success(createdRecord to finalExportPayload)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminVerifyBackupSnapshot(
+        snapshot: BackupSnapshotRecord,
+        rawJsonOverride: String? = null,
+        passphrase: String? = null
+    ): Result<Boolean> {
+        val path = "backup_snapshots/${snapshot.id}"
+        return try {
+            requireUserId()
+            val sourceJson = rawJsonOverride ?: snapshot.payloadJson
+                ?: return Result.failure(IllegalStateException("Snapshot payload is not inline in cloud. Load the local or exported file to verify."))
+            val parsed = BackupEngine.parseAndVerifyBackupArchive(sourceJson, passphrase).getOrThrow()
+            val matchesRecorded = parsed.checksumVerified &&
+                parsed.checksumSha256.equals(snapshot.checksumSha256, ignoreCase = true)
+
+            if (snapshot.id.isNotBlank()) {
+                db.collection("backup_snapshots").document(snapshot.id).update(
+                    mapOf(
+                        "status" to if (matchesRecorded) "VERIFIED" else "FAILED",
+                        "notes" to if (matchesRecorded) {
+                            "SHA-256 checksum independently verified (${parsed.totalRecords} records intact)."
+                        } else {
+                            "Integrity check failed: checksum mismatch detected."
+                        }
+                    )
+                ).await()
+            }
+            Result.success(matchesRecorded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Safely restores selected collections from a verified JSON or AES-256-GCM backup archive.
+     * Cryptographically verifies SHA-256 BEFORE writing any document to Firestore.
+     */
+    suspend fun adminRestoreFromBackupJson(
+        rawJson: String,
+        passphrase: String? = null,
+        selectedTables: Set<BackupTableOption> = BackupTableOption.entries.toSet(),
+        snapshotIdToMark: String? = null
+    ): Result<Map<String, Int>> {
+        if (selectedTables.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one table to restore."))
+        }
+        return try {
+            requireUserId()
+            val parsed = BackupEngine.parseAndVerifyBackupArchive(rawJson, passphrase).getOrThrow()
+            if (!parsed.checksumVerified) {
+                return Result.failure(IllegalStateException("Backup integrity verification FAILED (SHA-256 mismatch). Restore aborted to protect database."))
+            }
+
+            val allowedNames = selectedTables.map { it.collectionName }.toSet()
+            val restoredCounts = linkedMapOf<String, Int>()
+            val pendingWrites = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+
+            // Restore in dependency-safe order (users -> advocates -> enquiries -> rest)
+            val orderedTables = BackupTableOption.entries.filter { it.collectionName in allowedNames }
+            for (table in orderedTables) {
+                val colName = table.collectionName
+                val docs = parsed.collections[colName].orEmpty()
+                if (docs.isEmpty()) continue
+
+                // Immutable audit_logs & consents only restore missing documents (never overwrite existing)
+                val existingIds: Set<String> = if (colName == "audit_logs" || colName == "consents") {
+                    db.collection(colName).get().await().documents.map { it.id }.toSet()
+                } else emptySet()
+
+                var countForCol = 0
+                for ((docId, rawData) in docs) {
+                    if (colName == "platform_config" && docId != "compliance" && docId != "backup_schedule") continue
+                    if (docId in existingIds) continue
+                    val clean = sanitizeMap(rawData)
+                    if (clean.isEmpty()) continue
+                    pendingWrites.add(db.collection(colName).document(docId) to clean)
+                    countForCol++
+                }
+                restoredCounts[colName] = countForCol
+
+                if (table == BackupTableOption.ADVOCATES) {
+                    var subCount = 0
+                    for ((advId, vDocs) in parsed.verificationDocsByAdvocate) {
+                        for ((vId, rawData) in vDocs) {
+                            val clean = sanitizeMap(rawData)
+                            if (clean.isNotEmpty()) {
+                                pendingWrites.add(
+                                    db.collection("advocates").document(advId)
+                                        .collection("verification_docs").document(vId) to clean
+                                )
+                                subCount++
+                            }
+                        }
+                    }
+                    if (subCount > 0) restoredCounts["verification_docs"] = subCount
+                } else if (table == BackupTableOption.ENQUIRIES) {
+                    var subCount = 0
+                    for ((enqId, mDocs) in parsed.milestonesByEnquiry) {
+                        for ((mId, rawData) in mDocs) {
+                            val clean = sanitizeMap(rawData)
+                            if (clean.isNotEmpty()) {
+                                pendingWrites.add(
+                                    db.collection("enquiries").document(enqId)
+                                        .collection("milestones").document(mId) to clean
+                                )
+                                subCount++
+                            }
+                        }
+                    }
+                    if (subCount > 0) restoredCounts["milestones"] = subCount
+                }
+            }
+
+            // Execute chunked batch writes (max 400 per Firestore batch)
+            for (chunk in pendingWrites.chunked(400)) {
+                val batch = db.batch()
+                for ((ref, data) in chunk) {
+                    batch.set(ref, data)
+                }
+                batch.commit().await()
+            }
+
+            if (!snapshotIdToMark.isNullOrBlank()) {
+                runCatching {
+                    db.collection("backup_snapshots").document(snapshotIdToMark).update(
+                        mapOf(
+                            "status" to "RESTORED",
+                            "notes" to "Restored ${pendingWrites.size} record(s) across ${restoredCounts.size} table(s) by ${currentUserEmail()}."
+                        )
+                    ).await()
+                }
+            }
+
+            val summary = restoredCounts.entries.joinToString(", ") { "${it.key}=${it.value}" }
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_BACKUP_RESTORED",
+                category = "SECURITY",
+                severity = "HIGH",
+                targetId = snapshotIdToMark ?: "imported_backup",
+                details = "Restored ${pendingWrites.size} records from '${parsed.label}' (SHA-256 ${SecurityEngine.shortHash(parsed.checksumSha256)}): $summary"
+            )
+            Result.success(restoredCounts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "admin_restore")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteBackupSnapshot(backupId: String): Result<Unit> {
+        val path = "backup_snapshots/$backupId"
+        return try {
+            requireUserId()
+            db.collection("backup_snapshots").document(backupId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_BACKUP_DELETED",
+                category = "SECURITY",
+                severity = "INFO",
+                targetId = backupId,
+                details = "Super Admin deleted cloud backup snapshot $backupId"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

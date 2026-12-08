@@ -32,15 +32,19 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -80,18 +84,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.IndiaLegalDocuments
+import com.example.core.ProDocumentPrintEngine
 import com.example.data.AdminDatabaseTable
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AuditLog
+import com.example.data.BackupScheduleConfig
+import com.example.data.BackupSnapshotRecord
+import com.example.data.BackupTableOption
+import com.example.data.BackupType
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.EnquiryStatus
 import com.example.data.GrievanceTrack
+import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
+import com.example.data.PaymentGatewayProvider
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutWithdrawal
@@ -106,7 +118,13 @@ import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.ErrorCrimsonBg
+import com.example.ui.theme.EscrowEmerald
+import com.example.ui.theme.EscrowEmeraldBg
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GoldBright
+import com.example.ui.theme.IntegrityTeal
+import com.example.ui.theme.IntegrityTealBg
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.NavyDark
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.VerifiedGreen
@@ -118,10 +136,11 @@ import com.example.viewmodel.UiState
 private enum class AdminSection(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
     DATA_MANAGER("Data CRUD", Icons.Filled.Storage),
+    BACKUP("Backup", Icons.Filled.CloudUpload),
     REPORTS("Reports", Icons.Filled.Assessment),
     USERS("Users", Icons.Filled.People),
     VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
-    PAYMENTS("Payment Issues", Icons.Filled.Payments),
+    PAYMENTS("Payments & Security", Icons.Filled.Payments),
     PAYOUTS("Payouts", Icons.Filled.AccountBalance),
     COMPLAINTS("Complaints", Icons.Filled.Report),
     AUDIT_LOGS("Audit Logs", Icons.Filled.History),
@@ -185,6 +204,26 @@ fun SuperAdminConsoleScreen(
     adminDbTruncating: Boolean = false,
     onRefreshAdminTableCounts: () -> Unit = {},
     onTruncateSelectedTables: (Set<AdminDatabaseTable>) -> Unit = {},
+    // Enterprise Backup & Payment Audit callbacks
+    backupSchedule: BackupScheduleConfig = BackupScheduleConfig(),
+    backupSnapshots: List<BackupSnapshotRecord> = emptyList(),
+    backupBusy: Boolean = false,
+    lastBackupExportJson: String? = null,
+    ledgerAuditResult: LedgerIntegrityAuditResult? = null,
+    onRunLedgerIntegrityAudit: () -> Unit = {},
+    onCreateBackup: (
+        selectedTables: Set<BackupTableOption>,
+        label: String,
+        backupType: BackupType,
+        saveLocalCopy: Boolean,
+        passphrase: String?,
+        retentionCount: Int,
+        onReadyForExport: ((String, String) -> Unit)?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSaveBackupSchedule: (BackupScheduleConfig) -> Unit = {},
+    onVerifyBackupSnapshot: (BackupSnapshotRecord, String?, String?) -> Unit = { _, _, _ -> },
+    onRestoreBackupJson: (String, String?, Set<BackupTableOption>, String?) -> Unit = { _, _, _, _ -> },
+    onDeleteBackupSnapshot: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
@@ -408,6 +447,19 @@ fun SuperAdminConsoleScreen(
                     onShowMessage = onShowMessage
                 )
 
+                AdminSection.BACKUP -> AdminBackupTab(
+                    scheduleConfig = backupSchedule,
+                    snapshots = backupSnapshots,
+                    isBusy = backupBusy,
+                    lastExportPayloadJson = lastBackupExportJson,
+                    onCreateBackup = onCreateBackup,
+                    onSaveSchedule = onSaveBackupSchedule,
+                    onVerifySnapshot = onVerifyBackupSnapshot,
+                    onRestoreBackupJson = onRestoreBackupJson,
+                    onDeleteSnapshot = onDeleteBackupSnapshot,
+                    onShowMessage = onShowMessage
+                )
+
                 AdminSection.REPORTS -> AdminReportsTab(
                     adminDisplayName = adminDisplayName.ifBlank { adminEmail },
                     users = usersList,
@@ -433,7 +485,12 @@ fun SuperAdminConsoleScreen(
 
                 AdminSection.PAYMENTS -> AdminPaymentsTab(
                     paymentsState = paymentsState,
-                    onResolvePayment = onResolvePayment
+                    complianceConfig = complianceConfig,
+                    ledgerAuditResult = ledgerAuditResult,
+                    onRunLedgerAudit = onRunLedgerIntegrityAudit,
+                    onSaveGatewayConfig = onSaveCompliance,
+                    onResolvePayment = onResolvePayment,
+                    onShowMessage = onShowMessage
                 )
 
                 AdminSection.PAYOUTS -> AdminPayoutsTab(
@@ -457,6 +514,19 @@ fun SuperAdminConsoleScreen(
                     tableCounts = adminDbTableCounts,
                     isLoadingCounts = adminDbCountsLoading,
                     isTruncating = adminDbTruncating,
+                    autoBackupBeforeReset = backupSchedule.autoBackupBeforeReset,
+                    isBackupBusy = backupBusy,
+                    onTakePreResetBackup = {
+                        onCreateBackup(
+                            BackupTableOption.entries.toSet(),
+                            "Pre-Reset Safety Backup",
+                            BackupType.PRE_RESET_SAFETY,
+                            true,
+                            null,
+                            backupSchedule.retentionCount.toInt().coerceIn(1, 30),
+                            null
+                        )
+                    },
                     onRefreshCounts = onRefreshAdminTableCounts,
                     onTruncateSelectedTables = onTruncateSelectedTables
                 )
@@ -998,44 +1068,213 @@ private fun AdminVerificationsTab(
 @Composable
 private fun AdminPaymentsTab(
     paymentsState: UiState<List<PaymentRecord>>,
-    onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit
+    complianceConfig: PlatformComplianceConfig,
+    ledgerAuditResult: LedgerIntegrityAuditResult?,
+    onRunLedgerAudit: () -> Unit,
+    onSaveGatewayConfig: (PlatformComplianceConfig) -> Unit,
+    onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
-    var filter by remember { mutableStateOf("ISSUES") }
+    val context = LocalContext.current
+    var filter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
     var resolveTarget by remember { mutableStateOf<PaymentRecord?>(null) }
 
-    Column(
+    val selectedProvider = PaymentGatewayProvider.fromWire(complianceConfig.paymentGatewayProvider)
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                "ISSUES" to "Disputes / Refunds",
-                "ESCROW" to "In Escrow",
-                "ALL" to "All Records",
-                "RELEASED" to "Released / Paid",
-                "RESOLVED" to "Refunded / Resolved"
-            ).forEach { (key, label) ->
-                FilterChip(
-                    selected = filter == key,
-                    onClick = { filter = key },
-                    label = { Text(label) }
-                )
+        // 1. Sovereign Navy Payment Gateway Readiness & Security Audit Console
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = NavyDark),
+                border = BorderStroke(1.5.dp, GoldAccent)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = GoldBright, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text("Pro Payment Gateway & Security Desk", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                Text("Plug-and-Play Architecture • Future Live Ready", style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(999.dp), color = WarningAmber) {
+                            Text(
+                                text = "SANDBOX ONLY",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Surface(shape = RoundedCornerShape(10.dp), color = Color.White.copy(alpha = 0.08f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Science, contentDescription = null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Real payment testing is LOCKED (₹0 real charge). All checkout & refund flows route safely through Sandbox Adapter with Order IDs, Idempotency Keys & SHA-256 seals.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+
+                    Text("Future Gateway Integration Slot (Sandbox Emulated):", style = MaterialTheme.typography.labelSmall, color = GoldBright, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PaymentGatewayProvider.entries.forEach { provider ->
+                            FilterChip(
+                                selected = selectedProvider == provider,
+                                onClick = {
+                                    onSaveGatewayConfig(
+                                        complianceConfig.copy(
+                                            paymentEnvironment = "SANDBOX_TESTING",
+                                            paymentGatewayProvider = provider.wireValue
+                                        )
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = when (provider) {
+                                            PaymentGatewayProvider.SANDBOX_SIMULATOR -> "Sandbox Vault"
+                                            PaymentGatewayProvider.RAZORPAY -> "Razorpay (Future)"
+                                            PaymentGatewayProvider.CASHFREE -> "Cashfree (Future)"
+                                            PaymentGatewayProvider.PHONEPE_PG -> "PhonePe (Future)"
+                                            PaymentGatewayProvider.STRIPE_INDIA -> "Stripe IN (Future)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_gateway_slot_${provider.wireValue}")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Mandatory Payment PIN / Biometric Gate", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Require PBKDF2 PIN before every escrow lock, release & refund", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+                        }
+                        Switch(
+                            checked = complianceConfig.requirePaymentPinForAll,
+                            onCheckedChange = { enabled ->
+                                onSaveGatewayConfig(complianceConfig.copy(requirePaymentPinForAll = enabled))
+                            }
+                        )
+                    }
+
+                    Button(
+                        onClick = onRunLedgerAudit,
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
+                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("admin_run_ledger_audit_btn")
+                    ) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Run Full SHA-256 Ledger Integrity Audit", fontWeight = FontWeight.Bold)
+                    }
+
+                    ledgerAuditResult?.let { audit ->
+                        val allClean = audit.tamperedPayments == 0 && audit.flaggedIds.isEmpty()
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (allClean) EscrowEmeraldBg else ErrorCrimsonBg
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = if (allClean) "LEDGER AUDIT PASSED — ZERO TAMPERING DETECTED" else "ATTENTION: ${audit.flaggedIds.size} RECORD(S) FLAGGED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (allClean) EscrowEmerald else ErrorCrimson
+                                )
+                                Text(
+                                    text = "Payments: ${audit.verifiedPayments}/${audit.totalPaymentsChecked} SHA-256 verified (${audit.unsealedOrLegacyPayments} legacy) • Withdrawals: ${audit.verifiedWithdrawals}/${audit.totalWithdrawalsChecked} verified",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NavyDark
+                                )
+                                if (audit.flaggedIds.isNotEmpty()) {
+                                    Text(
+                                        text = "Flagged: ${audit.flaggedIds.take(4).joinToString(", ")}",
+                                        fontFamily = MonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ErrorCrimson
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Search Bar & Filter Chips
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search invoice #, order ID, client, advocate...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("admin_payments_search_input")
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "ALL" to "All Records",
+                    "ISSUES" to "Disputes / Refunds",
+                    "ESCROW" to "In Escrow",
+                    "RELEASED" to "Released / Paid",
+                    "RESOLVED" to "Refunded / Resolved"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = filter == key,
+                        onClick = { filter = key },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
 
         when (paymentsState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Payments unavailable", subtitle = paymentsState.message)
+            is UiState.Loading -> item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+            is UiState.Error -> item {
+                EmptyStateCard(title = "Payments unavailable", subtitle = paymentsState.message)
+            }
             is UiState.Success -> {
+                val q = searchQuery.trim().lowercase()
                 val filtered = paymentsState.data.filter { pay ->
-                    when (filter) {
+                    val statusMatch = when (filter) {
                         "ISSUES" -> pay.status in listOf("DISPUTED", "REFUND_REQUESTED")
                         "ESCROW" -> pay.status == "ESCROW_FUNDED"
                         "ALL" -> true
@@ -1043,36 +1282,44 @@ private fun AdminPaymentsTab(
                         "RESOLVED" -> pay.status in listOf("RESOLVED", "REFUNDED", "PARTIALLY_REFUNDED")
                         else -> pay.status == filter
                     }
+                    val queryMatch = q.isBlank() ||
+                        pay.invoiceNumber.lowercase().contains(q) ||
+                        pay.clientName.lowercase().contains(q) ||
+                        pay.advocateName.lowercase().contains(q) ||
+                        pay.description.lowercase().contains(q) ||
+                        (pay.gatewayOrderId?.lowercase()?.contains(q) == true) ||
+                        (pay.paymentReference?.lowercase()?.contains(q) == true)
+                    statusMatch && queryMatch
                 }
                 if (filtered.isEmpty()) {
-                    EmptyStateCard(
-                        icon = Icons.Filled.Payments,
-                        title = "No payment records in this view",
-                        subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration."
-                    )
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Payments,
+                            title = "No payment records in this view",
+                            subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration."
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(filtered, key = { it.id }) { pay ->
-                            val st = PaymentStatus.fromWire(pay.status)
-                            val isIssue = st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isIssue) ErrorCrimson.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    items(filtered, key = { it.id }) { pay ->
+                        val st = PaymentStatus.fromWire(pay.status)
+                        val isIssue = st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
+                        val sealValid = remember(pay) { pay.verifyLedgerIntegrity() }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isIssue) ErrorCrimson.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Surface(
                                             color = if (isIssue) ErrorCrimsonBg else VerifiedGreenBg,
                                             shape = RoundedCornerShape(6.dp)
@@ -1084,44 +1331,62 @@ private fun AdminPaymentsTab(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
-                                    }
-                                    Text("Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
-                                    Text(pay.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (pay.effectiveRefundedInr > 0L) {
-                                        Text(
-                                            "Refunded to Client: ₹${pay.effectiveRefundedInr} (${pay.creditNoteNumber ?: "Credit Note"})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (!pay.paymentReference.isNullOrBlank()) {
-                                        Text("Sandbox Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    Text(
-                                        text = if (pay.verifyLedgerIntegrity()) "SHA-256 Ledger Verified" else "Pre-V2 Record",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = VerifiedGreen
-                                    )
-                                    if (!pay.issueNote.isNullOrBlank()) {
-                                        Surface(color = ErrorCrimsonBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = "Reported Issue: ${pay.issueNote}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = ErrorCrimson,
-                                                modifier = Modifier.padding(8.dp)
-                                            )
+                                        IconButton(
+                                            onClick = {
+                                                ProDocumentPrintEngine.printPaymentReceipt(context, pay) { err ->
+                                                    onShowMessage(err)
+                                                }
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Print, contentDescription = "Print Receipt", tint = NavyPrimary, modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    if (!pay.adminResolutionNote.isNullOrBlank()) {
-                                        Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                }
+                                Text("Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
+                                Text(pay.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (!pay.gatewayOrderId.isNullOrBlank()) {
+                                    Text(
+                                        text = "Gateway: ${pay.gatewayProvider ?: "SANDBOX"} • Order: ${pay.gatewayOrderId}",
+                                        fontFamily = MonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = IntegrityTeal
+                                    )
+                                }
+                                if (pay.effectiveRefundedInr > 0L) {
+                                    Text(
+                                        "Refunded to Client: ₹${pay.effectiveRefundedInr} (${pay.creditNoteNumber ?: "Credit Note"})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (!pay.paymentReference.isNullOrBlank()) {
+                                    Text("Sandbox Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text(
+                                    text = if (sealValid) "SHA-256 Ledger Verified" else "Pre-V2 / Unsealed Record",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (sealValid) VerifiedGreen else WarningAmber
+                                )
+                                if (!pay.issueNote.isNullOrBlank()) {
+                                    Surface(color = ErrorCrimsonBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "Reported Issue: ${pay.issueNote}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ErrorCrimson,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
                                     }
-                                    Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Button(
-                                        onClick = { resolveTarget = pay },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Arbitrate Escrow / Update Status")
-                                    }
+                                }
+                                if (!pay.adminResolutionNote.isNullOrBlank()) {
+                                    Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                }
+                                Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Button(
+                                    onClick = { resolveTarget = pay },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Arbitrate Escrow / Update Status")
                                 }
                             }
                         }

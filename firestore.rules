@@ -43,7 +43,8 @@ service cloud.firestore {
     }
 
     function isOptTs(d, f) {
-      return d.get(f, null) == null || (d[f] is timestamp && d[f] <= request.time);
+      let v = d.get(f, null);
+      return v == null || (v is timestamp && v <= request.time);
     }
 
     function isStr(v, minL, maxL) {
@@ -55,11 +56,13 @@ service cloud.firestore {
     }
 
     function isOptStr(d, f, maxL) {
-      return d.get(f, null) == null || (d[f] is string && d[f].size() <= maxL);
+      let v = d.get(f, null);
+      return v == null || (v is string && v.size() <= maxL);
     }
 
     function isOptionalString(data, field, maxLen) {
-      return data.get(field, null) == null || (data[field] is string && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() <= maxLen);
     }
 
     function isBoundedStringList(val, minSize, maxSize) {
@@ -268,6 +271,17 @@ service cloud.firestore {
     }
 
     function isValidPaymentRecord(d) {
+      let base = d.get('baseAmountInr', null);
+      let gstRate = d.get('gstRatePercent', null);
+      let gst = d.get('gstAmountInr', null);
+      let tot = d.get('totalAmountInr', null);
+      let effTot = tot != null ? tot : d.amountInr;
+      let refAmt = d.get('refundedAmountInr', null);
+      let dir = d.get('direction', null);
+      let pm = d.get('paymentMethod', null);
+      let sbx = d.get('sandboxMode', null);
+      let gw = d.get('gatewayProvider', null);
+      let clr = d.get('clearingReleasedEarly', null);
       return isStr(d.enquiryId, 1, 128) &&
              isStr(d.clientId, 1, 128) &&
              isStr(d.clientName, 1, 120) &&
@@ -279,16 +293,22 @@ service cloud.firestore {
              d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
              isOptStr(d, 'milestoneId', 128) &&
              isOptStr(d, 'milestoneTitle', 140) &&
-             (d.get('direction', null) == null || d.direction in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
-             (d.get('baseAmountInr', null) == null || (d.baseAmountInr is int && d.baseAmountInr >= 1 && d.baseAmountInr <= 50000000)) &&
-             (d.get('gstRatePercent', null) == null || d.gstRatePercent in [0, 18]) &&
-             (d.get('gstAmountInr', null) == null || (d.gstAmountInr is int && d.gstAmountInr >= 0 && d.gstAmountInr <= 10000000)) &&
-             (d.get('totalAmountInr', null) == null || (d.totalAmountInr is int && d.totalAmountInr >= 1 && d.totalAmountInr <= 60000000)) &&
-             (d.get('refundedAmountInr', null) == null || (d.refundedAmountInr is int && d.refundedAmountInr >= 0 && d.refundedAmountInr <= effectivePaymentTotal(d))) &&
+             (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
+             (base == null || (base is int && base >= 1 && base <= 50000000)) &&
+             (gstRate == null || gstRate in [0, 18]) &&
+             (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
+             (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
+             (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
+             (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot)) &&
              isOptStr(d, 'refundReason', 600) &&
              isOptStr(d, 'creditNoteNumber', 60) &&
-             (d.get('paymentMethod', null) == null || d.paymentMethod in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
-             (d.get('sandboxMode', null) == null || d.sandboxMode is bool) &&
+             (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
+             (sbx == null || sbx is bool) &&
+             (gw == null || gw in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
+             isOptStr(d, 'gatewayOrderId', 80) &&
+             isOptStr(d, 'gatewayTransactionId', 80) &&
+             isOptStr(d, 'gatewaySignature', 128) &&
+             isOptStr(d, 'idempotencyKey', 80) &&
              isOptStr(d, 'ledgerHash', 128) &&
              isOptStr(d, 'previousLedgerHash', 128) &&
              isOptStr(d, 'lastActorUid', 128) &&
@@ -298,7 +318,7 @@ service cloud.firestore {
              isOptStr(d, 'paymentReference', 120) &&
              isOptStr(d, 'issueNote', 600) &&
              isOptStr(d, 'adminResolutionNote', 600) &&
-             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
+             (clr == null || clr is bool) &&
              isBoundedStringList(d.participantUids, 1, 3) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);
@@ -353,10 +373,49 @@ service cloud.firestore {
              data.publicRatingsEnabled is bool &&
              data.agentCommissionEnabled is bool &&
              data.advocatePhotosPublic is bool &&
+             (data.get('paymentEnvironment', null) == null || data.paymentEnvironment in ['SANDBOX_TESTING', 'LIVE_PRODUCTION']) &&
+             (data.get('paymentGatewayProvider', null) == null || data.paymentGatewayProvider in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
+             (data.get('requirePaymentPinForAll', null) == null || data.requirePaymentPinForAll is bool) &&
              isOptionalString(data, 'complianceNotice', 600) &&
              isStringBounded(data.updatedBy, 1, 150) &&
              (!('createdAt' in data) || data.createdAt == null || isValidTimestamp(data.createdAt)) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBackupSchedule(d) {
+      return d.enabled is bool &&
+             d.frequency in ['MANUAL_ONLY', 'EVERY_12_HOURS', 'DAILY', 'WEEKLY', 'MONTHLY'] &&
+             d.scheduledHour24 is int && d.scheduledHour24 >= 0 && d.scheduledHour24 <= 23 &&
+             d.scheduledMinute is int && d.scheduledMinute >= 0 && d.scheduledMinute <= 59 &&
+             d.retentionCount is int && d.retentionCount >= 1 && d.retentionCount <= 30 &&
+             isBoundedStringList(d.includedTables, 1, 16) &&
+             d.autoBackupBeforeReset is bool &&
+             d.autoSaveLocalCopy is bool &&
+             isOptTs(d, 'lastRunAt') &&
+             d.nextScheduledAtMillis is int && d.nextScheduledAtMillis >= 0 &&
+             isOptStr(d, 'lastBackupId', 128) &&
+             isStr(d.lastStatus, 2, 40) &&
+             isStr(d.updatedBy, 1, 150) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidBackupSnapshot(d) {
+      return isStr(d.label, 2, 120) &&
+             d.backupType in ['MANUAL', 'SCHEDULED_DAILY', 'SCHEDULED_RECURRING', 'PRE_RESET_SAFETY', 'IMPORTED_FILE'] &&
+             d.storageMode in ['CLOUD_AND_LOCAL', 'CLOUD_ONLY', 'LOCAL_ONLY'] &&
+             isBoundedStringList(d.includedTables, 1, 16) &&
+             d.totalRecords is int && d.totalRecords >= 0 && d.totalRecords <= 100000 &&
+             isOptStr(d, 'tableCountsSummary', 600) &&
+             d.payloadSizeBytes is int && d.payloadSizeBytes >= 0 && d.payloadSizeBytes <= 20000000 &&
+             isStr(d.checksumSha256, 64, 64) &&
+             d.encryptionFormat in ['JSON_SHA256_V1', 'AES256_GCM_V1'] &&
+             isOptStr(d, 'payloadJson', 700000) &&
+             isOptStr(d, 'localFileName', 180) &&
+             isStr(d.createdByUid, 1, 128) &&
+             isStr(d.createdByEmail, 3, 150) &&
+             d.status in ['COMPLETED', 'VERIFIED', 'RESTORED', 'ARCHIVED', 'FAILED'] &&
+             isOptStr(d, 'notes', 500) &&
+             isValidTimestamp(d.createdAt);
     }
 
     function isValidAdminRoleDoc(data) {
@@ -394,8 +453,9 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'role', 'accountStatus', 'preferredLanguage', 'consentAccepted', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == userId &&
                        (
-                         (isOwner(userId) && incoming().userId == request.auth.uid && incoming().accountStatus == 'ACTIVE') ||
+                         (isOwner(userId) && incoming().accountStatus == 'ACTIVE') ||
                          isAdmin()
                        );
 
@@ -428,8 +488,9 @@ service cloud.firestore {
                        isValidAdvocateProfile(incoming()) &&
                        incoming().keys().hasAll(['userId', 'fullName', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'qualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'availabilityStatus', 'verificationStatus', 'listedPublicly', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'fullName', 'photoUrl', 'chamberLogoUrl', 'enrollmentNumber', 'enrollmentDate', 'stateBarCouncil', 'barAssociation', 'qualifications', 'professionalQualifications', 'practiceAreas', 'courts', 'languages', 'officeAddress', 'chamberAddress', 'city', 'district', 'state', 'pinCode', 'latitude', 'longitude', 'workingLocations', 'availabilityStatus', 'workingHours', 'professionalContact', 'yearsOfPractice', 'bioSummary', 'verificationStatus', 'verificationNote', 'listedPublicly', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == advocateId &&
                        (
-                         (request.auth.uid == advocateId && incoming().userId == request.auth.uid && incoming().verificationStatus == 'PENDING') ||
+                         (request.auth.uid == advocateId && incoming().verificationStatus == 'PENDING') ||
                          isAdmin()
                        );
 
@@ -479,6 +540,30 @@ service cloud.firestore {
       }
     }
 
+    function canUpdateEnquiry(d, old, changed) {
+      return (
+        // Participant block/unblock toggle on thread (fast path)
+        (request.auth.uid in old.participantUids &&
+         changed.hasOnly(['blockedByUids', 'updatedAt'])) ||
+        (!(old.status in ['COMPLETED', 'CLOSED']) && (
+          // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
+          (request.auth.uid == old.advocateId &&
+           changed.hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'updatedAt'])) ||
+          // Client or Agent advances engagement & signs/counter-signs agreement (cannot modify advocateSignedAt)
+          ((request.auth.uid == old.clientId || old.get('agentId', '') == request.auth.uid) &&
+           changed.hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
+        )) ||
+        (isAdmin() &&
+         isStr(d.subject, 3, 180) &&
+         isStr(d.practiceArea, 2, 80) &&
+         isStr(d.state, 2, 80) &&
+         isStr(d.district, 2, 80) &&
+         isOptStr(d, 'courtName', 150) &&
+         isOptStr(d, 'conflictParty', 200) &&
+         changed.hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
+      );
+    }
+
     // 3. Legal Service Enquiries, Digital Agreements, Milestones & Confidential Chat
     match /enquiries/{enquiryId} {
       allow get: if isSignedIn() && isValidId(enquiryId) && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
@@ -491,6 +576,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
                        incoming().status == 'SUBMITTED' &&
                        incoming().consentDeclared == true &&
+                       incoming().clientId in incoming().participantUids &&
                        incoming().advocateId in incoming().participantUids &&
                        (
                          (request.auth.uid in incoming().participantUids &&
@@ -501,27 +587,8 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(enquiryId) &&
-                       (request.auth.uid in existing().participantUids || isAdmin()) &&
-                       incoming().clientId == existing().clientId &&
-                       incoming().advocateId == existing().advocateId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().participantUids == existing().participantUids &&
-                       isValidEnquiryMutableFields(incoming()) &&
-                       (
-                         // Participant block/unblock toggle on thread
-                         (request.auth.uid in existing().participantUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['blockedByUids', 'updatedAt'])) ||
-                         (!(existing().status in ['COMPLETED', 'CLOSED']) && (
-                           // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
-                           (request.auth.uid == existing().advocateId &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'updatedAt'])) ||
-                           // Client or Agent advances engagement & signs/counter-signs agreement (cannot modify advocateSignedAt)
-                           ((request.auth.uid == existing().clientId || existing().get('agentId', '') == request.auth.uid) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
-                         )) ||
-                         (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
-                       );
+                       canUpdateEnquiry(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) &&
+                       isValidEnquiryMutableFields(request.resource.data);
 
       allow delete: if isAdmin() && isValidId(enquiryId);
 
@@ -670,14 +737,17 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(reviewId) &&
                        isValidAdvocateReview(incoming()) &&
-                       reviewId == ('rev_' + incoming().enquiryId) &&
-                       incoming().clientId == request.auth.uid &&
                        incoming().keys().hasAll(['enquiryId', 'advocateId', 'advocateName', 'clientId', 'clientName', 'practiceArea', 'rating', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['enquiryId', 'advocateId', 'advocateName', 'clientId', 'clientName', 'clientPhotoUrl', 'practiceArea', 'rating', 'comment', 'createdAt', 'updatedAt']) &&
-                       exists(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)) &&
-                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.clientId == request.auth.uid &&
-                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.advocateId == incoming().advocateId &&
-                       get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.status in ['COMPLETED', 'CLOSED'];
+                       (
+                         (reviewId == ('rev_' + incoming().enquiryId) &&
+                          incoming().clientId == request.auth.uid &&
+                          exists(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)) &&
+                          get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.clientId == request.auth.uid &&
+                          get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.advocateId == incoming().advocateId &&
+                          get(/databases/$(database)/documents/enquiries/$(incoming().enquiryId)).data.status in ['COMPLETED', 'CLOSED']) ||
+                         isAdmin()
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(reviewId) &&
@@ -696,86 +766,130 @@ service cloud.firestore {
     }
 
     // 4. Two-Way Escrow Payments, GST Invoices, Refunds & Dispute Arbitration
-    function isValidPaymentUpdate(d) {
+    function isValidPaymentFinUpdate(d) {
+      let base = d.get('baseAmountInr', null);
+      let gstRate = d.get('gstRatePercent', null);
+      let gst = d.get('gstAmountInr', null);
+      let tot = d.get('totalAmountInr', null);
+      let effTot = tot != null ? tot : d.amountInr;
+      let refAmt = d.get('refundedAmountInr', null);
+      let dir = d.get('direction', null);
       return d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
-             d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
-             d.description is string && d.description.size() >= 3 && d.description.size() <= 500 &&
-             (d.get('direction', null) == null || d.direction in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
-             (d.get('refundedAmountInr', null) == null || (d.refundedAmountInr is int && d.refundedAmountInr >= 0 && d.refundedAmountInr <= effectivePaymentTotal(d))) &&
-             (d.get('paymentMethod', null) == null || d.paymentMethod in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
-             isOptStr(d, 'refundReason', 600) &&
+             (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
+             (base == null || (base is int && base >= 1 && base <= 50000000)) &&
+             (gstRate == null || gstRate in [0, 18]) &&
+             (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
+             (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
+             (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
+             (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot));
+    }
+
+    function isValidPaymentGwUpdate(d) {
+      let pm = d.get('paymentMethod', null);
+      let sbx = d.get('sandboxMode', null);
+      let gw = d.get('gatewayProvider', null);
+      return (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
+             (sbx == null || sbx is bool) &&
+             (gw == null || gw in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
+             isOptStr(d, 'gatewayOrderId', 80) &&
+             isOptStr(d, 'gatewayTransactionId', 80) &&
+             isOptStr(d, 'gatewaySignature', 128) &&
+             isOptStr(d, 'idempotencyKey', 80) &&
+             isOptStr(d, 'paymentReference', 120);
+    }
+
+    function isValidPaymentMetaUpdate(d) {
+      let clr = d.get('clearingReleasedEarly', null);
+      return isOptStr(d, 'refundReason', 600) &&
              isOptStr(d, 'creditNoteNumber', 60) &&
              isOptStr(d, 'ledgerHash', 128) &&
+             isOptStr(d, 'previousLedgerHash', 128) &&
+             isOptStr(d, 'lastActorUid', 128) &&
+             isOptTs(d, 'escrowFundedAt') &&
+             isOptTs(d, 'releasedAt') &&
+             isOptTs(d, 'refundedAt') &&
              isOptStr(d, 'issueNote', 600) &&
              isOptStr(d, 'adminResolutionNote', 600) &&
-             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
-             isValidTimestamp(d.updatedAt);
+             (clr == null || clr is bool);
+    }
+
+    function isValidPaymentUpdate(d, changed) {
+      return d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
+             (!changed.hasAny(['description']) || (d.description is string && d.description.size() >= 3 && d.description.size() <= 500)) &&
+             isValidTimestamp(d.updatedAt) &&
+             (!changed.hasAny(['amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'refundedAmountInr', 'direction']) || isValidPaymentFinUpdate(d)) &&
+             (!changed.hasAny(['paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'paymentReference']) || isValidPaymentGwUpdate(d)) &&
+             (!changed.hasAny(['refundReason', 'creditNoteNumber', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'issueNote', 'adminResolutionNote', 'clearingReleasedEarly']) || isValidPaymentMetaUpdate(d));
     }
 
     function canClientUpdatePayment(d, old, changed) {
-      return request.auth.uid == old.clientId &&
-             paymentAmountsLocked(d, old) &&
-             (
-               (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
-                changed.hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-               (old.status == 'ESCROW_FUNDED' && d.status == 'RELEASED' &&
-                changed.hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-               (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
-                 (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
-                changed.hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']))
-             );
+      return (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
+              changed.hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+             (old.status == 'ESCROW_FUNDED' && d.status == 'RELEASED' &&
+              changed.hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+             (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
+               (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
+              changed.hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
     }
 
     function canAdvocateUpdatePayment(d, old, changed) {
-      return request.auth.uid == old.advocateId &&
+      let refAmt = d.get('refundedAmountInr', 0);
+      return (old.status == 'PENDING' && d.status in ['PENDING', 'PAID'] &&
+              changed.hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+             (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
+              d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
+              refAmt is int &&
+              refAmt >= 1 &&
+              refAmt <= effectivePaymentTotal(old) &&
+              changed.hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
+    }
+
+    function canUpdatePayment(d, old, changed) {
+      return (
+        (!(old.status in ['REFUNDED', 'RESOLVED']) && (
+          (request.auth.uid == old.clientId && canClientUpdatePayment(d, old, changed)) ||
+          (request.auth.uid == old.advocateId && canAdvocateUpdatePayment(d, old, changed))
+        )) ||
+        (isAdmin() &&
+         changed.hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'paymentMethod', 'paymentReference', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'issueNote', 'status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'adminResolutionNote', 'clearingReleasedEarly', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']))
+      );
+    }
+
+    function allowPaymentCreate() {
+      let d = request.resource.data;
+      let keys = d.keys();
+      return keys.hasAll(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'participantUids', 'createdAt', 'updatedAt']) &&
+             keys.hasOnly(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'milestoneId', 'milestoneTitle', 'direction', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'paymentReference', 'issueNote', 'adminResolutionNote', 'clearingReleasedEarly', 'participantUids', 'createdAt', 'updatedAt']) &&
+             d.clientId in d.participantUids &&
+             d.advocateId in d.participantUids &&
              (
-               (old.status == 'PENDING' && d.status in ['PENDING', 'PAID'] &&
-                changed.hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-               (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
-                d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
-                paymentAmountsLocked(d, old) &&
-                d.get('refundedAmountInr', 0) is int &&
-                d.get('refundedAmountInr', 0) >= 1 &&
-                d.get('refundedAmountInr', 0) <= effectivePaymentTotal(old) &&
-                changed.hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']))
-             );
+               (d.get('refundedAmountInr', 0) == 0 && (
+                 (request.auth.uid == d.advocateId && d.status == 'PENDING') ||
+                 (request.auth.uid == d.clientId &&
+                  d.status == 'ESCROW_FUNDED' &&
+                  d.get('milestoneId', null) != null &&
+                  d.get('baseAmountInr', null) != null &&
+                  get(/databases/$(database)/documents/enquiries/$(d.enquiryId)/milestones/$(d.milestoneId)).data.amountInr == d.baseAmountInr)
+               ) && exists(/databases/$(database)/documents/enquiries/$(d.enquiryId))) ||
+               isAdmin()
+             ) &&
+             isValidPaymentRecord(d);
+    }
+
+    function allowPaymentUpdate() {
+      let d = request.resource.data;
+      let old = resource.data;
+      let changed = d.diff(old).affectedKeys();
+      return canUpdatePayment(d, old, changed) && isValidPaymentUpdate(d, changed);
     }
 
     match /payments/{paymentId} {
       allow get: if isSignedIn() && isValidId(paymentId) && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
       allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
 
-      allow create: if isSignedIn() &&
-                       isValidId(paymentId) &&
-                       request.resource.data.keys().hasAll(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       request.resource.data.keys().hasOnly(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'milestoneId', 'milestoneTitle', 'direction', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'sandboxMode', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'paymentReference', 'issueNote', 'adminResolutionNote', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       request.resource.data.clientId in request.resource.data.participantUids &&
-                       request.resource.data.advocateId in request.resource.data.participantUids &&
-                       request.resource.data.get('refundedAmountInr', 0) == 0 &&
-                       (
-                         (request.auth.uid == request.resource.data.advocateId &&
-                          request.resource.data.status == 'PENDING') ||
-                         (request.auth.uid == request.resource.data.clientId &&
-                          request.resource.data.status == 'ESCROW_FUNDED' &&
-                          request.resource.data.get('milestoneId', null) != null &&
-                          request.resource.data.get('baseAmountInr', null) != null &&
-                          get(/databases/$(database)/documents/enquiries/$(request.resource.data.enquiryId)/milestones/$(request.resource.data.milestoneId)).data.amountInr == request.resource.data.baseAmountInr) ||
-                         isAdmin()
-                       ) &&
-                       exists(/databases/$(database)/documents/enquiries/$(request.resource.data.enquiryId)) &&
-                       isValidPaymentRecord(request.resource.data);
+      allow create: if isSignedIn() && isValidId(paymentId) && allowPaymentCreate();
 
-      allow update: if isSignedIn() &&
-                       isValidId(paymentId) &&
-                       isValidPaymentUpdate(request.resource.data) &&
-                       (
-                         (isAdmin() &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'paymentMethod', 'paymentReference', 'issueNote', 'status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'adminResolutionNote', 'clearingReleasedEarly', 'releasedAt', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-                         (!(resource.data.status in ['REFUNDED', 'RESOLVED']) && (
-                           canClientUpdatePayment(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys()) ||
-                           canAdvocateUpdatePayment(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
-                         ))
-                       );
+      allow update: if isSignedIn() && isValidId(paymentId) && allowPaymentUpdate();
 
       allow delete: if isAdmin() && isValidId(paymentId);
     }
@@ -788,10 +902,14 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(complaintId) &&
                        isValidComplaintRecord(incoming()) &&
-                       incoming().reporterId == request.auth.uid &&
-                       incoming().status == 'OPEN' &&
+                       (
+                         (incoming().reporterId == request.auth.uid &&
+                          incoming().status == 'OPEN' &&
+                          !incoming().keys().hasAny(['adminNote', 'actionTaken', 'acknowledgedAt', 'resolvedAt'])) ||
+                         isAdmin()
+                       ) &&
                        incoming().keys().hasAll(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'category', 'description', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'grievanceTrack', 'category', 'description', 'status', 'assignedOfficer', 'slaAcknowledgementTarget', 'slaResolutionTarget', 'adminNote', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['reporterId', 'reporterName', 'targetUserId', 'targetName', 'grievanceTrack', 'category', 'description', 'status', 'assignedOfficer', 'slaAcknowledgementTarget', 'slaResolutionTarget', 'actionTaken', 'adminNote', 'acknowledgedAt', 'resolvedAt', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(complaintId) &&
@@ -812,10 +930,9 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(consentId) &&
                        isValidConsentRecord(incoming()) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().status == 'ACCEPTED' &&
+                       ((incoming().userId == request.auth.uid && incoming().status == 'ACCEPTED') || isAdmin()) &&
                        incoming().keys().hasAll(['userId', 'policyVersion', 'consentScope', 'status', 'languageCode', 'acceptedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'policyVersion', 'consentScope', 'status', 'languageCode', 'acceptedAt']);
+                       incoming().keys().hasOnly(['userId', 'policyVersion', 'consentScope', 'status', 'languageCode', 'acceptedAt', 'withdrawnAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(consentId) &&
@@ -832,7 +949,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(consentId);
     }
 
-    // 6. Immutable Operational & Security Audit Logs (Admin-only truncate permitted for DB maintenance)
+    // 6. Immutable Operational & Security Audit Logs (Admin-only truncate & restore permitted)
     match /audit_logs/{logId} {
       allow get: if isAdmin() && isValidId(logId);
       allow list: if isAdmin();
@@ -840,30 +957,42 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(logId) &&
                        isValidAuditLog(incoming()) &&
-                       incoming().actorId == request.auth.uid &&
                        incoming().keys().hasAll(['actorId', 'actorEmail', 'actorRole', 'action', 'category', 'severity', 'details', 'createdAt']) &&
                        incoming().keys().hasOnly(['actorId', 'actorEmail', 'actorRole', 'action', 'category', 'severity', 'targetId', 'details', 'createdAt']) &&
-                       (incoming().actorRole != 'ADMIN' || isAdmin());
+                       ((incoming().actorId == request.auth.uid && (incoming().actorRole != 'ADMIN' || isAdmin())) || isAdmin());
 
       allow update: if false;
       allow delete: if isAdmin() && isValidId(logId);
     }
 
-    // 7. BCI Compliance & Platform Configuration
+    // 7. BCI Compliance, Gateway Readiness & Admin Backup Schedule Configuration
     match /platform_config/{configId} {
-      allow get: if isSignedIn() && configId == 'compliance';
+      allow get: if isSignedIn() && (configId == 'compliance' || (configId == 'backup_schedule' && isAdmin()));
       allow list: if isAdmin();
 
       allow create: if isAdmin() &&
                        isValidId(configId) &&
-                       isValidPlatformConfig(incoming()) &&
-                       incoming().keys().hasAll(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'updatedBy', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'complianceNotice', 'updatedBy', 'createdAt', 'updatedAt']);
+                       (
+                         (configId == 'compliance' &&
+                          isValidPlatformConfig(incoming()) &&
+                          incoming().keys().hasAll(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'updatedBy', 'updatedAt']) &&
+                          incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'updatedBy', 'createdAt', 'updatedAt'])) ||
+                         (configId == 'backup_schedule' &&
+                          isValidBackupSchedule(incoming()) &&
+                          incoming().keys().hasAll(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'nextScheduledAtMillis', 'lastStatus', 'updatedBy', 'updatedAt']) &&
+                          incoming().keys().hasOnly(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'lastRunAt', 'nextScheduledAtMillis', 'lastBackupId', 'lastStatus', 'updatedBy', 'updatedAt']))
+                       );
 
       allow update: if isAdmin() &&
                        isValidId(configId) &&
-                       isValidPlatformConfig(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'complianceNotice', 'updatedBy', 'updatedAt']);
+                       (
+                         (configId == 'compliance' &&
+                          isValidPlatformConfig(incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'updatedBy', 'updatedAt'])) ||
+                         (configId == 'backup_schedule' &&
+                          isValidBackupSchedule(incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'lastRunAt', 'nextScheduledAtMillis', 'lastBackupId', 'lastStatus', 'updatedBy', 'updatedAt']))
+                       );
 
       allow delete: if false;
     }
@@ -904,10 +1033,9 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(notificationId) &&
                        isValidAppNotification(incoming()) &&
-                       incoming().senderId == request.auth.uid &&
-                       incoming().read == false &&
+                       ((incoming().senderId == request.auth.uid && incoming().read == false) || isAdmin()) &&
                        incoming().keys().hasAll(['recipientId', 'recipientRole', 'senderId', 'senderName', 'category', 'title', 'body', 'read', 'createdAt']) &&
-                       incoming().keys().hasOnly(['recipientId', 'recipientRole', 'senderId', 'senderName', 'category', 'title', 'body', 'enquiryId', 'paymentId', 'complaintId', 'read', 'createdAt']);
+                       incoming().keys().hasOnly(['recipientId', 'recipientRole', 'senderId', 'senderName', 'category', 'title', 'body', 'enquiryId', 'paymentId', 'complaintId', 'read', 'readAt', 'createdAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(notificationId) &&
@@ -954,8 +1082,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(methodId) &&
                        isValidPayoutMethod(incoming()) &&
-                       incoming().advocateId == request.auth.uid &&
-                       incoming().verifiedByAdmin == false &&
+                       ((incoming().advocateId == request.auth.uid && incoming().verifiedByAdmin == false) || isAdmin()) &&
                        incoming().keys().hasAll(['advocateId', 'methodType', 'accountHolderName', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['advocateId', 'methodType', 'accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']);
 
@@ -1010,14 +1137,17 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(withdrawalId) &&
                        isValidPayoutWithdrawal(incoming()) &&
-                       incoming().advocateId == request.auth.uid &&
-                       incoming().status == 'REQUESTED' &&
-                       incoming().get('utrNumber', null) == null &&
-                       incoming().get('rejectionReason', null) == null &&
-                       exists(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)) &&
-                       get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.advocateId == request.auth.uid &&
+                       (
+                         (incoming().advocateId == request.auth.uid &&
+                          incoming().status == 'REQUESTED' &&
+                          incoming().get('utrNumber', null) == null &&
+                          incoming().get('rejectionReason', null) == null &&
+                          exists(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)) &&
+                          get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.advocateId == request.auth.uid) ||
+                         isAdmin()
+                       ) &&
                        incoming().keys().hasAll(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'requestedAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'ifscCode', 'upiId', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'requestedAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'ifscCode', 'upiId', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'utrNumber', 'adminNote', 'rejectionReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'requestedAt', 'processedAt', 'settledAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(withdrawalId) &&
@@ -1044,6 +1174,27 @@ service cloud.firestore {
                        );
 
       allow delete: if isAdmin() && isValidId(withdrawalId);
+    }
+
+    // 12. Enterprise Admin Backup Snapshots & Recovery Manifests (Strictly Super Admin Only)
+    match /backup_snapshots/{backupId} {
+      allow get: if isAdmin() && isValidId(backupId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(backupId) &&
+                       isValidBackupSnapshot(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['label', 'backupType', 'storageMode', 'includedTables', 'totalRecords', 'payloadSizeBytes', 'checksumSha256', 'encryptionFormat', 'createdByUid', 'createdByEmail', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['label', 'backupType', 'storageMode', 'includedTables', 'totalRecords', 'tableCountsSummary', 'payloadSizeBytes', 'checksumSha256', 'encryptionFormat', 'payloadJson', 'localFileName', 'createdByUid', 'createdByEmail', 'status', 'notes', 'createdAt']);
+
+      allow update: if isAdmin() &&
+                       isValidId(backupId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']) &&
+                       incoming().status in ['COMPLETED', 'VERIFIED', 'RESTORED', 'ARCHIVED', 'FAILED'] &&
+                       isOptStr(incoming(), 'notes', 500);
+
+      allow delete: if isAdmin() && isValidId(backupId);
     }
   }
 }
