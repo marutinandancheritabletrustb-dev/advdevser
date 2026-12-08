@@ -3638,7 +3638,7 @@ class HireAdvocateRepository(
                     "gstAmountInr" to gst.gstAmountInr,
                     "totalAmountInr" to gst.totalAmountInr,
                     "refundedAmountInr" to 0L,
-                    "direction" to PaymentDirection.CLIENT_TO_ADVOCATE.wireValue,
+                    "direction" to "CLIENT_TO_ADVOCATE",
                     "description" to description.trim().take(500),
                     "status" to status.wireValue,
                     "sandboxMode" to true,

@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -80,10 +83,13 @@ import androidx.compose.ui.unit.dp
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.IndiaLegalDocuments
+import com.example.data.AdminDatabaseTable
 import com.example.data.AdvocateProfile
+import com.example.data.AdvocateReview
 import com.example.data.AuditLog
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.EnquiryStatus
 import com.example.data.GrievanceTrack
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
@@ -111,12 +117,15 @@ import com.example.viewmodel.UiState
 
 private enum class AdminSection(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
+    DATA_MANAGER("Data CRUD", Icons.Filled.Storage),
+    REPORTS("Reports", Icons.Filled.Assessment),
     USERS("Users", Icons.Filled.People),
     VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
     PAYMENTS("Payment Issues", Icons.Filled.Payments),
     PAYOUTS("Payouts", Icons.Filled.AccountBalance),
     COMPLAINTS("Complaints", Icons.Filled.Report),
     AUDIT_LOGS("Audit Logs", Icons.Filled.History),
+    DB_RESET("DB Reset", Icons.Filled.CleaningServices),
     COMPLIANCE("BCI Rules", Icons.Filled.Policy)
 }
 
@@ -124,12 +133,15 @@ private enum class AdminSection(val label: String, val icon: ImageVector) {
 @Composable
 fun SuperAdminConsoleScreen(
     adminEmail: String,
+    currentAdminUid: String = "",
+    adminDisplayName: String = "Super Admin",
     usersState: UiState<List<UserProfile>>,
     advocatesState: UiState<List<AdvocateProfile>>,
     enquiriesState: UiState<List<LegalEnquiry>>,
     paymentsState: UiState<List<PaymentRecord>>,
     complaintsState: UiState<List<ComplaintRecord>>,
     auditLogsState: UiState<List<AuditLog>>,
+    reviews: List<AdvocateReview> = emptyList(),
     complianceConfig: PlatformComplianceConfig,
     onToggleUserStatus: (UserProfile) -> Unit,
     onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
@@ -150,13 +162,40 @@ fun SuperAdminConsoleScreen(
         rejectionReason: String?
     ) -> Unit = { _, _, _, _, _ -> },
     onAdminFastForwardClearing: (PaymentRecord) -> Unit = {},
+    // Pro Data CRUD callbacks
+    onAdminSetUserSuspended: (UserProfile, Boolean) -> Unit = { u, _ -> onToggleUserStatus(u) },
+    onAdminInsertUser: (name: String, email: String, phone: String?, role: String, status: String, city: String?, district: String?, state: String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onAdminUpdateUser: (user: UserProfile, name: String, phone: String?, role: String, status: String, city: String?, district: String?, state: String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onAdminDeleteUser: (UserProfile) -> Unit = {},
+    onAdminUpdateAdvocate: (advocateId: String, profile: AdvocateProfile) -> Unit = { _, _ -> },
+    onAdminDeleteAdvocate: (AdvocateProfile) -> Unit = {},
+    onAdminInsertEnquiry: (client: UserProfile, advocate: AdvocateProfile, subject: String, practiceArea: String, description: String, state: String, district: String, courtName: String?, feeEstimateInr: Long?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAdminUpdateEnquiry: (enquiry: LegalEnquiry, subject: String, practiceArea: String, description: String, state: String, district: String, courtName: String?, status: EnquiryStatus, feeEstimateInr: Long?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAdminDeleteEnquiry: (LegalEnquiry) -> Unit = {},
+    onAdminInsertPayment: (enquiry: LegalEnquiry, baseAmountInr: Long, description: String, applyGst18: Boolean, status: PaymentStatus) -> Unit = { _, _, _, _, _ -> },
+    onAdminUpdatePayment: (payment: PaymentRecord, description: String, baseAmountInr: Long, applyGst18: Boolean, status: PaymentStatus, reference: String?, adminNote: String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onAdminDeletePayment: (PaymentRecord) -> Unit = {},
+    onAdminDeleteWithdrawal: (PayoutWithdrawal) -> Unit = {},
+    onAdminDeleteComplaint: (ComplaintRecord) -> Unit = {},
+    onAdminDeleteReview: (AdvocateReview) -> Unit = {},
+    // Dynamic DB Reset callbacks
+    adminDbUsersCount: Int = 0,
+    adminDbTableCounts: Map<AdminDatabaseTable, Int> = emptyMap(),
+    adminDbCountsLoading: Boolean = false,
+    adminDbTruncating: Boolean = false,
+    onRefreshAdminTableCounts: () -> Unit = {},
+    onTruncateSelectedTables: (Set<AdminDatabaseTable>) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
     var showOnboardForm by remember { mutableStateOf(false) }
+    var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
 
     BackHandler {
-        if (showOnboardForm) {
+        if (editingAdvocate != null) {
+            editingAdvocate = null
+        } else if (showOnboardForm) {
             showOnboardForm = false
         } else if (selectedSection != AdminSection.OVERVIEW) {
             selectedSection = AdminSection.OVERVIEW
@@ -165,26 +204,40 @@ fun SuperAdminConsoleScreen(
         }
     }
 
-    if (showOnboardForm) {
+    if (showOnboardForm || editingAdvocate != null) {
+        val targetEdit = editingAdvocate
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 TopAppBar(
-                    title = { Text("Onboard Verified Advocate", color = Color.White) },
+                    title = {
+                        Text(
+                            if (targetEdit != null) "Edit Advocate Profile" else "Onboard Verified Advocate",
+                            color = Color.White
+                        )
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
                 )
             }
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
                 AdvocateProfileFormScreen(
-                    existing = null,
-                    defaultName = "",
+                    existing = targetEdit,
+                    defaultName = targetEdit?.fullName.orEmpty(),
                     isAdminOnboarding = true,
                     onSave = { profile ->
-                        onOnboardAdvocate(profile)
-                        showOnboardForm = false
+                        if (targetEdit != null) {
+                            onAdminUpdateAdvocate(targetEdit.id.ifBlank { targetEdit.userId }, profile)
+                            editingAdvocate = null
+                        } else {
+                            onOnboardAdvocate(profile)
+                            showOnboardForm = false
+                        }
                     },
-                    onCancel = { showOnboardForm = false }
+                    onCancel = {
+                        showOnboardForm = false
+                        editingAdvocate = null
+                    }
                 )
             }
         }
@@ -301,6 +354,14 @@ fun SuperAdminConsoleScreen(
                 }
             }
 
+            val usersList = (usersState as? UiState.Success)?.data.orEmpty()
+            val advocatesList = (advocatesState as? UiState.Success)?.data.orEmpty()
+            val enquiriesList = (enquiriesState as? UiState.Success)?.data.orEmpty()
+            val paymentsList = (paymentsState as? UiState.Success)?.data.orEmpty()
+            val withdrawalsList = (withdrawalsState as? UiState.Success)?.data.orEmpty()
+            val complaintsList = (complaintsState as? UiState.Success)?.data.orEmpty()
+            val auditLogsList = (auditLogsState as? UiState.Success)?.data.orEmpty()
+
             when (selectedSection) {
                 AdminSection.OVERVIEW -> AdminOverviewTab(
                     usersState = usersState,
@@ -312,6 +373,51 @@ fun SuperAdminConsoleScreen(
                     auditLogsState = auditLogsState,
                     onJumpTo = { selectedSection = it },
                     onOpenOnboard = { showOnboardForm = true }
+                )
+
+                AdminSection.DATA_MANAGER -> AdminDataManagerTab(
+                    currentAdminUid = currentAdminUid,
+                    users = usersList,
+                    advocates = advocatesList,
+                    enquiries = enquiriesList,
+                    payments = paymentsList,
+                    withdrawals = withdrawalsList,
+                    complaints = complaintsList,
+                    reviews = reviews,
+                    onOpenOnboardAdvocate = { showOnboardForm = true },
+                    onEditAdvocate = { adv -> editingAdvocate = adv },
+                    onToggleUserStatus = onAdminSetUserSuspended,
+                    onInsertUser = onAdminInsertUser,
+                    onUpdateUser = onAdminUpdateUser,
+                    onDeleteUser = onAdminDeleteUser,
+                    onDeleteAdvocate = onAdminDeleteAdvocate,
+                    onInsertEnquiry = onAdminInsertEnquiry,
+                    onUpdateEnquiry = onAdminUpdateEnquiry,
+                    onDeleteEnquiry = onAdminDeleteEnquiry,
+                    onInsertPayment = onAdminInsertPayment,
+                    onUpdatePayment = onAdminUpdatePayment,
+                    onDeletePayment = onAdminDeletePayment,
+                    onDeleteWithdrawal = onAdminDeleteWithdrawal,
+                    onUpdateComplaintStatus = { id, statusStr, note ->
+                        val parsed = ComplaintStatus.entries.firstOrNull { it.name.equals(statusStr, true) }
+                            ?: ComplaintStatus.INVESTIGATING
+                        onUpdateComplaint(id, parsed, note, null, null)
+                    },
+                    onDeleteComplaint = onAdminDeleteComplaint,
+                    onDeleteReview = onAdminDeleteReview,
+                    onShowMessage = onShowMessage
+                )
+
+                AdminSection.REPORTS -> AdminReportsTab(
+                    adminDisplayName = adminDisplayName.ifBlank { adminEmail },
+                    users = usersList,
+                    advocates = advocatesList,
+                    enquiries = enquiriesList,
+                    payments = paymentsList,
+                    withdrawals = withdrawalsList,
+                    complaints = complaintsList,
+                    auditLogs = auditLogsList,
+                    onShowMessage = onShowMessage
                 )
 
                 AdminSection.USERS -> AdminUsersTab(
@@ -344,6 +450,15 @@ fun SuperAdminConsoleScreen(
 
                 AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(
                     auditLogsState = auditLogsState
+                )
+
+                AdminSection.DB_RESET -> AdminDatabaseResetTab(
+                    usersCount = if (adminDbUsersCount > 0) adminDbUsersCount else usersList.size,
+                    tableCounts = adminDbTableCounts,
+                    isLoadingCounts = adminDbCountsLoading,
+                    isTruncating = adminDbTruncating,
+                    onRefreshCounts = onRefreshAdminTableCounts,
+                    onTruncateSelectedTables = onTruncateSelectedTables
                 )
 
                 AdminSection.COMPLIANCE -> AdminComplianceTab(
@@ -510,6 +625,39 @@ private fun AdminOverviewTab(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        // Pro Super Admin Operations Quick Shortcuts
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Data CRUD",
+                    value = "7 Tables",
+                    subtitle = "Insert • Edit • Delete • Search",
+                    accentColor = NavyPrimary,
+                    onClick = { onJumpTo(AdminSection.DATA_MANAGER) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Pro Reports",
+                    value = "7 PDFs",
+                    subtitle = "Print & Export Executive Reports",
+                    accentColor = VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.REPORTS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            AdminKpiCard(
+                title = "Dynamic Database Reset & Truncate",
+                value = "Safe Purge",
+                subtitle = "Select collections to clear • Users table always preserved intact",
+                accentColor = ErrorCrimson,
+                onClick = { onJumpTo(AdminSection.DB_RESET) },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         item {

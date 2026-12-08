@@ -513,6 +513,10 @@ private fun AuthenticatedHireAdvocateShell(
     val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
     val adminNotificationsState by vm.adminNotificationsState.collectAsStateWithLifecycle()
+    val adminDbUsersCount by vm.adminDbUsersCount.collectAsStateWithLifecycle()
+    val adminDbTableCounts by vm.adminDbTableCounts.collectAsStateWithLifecycle()
+    val adminDbCountsLoading by vm.adminDbCountsLoading.collectAsStateWithLifecycle()
+    val adminDbTruncating by vm.adminDbTruncating.collectAsStateWithLifecycle()
 
     val myNotifications = (myNotificationsState as? UiState.Success)?.data.orEmpty()
     val userUnreadCount = remember(myNotifications) { myNotifications.count { !it.read } }
@@ -697,12 +701,16 @@ private fun AuthenticatedHireAdvocateShell(
                 else -> {
                     SuperAdminConsoleScreen(
                         adminEmail = vm.currentUserEmail,
+                        currentAdminUid = vm.currentUserId,
+                        adminDisplayName = (userProfileState as? UiState.Success)?.data?.displayName
+                            ?.takeIf { it.isNotBlank() } ?: vm.currentUserDisplayName,
                         usersState = adminUsersState,
                         advocatesState = adminAdvocatesState,
                         enquiriesState = adminEnquiriesState,
                         paymentsState = adminPaymentsState,
                         complaintsState = adminComplaintsState,
                         auditLogsState = adminAuditLogsState,
+                        reviews = allReviews,
                         complianceConfig = complianceConfig,
                         onToggleUserStatus = { vm.adminToggleUserStatus(it) },
                         onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
@@ -723,6 +731,42 @@ private fun AuthenticatedHireAdvocateShell(
                         onAdminFastForwardClearing = { pay ->
                             vm.adminFastForwardPaymentClearing(pay)
                         },
+                        onAdminSetUserSuspended = { u, suspend -> vm.adminSetUserSuspended(u, suspend) },
+                        onAdminInsertUser = { name, email, phone, role, status, city, district, state ->
+                            vm.adminInsertUser(name, email, phone, role, status, city, district, state)
+                        },
+                        onAdminUpdateUser = { u, name, phone, role, status, city, district, state ->
+                            vm.adminUpdateUser(u, name, phone, role, status, city, district, state)
+                        },
+                        onAdminDeleteUser = { vm.adminDeleteUser(it) },
+                        onAdminUpdateAdvocate = { advId, advProfile ->
+                            vm.adminUpdateAdvocateProfile(advId, advProfile)
+                        },
+                        onAdminDeleteAdvocate = { vm.adminDeleteAdvocate(it) },
+                        onAdminInsertEnquiry = { client, adv, subject, area, desc, state, district, court, fee ->
+                            vm.adminInsertEnquiry(client, adv, subject, area, desc, state, district, court, fee)
+                        },
+                        onAdminUpdateEnquiry = { enq, subject, area, desc, state, district, court, status, fee ->
+                            vm.adminUpdateEnquiry(enq, subject, area, desc, state, district, court, status, fee)
+                        },
+                        onAdminDeleteEnquiry = { vm.adminDeleteEnquiry(it) },
+                        onAdminInsertPayment = { enq, baseAmt, desc, gst18, status ->
+                            vm.adminInsertPayment(enq, baseAmt, desc, gst18, status)
+                        },
+                        onAdminUpdatePayment = { pay, desc, baseAmt, gst18, status, ref, note ->
+                            vm.adminUpdatePayment(pay, desc, baseAmt, gst18, status, ref, note)
+                        },
+                        onAdminDeletePayment = { vm.adminDeletePayment(it) },
+                        onAdminDeleteWithdrawal = { vm.adminDeleteWithdrawal(it) },
+                        onAdminDeleteComplaint = { vm.adminDeleteComplaint(it) },
+                        onAdminDeleteReview = { vm.adminDeleteReview(it) },
+                        adminDbUsersCount = adminDbUsersCount,
+                        adminDbTableCounts = adminDbTableCounts,
+                        adminDbCountsLoading = adminDbCountsLoading,
+                        adminDbTruncating = adminDbTruncating,
+                        onRefreshAdminTableCounts = { vm.refreshAdminTableCounts() },
+                        onTruncateSelectedTables = { vm.adminTruncateSelectedTables(it) },
+                        onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
                             showAdminNotifications = false
@@ -948,6 +992,13 @@ private fun AuthenticatedHireAdvocateShell(
                                     BackHandler { subScreen = ActiveSubScreen.None }
                                     SplashLoadingScreen()
                                 } else {
+                                    val matchedAdvocate = (nearbyAdvocatesState as? UiState.Success)
+                                        ?.data
+                                        ?.firstOrNull { it.advocate.id == liveEnquiry.advocateId || it.advocate.userId == liveEnquiry.advocateId }
+                                        ?.advocate
+                                        ?: (myAdvocateState as? UiState.Success)?.data?.takeIf {
+                                            it.id == liveEnquiry.advocateId || it.userId == liveEnquiry.advocateId
+                                        }
                                     MatterWorkspaceScreen(
                                         enquiry = liveEnquiry,
                                         currentUserId = vm.currentUserId,
@@ -980,8 +1031,15 @@ private fun AuthenticatedHireAdvocateShell(
                                         onReleaseMilestoneEscrow = { payment ->
                                             vm.releaseEscrowToAdvocate(payment)
                                         },
-                                        onSignAgreement = { isAdv, terms, totalFee, maxRev ->
-                                            vm.signDigitalAgreement(liveEnquiry, isAdv, terms, totalFee, maxRev)
+                                        onSignAgreement = { isAdv, terms, totalFee, maxRev, includeLogo, logoUrl ->
+                                            vm.signDigitalAgreement(liveEnquiry, isAdv, terms, totalFee, maxRev, includeLogo, logoUrl)
+                                        },
+                                        advocateProfile = matchedAdvocate,
+                                        onSaveAdvocateChamberLogo = { logo ->
+                                            vm.updateAdvocateChamberLogo(logo)
+                                        },
+                                        onUpdateAgreementLogo = { logo, include ->
+                                            vm.updateEnquiryAgreementLogo(liveEnquiry.id, logo, include)
                                         },
                                         onUploadCaseDocument = { title, category, attachment, notes ->
                                             vm.uploadCaseDocument(liveEnquiry, title, category, attachment, notes)

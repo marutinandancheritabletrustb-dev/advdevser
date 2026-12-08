@@ -8,6 +8,7 @@ import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
+import com.example.data.AdminDatabaseTable
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AdvocateWalletSummary
@@ -102,6 +103,19 @@ class HireAdvocateViewModel(
 
     private val _isSubmittingRegistration = MutableStateFlow(false)
     val isSubmittingRegistration: StateFlow<Boolean> = _isSubmittingRegistration.asStateFlow()
+
+    // Super Admin Dynamic DB Truncate State
+    private val _adminDbUsersCount = MutableStateFlow(0)
+    val adminDbUsersCount: StateFlow<Int> = _adminDbUsersCount.asStateFlow()
+
+    private val _adminDbTableCounts = MutableStateFlow<Map<AdminDatabaseTable, Int>>(emptyMap())
+    val adminDbTableCounts: StateFlow<Map<AdminDatabaseTable, Int>> = _adminDbTableCounts.asStateFlow()
+
+    private val _adminDbCountsLoading = MutableStateFlow(false)
+    val adminDbCountsLoading: StateFlow<Boolean> = _adminDbCountsLoading.asStateFlow()
+
+    private val _adminDbTruncating = MutableStateFlow(false)
+    val adminDbTruncating: StateFlow<Boolean> = _adminDbTruncating.asStateFlow()
 
     private val _searchFilters = MutableStateFlow(SearchFilters())
     val searchFilters: StateFlow<SearchFilters> = _searchFilters.asStateFlow()
@@ -1027,12 +1041,42 @@ class HireAdvocateViewModel(
         isAdvocateSigner: Boolean,
         termsText: String,
         totalFeeInr: Long,
-        maxRevisions: Int
+        maxRevisions: Int,
+        includeAdvocateLogo: Boolean = false,
+        agreementLogoUrl: String? = null
     ) {
         viewModelScope.launch {
-            repository.signDigitalAgreement(enquiry, isAdvocateSigner, termsText, totalFeeInr, maxRevisions)
+            repository.signDigitalAgreement(
+                enquiry = enquiry,
+                isAdvocateSigner = isAdvocateSigner,
+                termsText = termsText,
+                totalFeeInr = totalFeeInr,
+                maxRevisions = maxRevisions,
+                includeAdvocateLogo = includeAdvocateLogo,
+                agreementLogoUrl = agreementLogoUrl
+            )
                 .onSuccess { showMessage("Digital Engagement Agreement signed & sealed with SHA-256.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to sign digital agreement") }
+        }
+    }
+
+    fun updateAdvocateChamberLogo(logoDataUri: String?) {
+        viewModelScope.launch {
+            repository.updateAdvocateChamberLogo(logoDataUri)
+                .onSuccess {
+                    showMessage(if (logoDataUri.isNullOrBlank()) "Chamber logo removed from advocate profile." else "Advocate chamber logo saved for legal agreements.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update chamber logo") }
+        }
+    }
+
+    fun updateEnquiryAgreementLogo(enquiryId: String, logoDataUri: String?, includeLogo: Boolean) {
+        viewModelScope.launch {
+            repository.updateEnquiryAgreementLogo(enquiryId, logoDataUri, includeLogo)
+                .onSuccess {
+                    showMessage(if (includeLogo) "Agreement letterhead updated with Advocate logo." else "Agreement logo hidden from letterhead.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update agreement letterhead logo") }
         }
     }
 
@@ -1368,6 +1412,269 @@ class HireAdvocateViewModel(
                 }.onFailure {
                     showMessage(it.localizedMessage ?: "Failed to unlock clearing period")
                 }
+        }
+    }
+
+    // ==================== SUPER ADMIN FULL CRUD & DYNAMIC DB RESET ====================
+
+    fun adminSetUserSuspended(user: UserProfile, suspend: Boolean) {
+        if (!_isAdmin.value) return
+        val targetUid = user.id.ifBlank { user.userId }
+        if (targetUid == currentUserId && suspend) {
+            showMessage("You cannot deactivate your own currently signed-in Super Admin account.")
+            return
+        }
+        viewModelScope.launch {
+            val nextStatus = if (suspend) "SUSPENDED" else "ACTIVE"
+            repository.adminUpdateUserStatus(targetUid, nextStatus, user.displayName)
+                .onSuccess { showMessage("${user.displayName} is now ${if (suspend) "INACTIVE (Suspended)" else "ACTIVE"}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update user status") }
+        }
+    }
+
+    fun adminInsertUser(
+        displayName: String,
+        email: String,
+        phone: String?,
+        role: String,
+        accountStatus: String,
+        city: String?,
+        district: String?,
+        state: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminInsertUser(displayName, email, phone, role, accountStatus, city, district, state)
+                .onSuccess { showMessage("User '$displayName' added to database.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to insert user") }
+        }
+    }
+
+    fun adminUpdateUser(
+        user: UserProfile,
+        displayName: String,
+        phone: String?,
+        role: String,
+        accountStatus: String,
+        city: String?,
+        district: String?,
+        state: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdateUser(user, displayName, phone, role, accountStatus, city, district, state)
+                .onSuccess { showMessage("User '$displayName' updated.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update user") }
+        }
+    }
+
+    fun adminDeleteUser(user: UserProfile) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            val uid = user.id.ifBlank { user.userId }
+            repository.adminDeleteUser(uid, user.displayName)
+                .onSuccess { showMessage("Deleted user '${user.displayName}'.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete user") }
+        }
+    }
+
+    fun adminUpdateAdvocateProfile(advocateId: String, profile: AdvocateProfile) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.saveAdvocateProfile(
+                advocateId = advocateId,
+                profile = profile.copy(userId = profile.userId.ifBlank { advocateId }),
+                isExisting = true,
+                isAdminAction = true
+            ).onSuccess {
+                showMessage("Advocate '${profile.fullName}' updated in directory.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to update advocate profile")
+            }
+        }
+    }
+
+    fun adminDeleteAdvocate(advocate: AdvocateProfile) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteAdvocate(advocate.id.ifBlank { advocate.userId }, advocate.fullName)
+                .onSuccess { showMessage("Advocate '${advocate.fullName}' deleted from directory.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete advocate") }
+        }
+    }
+
+    fun adminInsertEnquiry(
+        client: UserProfile,
+        advocate: AdvocateProfile,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String?,
+        feeEstimateInr: Long?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminInsertEnquiry(
+                client = client,
+                advocate = advocate,
+                subject = subject,
+                practiceArea = practiceArea,
+                description = description,
+                state = state,
+                district = district,
+                courtName = courtName,
+                conflictParty = null,
+                feeEstimateInr = feeEstimateInr
+            ).onSuccess { showMessage("Legal matter '$subject' created.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to create matter") }
+        }
+    }
+
+    fun adminUpdateEnquiry(
+        enquiry: LegalEnquiry,
+        subject: String,
+        practiceArea: String,
+        description: String,
+        state: String,
+        district: String,
+        courtName: String?,
+        status: EnquiryStatus,
+        feeEstimateInr: Long?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdateEnquiry(
+                enquiry = enquiry,
+                subject = subject,
+                practiceArea = practiceArea,
+                description = description,
+                state = state,
+                district = district,
+                courtName = courtName,
+                status = status,
+                milestoneSummary = enquiry.milestoneSummary,
+                feeEstimateInr = feeEstimateInr,
+                advocateResponse = enquiry.advocateResponse
+            ).onSuccess { showMessage("Matter '$subject' updated.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update matter") }
+        }
+    }
+
+    fun adminDeleteEnquiry(enquiry: LegalEnquiry) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteEnquiry(enquiry.id, enquiry.subject)
+                .onSuccess { showMessage("Deleted matter '${enquiry.subject}'.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete matter") }
+        }
+    }
+
+    fun adminInsertPayment(
+        enquiry: LegalEnquiry,
+        baseAmountInr: Long,
+        description: String,
+        applyGst18: Boolean,
+        status: PaymentStatus
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminInsertPayment(enquiry, baseAmountInr, description, applyGst18, status)
+                .onSuccess { showMessage("Payment record created (${status.label}).") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to create payment record") }
+        }
+    }
+
+    fun adminUpdatePayment(
+        payment: PaymentRecord,
+        description: String,
+        baseAmountInr: Long,
+        applyGst18: Boolean,
+        status: PaymentStatus,
+        reference: String?,
+        adminNote: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdatePayment(payment, description, baseAmountInr, applyGst18, status, reference, adminNote)
+                .onSuccess { showMessage("Payment ${payment.invoiceNumber} updated.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update payment") }
+        }
+    }
+
+    fun adminDeletePayment(payment: PaymentRecord) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeletePayment(payment.id, payment.invoiceNumber)
+                .onSuccess { showMessage("Deleted invoice ${payment.invoiceNumber}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete payment") }
+        }
+    }
+
+    fun adminDeleteWithdrawal(withdrawal: PayoutWithdrawal) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteWithdrawal(withdrawal.id, withdrawal.advocateName, withdrawal.amountInr)
+                .onSuccess { showMessage("Deleted payout record (₹${withdrawal.amountInr}).") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete payout") }
+        }
+    }
+
+    fun adminDeleteComplaint(complaint: ComplaintRecord) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteComplaint(complaint.id)
+                .onSuccess { showMessage("Deleted complaint ticket ${complaint.id}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete complaint") }
+        }
+    }
+
+    fun adminDeleteReview(review: AdvocateReview) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteReview(review.id)
+                .onSuccess { showMessage("Deleted advocate review.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete review") }
+        }
+    }
+
+    fun refreshAdminTableCounts() {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _adminDbCountsLoading.value = true
+            try {
+                repository.adminFetchTableCounts()
+                    .onSuccess { (usersCount, counts) ->
+                        _adminDbUsersCount.value = usersCount
+                        _adminDbTableCounts.value = counts
+                    }
+                    .onFailure { showMessage(it.localizedMessage ?: "Failed to load database table counts") }
+            } finally {
+                _adminDbCountsLoading.value = false
+            }
+        }
+    }
+
+    fun adminTruncateSelectedTables(selectedTables: Set<AdminDatabaseTable>) {
+        if (!_isAdmin.value) return
+        if (selectedTables.isEmpty()) {
+            showMessage("Select at least one table to clear.")
+            return
+        }
+        viewModelScope.launch {
+            _adminDbTruncating.value = true
+            try {
+                repository.adminTruncateSelectedTables(selectedTables)
+                    .onSuccess { summary ->
+                        val total = summary.values.sum()
+                        showMessage("Truncated ${selectedTables.size} table(s) ($total docs cleared). Users table preserved safely.")
+                        refreshAdminTableCounts()
+                    }
+                    .onFailure { showMessage(it.localizedMessage ?: "Database truncate failed") }
+            } finally {
+                _adminDbTruncating.value = false
+            }
         }
     }
 }

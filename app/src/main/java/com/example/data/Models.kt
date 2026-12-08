@@ -680,5 +680,18 @@ enum class AdminDatabaseTable(
     AUDIT_LOGS("audit_logs", "Operational Audit Logs", "Platform security and compliance audit trail")
 }
 
+enum class AdminReportType(
+    val label: String,
+    val subtitle: String
+) {
+    EXECUTIVE_SUMMARY("Executive Summary", "Platform-wide KPIs, escrow volume, payouts & governance"),
+    FINANCIAL_ESCROW("Financial & GST", "Escrow invoices, 18% GST breakdown, refunds & net settlements"),
+    USERS_ADVOCATES("Users & Advocates", "User directory, active/inactive statuses & verified advocates"),
+    MATTERS_CASES("Matters & Cases", "Legal engagements, jurisdictions & digital agreement statuses"),
+    PAYOUTS_UTR("Payouts & UTR", "Advocate withdrawal queue & UTR disbursement register"),
+    COMPLAINTS_GOVERNANCE("Grievances", "Statutory complaints, categories & SLA redressal tracker"),
+    AUDIT_SECURITY("Audit & Security", "Immutable platform security, payment & operational audit trail")
+}
+
 
 
