@@ -9,7 +9,11 @@ import android.webkit.WebViewClient
 import com.example.data.AdvocateProfile
 import com.example.data.AgreementStatus
 import com.example.data.BackupSnapshotRecord
+import com.example.data.DisputeEntry
+import com.example.data.DisputeReasonCategory
+import com.example.data.DisputeStage
 import com.example.data.EngagementMilestone
+import com.example.data.EscrowDispute
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
@@ -905,5 +909,141 @@ object ProDocumentPrintEngine {
         """.trimIndent()
 
         launchPrintJob(context, "HireAdvocate_BackupCert_${snapshot.id.take(24)}", html, onError)
+    }
+
+    /**
+     * 6. Official 4-Stage Escrow Dispute Determination & Settlement Order (PDF & Printer)
+     * Complies with BCI Rule 36 (₹0 arbitration fee), BSA 2023 s.132 (redacted evidence vault only),
+     * and Indian Contract Act s.28 (explicit non-waiver of statutory legal remedies).
+     */
+    fun printDisputeResolutionOrder(
+        context: Context,
+        dispute: EscrowDispute,
+        entries: List<DisputeEntry>,
+        onError: ((String) -> Unit)? = null
+    ) {
+        val stageEnum = DisputeStage.fromWire(dispute.stage)
+        val reasonEnum = DisputeReasonCategory.fromWire(dispute.reasonCategory)
+        val effectiveRefund = if (stageEnum.isClosed && stageEnum != DisputeStage.WITHDRAWN) {
+            dispute.finalClientRefundInr
+        } else {
+            dispute.proposedClientRefundInr
+        }
+        val effectiveRelease = if (stageEnum.isClosed && stageEnum != DisputeStage.WITHDRAWN) {
+            dispute.finalAdvocateReleaseInr
+        } else {
+            dispute.proposedAdvocateReleaseInr
+        }
+        val gstPreview = DisputeEngine.computeRefundGstPreview(
+            disputedTotalInr = dispute.disputedTotalInr,
+            disputedGstInr = dispute.disputedGstInr,
+            clientRefundInr = effectiveRefund
+        )
+
+        val timelineRows = entries.sortedBy { it.createdAt?.seconds ?: 0L }.joinToString("") { entry ->
+            """
+            <tr>
+                <td class="mono" style="white-space:nowrap;">${esc(fmtDate(entry.createdAt))}</td>
+                <td><b>${esc(entry.entryType.replace("_", " "))}</b><br/><span style="font-size:10px;color:#5C6B82;">${esc(entry.authorName)} (${esc(entry.authorRole)})</span></td>
+                <td><b>${esc(entry.title)}</b><br/><span style="font-size:10.5px;color:#2E3A4D;">${esc(entry.body)}</span>${if (!entry.referenceCode.isNullOrBlank()) """<br/><span class="mono" style="font-size:9.5px;color:#1B365D;">Ref: ${esc(entry.referenceCode)}</span>""" else ""}</td>
+            </tr>
+            """
+        }
+
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head><meta charset="UTF-8"/>${baseCss()}</head>
+            <body class="sans">
+                <div class="header-band">
+                    <div>
+                        <p class="brand-title">ESCROW DISPUTE DETERMINATION &amp; SETTLEMENT ORDER</p>
+                        <div class="brand-sub">Hire Advocate 4-Stage Privilege-Safe Dispute Center • ₹0 Arbitration Fee (BCI Rule 36 Safe)</div>
+                    </div>
+                    <div class="logo-box sans" style="background:#1B365D;color:#E5C86A;font-weight:700;font-size:20px;">&#9878;</div>
+                </div>
+                <div style="padding:18px 22px;border:1px solid #DCE3EE;border-top:none;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                        <span class="badge badge-navy">Case No: ${esc(dispute.caseNumber)}</span>
+                        <span class="badge ${if (stageEnum.isClosed) "badge-green" else "badge-amber"}">${esc(stageEnum.label)}</span>
+                    </div>
+                    ${if (dispute.sandboxMode) """<div style="background:#FFF4E0;border:1px solid #E5A024;color:#8A4B00;padding:8px 12px;border-radius:6px;font-size:10.5px;font-weight:700;margin-bottom:12px;">SANDBOX TESTING RECORD — NO REAL BANK FUNDS DEBITED OR SETTLED</div>""" else ""}
+                    ${if (dispute.chargebackHold) """<div style="background:#FDECEC;border:1px solid #B3261E;color:#8E1B14;padding:8px 12px;border-radius:6px;font-size:10.5px;font-weight:700;margin-bottom:12px;">CHARGEBACK / BANK DISPUTE HOLD ACTIVE — PAYOUT FROZEN PENDING BANK RECONCILIATION</div>""" else ""}
+                    <table class="meta-grid">
+                        <tr>
+                            <td>
+                                <div class="meta-label">Client (Payer)</div>
+                                <div class="meta-val">${esc(dispute.clientName)}</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">UID: <span class="mono">${esc(dispute.clientId.take(16))}</span></div>
+                            </td>
+                            <td>
+                                <div class="meta-label">Advocate (Service Provider)</div>
+                                <div class="meta-val">${esc(dispute.advocateName)}</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">UID: <span class="mono">${esc(dispute.advocateId.take(16))}</span></div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                <div class="meta-label">Matter &amp; Payment Ref</div>
+                                <div class="meta-val">${esc(dispute.matterTitle)}</div>
+                                <div style="font-size:10.5px;color:#5C6B82;">Payment ID: <span class="mono">${esc(dispute.paymentId)}</span> • Reason: <b>${esc(reasonEnum.label)}</b></div>
+                            </td>
+                            <td>
+                                <div class="meta-label">Filing &amp; Resolution</div>
+                                <div style="font-size:10.5px;">Filed by: <b>${esc(dispute.filedByName)} (${esc(dispute.filedByRole)})</b></div>
+                                <div style="font-size:10.5px;">Opened: <b>${esc(fmtDate(dispute.createdAt))}</b></div>
+                                ${if (dispute.resolvedAt != null) """<div style="font-size:10.5px;color:#0B6B44;">Resolved: <b>${esc(fmtDate(dispute.resolvedAt))}</b></div>""" else ""}
+                            </td>
+                        </tr>
+                    </table>
+
+                    <div class="section-title">Escrow Split &amp; GST Credit Note Allocation</div>
+                    <table class="ledger">
+                        <thead>
+                            <tr><th>Line Item</th><th style="text-align:right;">Amount (INR)</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>Total Escrow Amount in Dispute (Base ₹${dispute.disputedBaseFeeInr} + GST ₹${dispute.disputedGstInr})</td><td class="num">₹${dispute.disputedTotalInr}.00</td></tr>
+                            <tr><td>Dispute / Arbitration Platform Fee (BCI Rule 36 Compliant)</td><td class="num">₹0.00</td></tr>
+                            <tr><td>Allocation to Client Refund ${if (!dispute.creditNoteNumber.isNullOrBlank()) "(Credit Note: ${esc(dispute.creditNoteNumber)})" else ""}</td><td class="num">₹$effectiveRefund.00</td></tr>
+                            <tr><td>Pro-Rata GST Credit Adjustment (18% Proportional)</td><td class="num">₹${gstPreview.second}.00</td></tr>
+                            <tr class="total-row"><td>ALLOCATION TO ADVOCATE ESCROW RELEASE</td><td class="num">₹$effectiveRelease.00</td></tr>
+                        </tbody>
+                    </table>
+
+                    ${if (!dispute.resolutionSummary.isNullOrBlank()) """
+                    <div style="background:#EEF6F2;border:1px solid #B7DEC9;padding:10px 14px;border-radius:6px;margin-bottom:12px;">
+                        <div style="font-weight:700;color:#0B6B44;font-size:11px;margin-bottom:4px;">DETERMINATION / SETTLEMENT SUMMARY (${esc(dispute.resolvedByRole ?: "ESCROW DESK")})</div>
+                        <div style="font-size:11.5px;color:#1B2430;">${esc(dispute.resolutionSummary)}</div>
+                    </div>
+                    """ else ""}
+
+                    <div class="section-title">Redacted Dispute Audit Trail (${entries.size} Entries)</div>
+                    <table class="ledger">
+                        <thead>
+                            <tr><th>Timestamp</th><th>Event &amp; Actor</th><th>Redacted Record</th></tr>
+                        </thead>
+                        <tbody>
+                            ${if (timelineRows.isNotBlank()) timelineRows else """<tr><td colspan="3" style="text-align:center;color:#5C6B82;">No entries recorded yet.</td></tr>"""}
+                        </tbody>
+                    </table>
+
+                    <div style="background:#F4F7FB;border:1px solid #DCE3EE;padding:10px 14px;border-radius:6px;font-size:10px;color:#2E3A4D;line-height:1.45;margin-top:10px;">
+                        <b>BSA 2023 s.132 Privilege Shield:</b> This dispute record is strictly isolated from private attorney-client chat messages and confidential case documents. Only party-redacted administrative submissions were reviewed.<br/>
+                        <b>Statutory Non-Waiver Notice (Indian Contract Act s.28 / Advocates Act 1961 s.35 / CPA 2019):</b> ${esc(DisputeEngine.STATUTORY_NON_WAIVER_NOTICE)}
+                    </div>
+
+                    <div class="seal-box">
+                        <div style="font-weight:700;color:#0B6B44;">&#128737; SHA-256 TAMPER-EVIDENT DISPUTE LEDGER SEAL</div>
+                        <div class="mono" style="font-size:10px;word-break:break-all;margin-top:3px;">${esc(dispute.ledgerHash ?: "RECORDED")}</div>
+                    </div>
+
+                    <div class="footer-note">Generated on ${esc(fmtNow())} • Hire Advocate 4-Stage Privilege-Safe Escrow Dispute Center</div>
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        launchPrintJob(context, "HireAdvocate_Dispute_${dispute.caseNumber}", html, onError)
     }
 }

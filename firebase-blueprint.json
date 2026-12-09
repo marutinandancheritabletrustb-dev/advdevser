@@ -362,7 +362,7 @@
         "recipientRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
-        "category": { "type": "string", "enum": ["PAYMENT", "MILESTONE", "AGREEMENT", "ENQUIRY", "CHAT", "DOCUMENT", "VERIFICATION", "GRIEVANCE", "ACCOUNT"] },
+        "category": { "type": "string", "enum": ["PAYMENT", "DISPUTE", "MILESTONE", "AGREEMENT", "ENQUIRY", "CHAT", "DOCUMENT", "VERIFICATION", "GRIEVANCE", "ACCOUNT"] },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "enquiryId": { "type": "string" },
@@ -471,6 +471,83 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["label", "backupType", "storageMode", "includedTables", "totalRecords", "payloadSizeBytes", "checksumSha256", "encryptionFormat", "createdByUid", "createdByEmail", "status", "createdAt"]
+    },
+    "EscrowDispute": {
+      "title": "EscrowDispute",
+      "description": "4-stage privilege-safe Escrow Dispute Center record (BCI Rule 36 ₹0 arbitration fee, BSA 2023 s.132 isolated evidence vault, Indian Contract Act s.28 statutory non-waiver).",
+      "type": "object",
+      "properties": {
+        "caseNumber": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "enquiryId": { "type": "string" },
+        "milestoneId": { "type": "string" },
+        "matterTitle": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "filedByUid": { "type": "string" },
+        "filedByRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE"] },
+        "filedByName": { "type": "string" },
+        "reasonCategory": { "type": "string", "enum": ["DELIVERABLE_NOT_RECEIVED", "SCOPE_MISMATCH", "DELAY_MISSED_DEADLINE", "FEE_BILLING_MISMATCH", "MUTUAL_TERMINATION", "CLIENT_NON_RESPONSE", "OTHER"] },
+        "issueSummary": { "type": "string" },
+        "stage": { "type": "string", "enum": ["STAGE_1_FILED", "STAGE_2_NEGOTIATION", "STAGE_3_FINAL_EVIDENCE", "STAGE_4_ESCROW_REVIEW", "RESOLVED_MUTUAL", "RESOLVED_ESCROW_ORDER", "WITHDRAWN"] },
+        "disputedTotalInr": { "type": "integer" },
+        "disputedBaseFeeInr": { "type": "integer" },
+        "disputedGstInr": { "type": "integer" },
+        "proposedClientRefundInr": { "type": "integer" },
+        "proposedAdvocateReleaseInr": { "type": "integer" },
+        "lastOfferByUid": { "type": "string" },
+        "lastOfferByRole": { "type": "string" },
+        "lastOfferNote": { "type": "string" },
+        "offerCount": { "type": "integer" },
+        "arbitrationFeeInr": { "type": "integer" },
+        "responseDeadlineMillis": { "type": "integer" },
+        "evidenceCutoffMillis": { "type": "integer" },
+        "coolingOffUntilMillis": { "type": "integer" },
+        "adjournmentUsed": { "type": "boolean" },
+        "adjournmentReason": { "type": "string" },
+        "evidenceLocked": { "type": "boolean" },
+        "chargebackHold": { "type": "boolean" },
+        "privilegeRedactionConfirmed": { "type": "boolean" },
+        "statutoryRightsPreserved": { "type": "boolean" },
+        "finalClientRefundInr": { "type": "integer" },
+        "finalAdvocateReleaseInr": { "type": "integer" },
+        "resolutionSummary": { "type": "string" },
+        "resolvedByRole": { "type": "string" },
+        "creditNoteNumber": { "type": "string" },
+        "ledgerHash": { "type": "string" },
+        "previousLedgerHash": { "type": "string" },
+        "sandboxMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseNumber", "paymentId", "enquiryId", "matterTitle", "clientId", "clientName", "advocateId", "advocateName", "participantUids", "filedByUid", "filedByRole", "filedByName", "reasonCategory", "issueSummary", "stage", "disputedTotalInr", "proposedClientRefundInr", "proposedAdvocateReleaseInr", "arbitrationFeeInr", "evidenceLocked", "chargebackHold", "privilegeRedactionConfirmed", "statutoryRightsPreserved", "sandboxMode", "createdAt", "updatedAt"]
+    },
+    "DisputeEntry": {
+      "title": "DisputeEntry",
+      "description": "Append-only redacted evidence vault item, settlement offer, adjournment request, or Stage 4 determination entry inside a dispute.",
+      "type": "object",
+      "properties": {
+        "disputeId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "ADMIN", "SYSTEM"] },
+        "entryType": { "type": "string", "enum": ["FILING", "STATEMENT", "COUNTER_OFFER", "EVIDENCE", "ADJOURNMENT", "STAGE_ESCALATION", "ACCEPTANCE", "WITHDRAWAL", "ESCROW_DETERMINATION", "CHARGEBACK_HOLD"] },
+        "evidenceCategory": { "type": "string", "enum": ["ENGAGEMENT_SCOPE", "MILESTONE_DELIVERY_PROOF", "COURT_CAUSE_LIST", "FEE_INVOICE_RECEIPT", "TIMELINE_LOG", "OTHER"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "proposedClientRefundInr": { "type": "integer" },
+        "proposedAdvocateReleaseInr": { "type": "integer" },
+        "privilegeRedactionConfirmed": { "type": "boolean" },
+        "participantUids": { "type": "array" },
+        "entryHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["disputeId", "authorUid", "authorName", "authorRole", "entryType", "title", "body", "privilegeRedactionConfirmed", "participantUids", "createdAt"]
     }
   },
   "firestore": {
@@ -545,6 +622,14 @@
     "/withdrawals/{withdrawalId}": {
       "schema": { "$ref": "#/entities/PayoutWithdrawal" },
       "description": "Advocate payout withdrawal ledger with Admin UTR settlement and SHA-256 sealing."
+    },
+    "/disputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/EscrowDispute" },
+      "description": "4-stage privilege-safe Escrow Dispute Center records isolated from private attorney-client chat/docs (BSA 2023 s.132)."
+    },
+    "/disputes/{disputeId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/DisputeEntry" },
+      "description": "Append-only redacted dispute evidence vault, offers, adjournments, and Stage 4 escrow determination audit trail."
     }
   }
 }

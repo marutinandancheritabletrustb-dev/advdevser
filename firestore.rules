@@ -430,7 +430,7 @@ service cloud.firestore {
              d.recipientRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
              isStr(d.senderId, 1, 128) &&
              isStr(d.senderName, 1, 120) &&
-             d.category in ['PAYMENT', 'MILESTONE', 'AGREEMENT', 'ENQUIRY', 'CHAT', 'DOCUMENT', 'VERIFICATION', 'GRIEVANCE', 'ACCOUNT'] &&
+             d.category in ['PAYMENT', 'DISPUTE', 'MILESTONE', 'AGREEMENT', 'ENQUIRY', 'CHAT', 'DOCUMENT', 'VERIFICATION', 'GRIEVANCE', 'ACCOUNT'] &&
              isStr(d.title, 2, 160) &&
              isStr(d.body, 2, 600) &&
              isOptStr(d, 'enquiryId', 128) &&
@@ -766,7 +766,7 @@ service cloud.firestore {
     }
 
     // 4. Two-Way Escrow Payments, GST Invoices, Refunds & Dispute Arbitration
-    function isValidPaymentFinUpdate(d) {
+    function isValidPaymentUpdateCore(d) {
       let base = d.get('baseAmountInr', null);
       let gstRate = d.get('gstRatePercent', null);
       let gst = d.get('gstAmountInr', null);
@@ -774,85 +774,58 @@ service cloud.firestore {
       let effTot = tot != null ? tot : d.amountInr;
       let refAmt = d.get('refundedAmountInr', null);
       let dir = d.get('direction', null);
-      return d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
+      let pm = d.get('paymentMethod', null);
+      let gw = d.get('gatewayProvider', null);
+      return d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
+             d.description is string && d.description.size() >= 3 && d.description.size() <= 500 &&
+             isValidTimestamp(d.updatedAt) &&
+             d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
              (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
              (base == null || (base is int && base >= 1 && base <= 50000000)) &&
              (gstRate == null || gstRate in [0, 18]) &&
              (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
              (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
              (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
-             (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot));
-    }
-
-    function isValidPaymentGwUpdate(d) {
-      let pm = d.get('paymentMethod', null);
-      let sbx = d.get('sandboxMode', null);
-      let gw = d.get('gatewayProvider', null);
-      return (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
-             (sbx == null || sbx is bool) &&
+             (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot)) &&
+             (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
+             (d.get('sandboxMode', null) == null || d.sandboxMode is bool) &&
              (gw == null || gw in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
-             isOptStr(d, 'gatewayOrderId', 80) &&
-             isOptStr(d, 'gatewayTransactionId', 80) &&
-             isOptStr(d, 'gatewaySignature', 128) &&
-             isOptStr(d, 'idempotencyKey', 80) &&
-             isOptStr(d, 'paymentReference', 120);
-    }
-
-    function isValidPaymentMetaUpdate(d) {
-      let clr = d.get('clearingReleasedEarly', null);
-      return isOptStr(d, 'refundReason', 600) &&
-             isOptStr(d, 'creditNoteNumber', 60) &&
-             isOptStr(d, 'ledgerHash', 128) &&
-             isOptStr(d, 'previousLedgerHash', 128) &&
-             isOptStr(d, 'lastActorUid', 128) &&
+             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
              isOptTs(d, 'escrowFundedAt') &&
              isOptTs(d, 'releasedAt') &&
-             isOptTs(d, 'refundedAt') &&
-             isOptStr(d, 'issueNote', 600) &&
-             isOptStr(d, 'adminResolutionNote', 600) &&
-             (clr == null || clr is bool);
+             isOptTs(d, 'refundedAt');
     }
 
-    function isValidPaymentUpdate(d, changed) {
-      return d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
-             (!changed.hasAny(['description']) || (d.description is string && d.description.size() >= 3 && d.description.size() <= 500)) &&
-             isValidTimestamp(d.updatedAt) &&
-             (!changed.hasAny(['amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'refundedAmountInr', 'direction']) || isValidPaymentFinUpdate(d)) &&
-             (!changed.hasAny(['paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'paymentReference']) || isValidPaymentGwUpdate(d)) &&
-             (!changed.hasAny(['refundReason', 'creditNoteNumber', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'issueNote', 'adminResolutionNote', 'clearingReleasedEarly']) || isValidPaymentMetaUpdate(d));
+    function paymentIdentityLocked(d, old) {
+      return d.enquiryId == old.enquiryId &&
+             d.clientId == old.clientId &&
+             d.advocateId == old.advocateId &&
+             d.invoiceNumber == old.invoiceNumber &&
+             d.participantUids == old.participantUids &&
+             d.createdAt == old.createdAt &&
+             d.get('milestoneId', null) == old.get('milestoneId', null);
     }
 
-    function canClientUpdatePayment(d, old, changed) {
+    function canClientUpdatePayment(d, old) {
       return (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
-              changed.hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+              d.diff(old).affectedKeys().hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
              (old.status == 'ESCROW_FUNDED' && d.status == 'RELEASED' &&
-              changed.hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+              d.diff(old).affectedKeys().hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
              (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
                (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
-              changed.hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
+              d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
     }
 
-    function canAdvocateUpdatePayment(d, old, changed) {
+    function canAdvocateUpdatePayment(d, old) {
       let refAmt = d.get('refundedAmountInr', 0);
       return (old.status == 'PENDING' && d.status in ['PENDING', 'PAID'] &&
-              changed.hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+              d.diff(old).affectedKeys().hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
              (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
               d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
               refAmt is int &&
               refAmt >= 1 &&
               refAmt <= effectivePaymentTotal(old) &&
-              changed.hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
-    }
-
-    function canUpdatePayment(d, old, changed) {
-      return (
-        (!(old.status in ['REFUNDED', 'RESOLVED']) && (
-          (request.auth.uid == old.clientId && canClientUpdatePayment(d, old, changed)) ||
-          (request.auth.uid == old.advocateId && canAdvocateUpdatePayment(d, old, changed))
-        )) ||
-        (isAdmin() &&
-         changed.hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'paymentMethod', 'paymentReference', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'issueNote', 'status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'adminResolutionNote', 'clearingReleasedEarly', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']))
-      );
+              d.diff(old).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
     }
 
     function allowPaymentCreate() {
@@ -879,8 +852,15 @@ service cloud.firestore {
     function allowPaymentUpdate() {
       let d = request.resource.data;
       let old = resource.data;
-      let changed = d.diff(old).affectedKeys();
-      return canUpdatePayment(d, old, changed) && isValidPaymentUpdate(d, changed);
+      return isValidPaymentUpdateCore(d) &&
+             paymentIdentityLocked(d, old) &&
+             (
+               (!(old.status in ['REFUNDED', 'RESOLVED']) && (
+                 (request.auth.uid == old.clientId && canClientUpdatePayment(d, old)) ||
+                 (request.auth.uid == old.advocateId && canAdvocateUpdatePayment(d, old))
+               )) ||
+               isAdmin()
+             );
     }
 
     match /payments/{paymentId} {
@@ -1195,6 +1175,127 @@ service cloud.firestore {
                        isOptStr(incoming(), 'notes', 500);
 
       allow delete: if isAdmin() && isValidId(backupId);
+    }
+
+    // 13. 4-Stage Privilege-Safe Escrow Dispute Center (BCI Rule 36 Rs.0 Fee + BSA 2023 s.132 Vault)
+    function isValidDisputeCore(d) {
+      return isStr(d.caseNumber, 4, 48) &&
+             isStr(d.paymentId, 1, 128) &&
+             isStr(d.enquiryId, 1, 128) &&
+             isStr(d.matterTitle, 2, 180) &&
+             isStr(d.clientId, 1, 128) &&
+             isStr(d.advocateId, 1, 128) &&
+             d.participantUids is list && d.participantUids.size() == 2 &&
+             d.clientId in d.participantUids &&
+             d.advocateId in d.participantUids &&
+             d.filedByRole in ['CLIENT', 'ADVOCATE'] &&
+             d.reasonCategory in ['DELIVERABLE_NOT_RECEIVED', 'SCOPE_MISMATCH', 'DELAY_MISSED_DEADLINE', 'FEE_BILLING_MISMATCH', 'MUTUAL_TERMINATION', 'CLIENT_NON_RESPONSE', 'OTHER'] &&
+             isStr(d.issueSummary, 15, 1500) &&
+             d.stage in ['STAGE_1_FILED', 'STAGE_2_NEGOTIATION', 'STAGE_3_FINAL_EVIDENCE', 'STAGE_4_ESCROW_REVIEW', 'RESOLVED_MUTUAL', 'RESOLVED_ESCROW_ORDER', 'WITHDRAWN'] &&
+             d.disputedTotalInr is int && d.disputedTotalInr >= 1 && d.disputedTotalInr <= 60000000 &&
+             d.proposedClientRefundInr is int && d.proposedClientRefundInr >= 0 &&
+             d.proposedAdvocateReleaseInr is int && d.proposedAdvocateReleaseInr >= 0 &&
+             (d.proposedClientRefundInr + d.proposedAdvocateReleaseInr) == d.disputedTotalInr &&
+             d.arbitrationFeeInr is int && d.arbitrationFeeInr == 0 &&
+             d.evidenceLocked is bool &&
+             d.chargebackHold is bool &&
+             d.privilegeRedactionConfirmed == true &&
+             d.statutoryRightsPreserved == true &&
+             d.sandboxMode is bool &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /disputes/{disputeId} {
+      allow get: if isSignedIn() && isValidId(disputeId) && (isAdmin() || (resource != null && request.auth.uid in resource.data.participantUids));
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(disputeId) &&
+                       isValidDisputeCore(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           request.auth.uid in request.resource.data.participantUids &&
+                           request.resource.data.filedByUid == request.auth.uid &&
+                           request.resource.data.stage == 'STAGE_1_FILED' &&
+                           request.resource.data.evidenceLocked == false &&
+                           request.resource.data.chargebackHold == false &&
+                           exists(/databases/$(database)/documents/payments/$(request.resource.data.paymentId))
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(disputeId) &&
+                       request.resource.data.arbitrationFeeInr == 0 &&
+                       request.resource.data.statutoryRightsPreserved == true &&
+                       request.resource.data.paymentId == resource.data.paymentId &&
+                       request.resource.data.enquiryId == resource.data.enquiryId &&
+                       request.resource.data.clientId == resource.data.clientId &&
+                       request.resource.data.advocateId == resource.data.advocateId &&
+                       request.resource.data.filedByUid == resource.data.filedByUid &&
+                       request.resource.data.participantUids == resource.data.participantUids &&
+                       request.resource.data.disputedTotalInr == resource.data.disputedTotalInr &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.proposedClientRefundInr is int &&
+                       request.resource.data.proposedAdvocateReleaseInr is int &&
+                       request.resource.data.proposedClientRefundInr >= 0 &&
+                       request.resource.data.proposedAdvocateReleaseInr >= 0 &&
+                       (request.resource.data.proposedClientRefundInr + request.resource.data.proposedAdvocateReleaseInr) == request.resource.data.disputedTotalInr &&
+                       request.resource.data.stage in ['STAGE_1_FILED', 'STAGE_2_NEGOTIATION', 'STAGE_3_FINAL_EVIDENCE', 'STAGE_4_ESCROW_REVIEW', 'RESOLVED_MUTUAL', 'RESOLVED_ESCROW_ORDER', 'WITHDRAWN'] &&
+                       isValidTimestamp(request.resource.data.updatedAt) &&
+                       (
+                         isAdmin() ||
+                         (
+                           request.auth.uid in resource.data.participantUids &&
+                           !(resource.data.stage in ['STAGE_4_ESCROW_REVIEW', 'RESOLVED_MUTUAL', 'RESOLVED_ESCROW_ORDER', 'WITHDRAWN']) &&
+                           request.resource.data.stage != 'RESOLVED_ESCROW_ORDER' &&
+                           request.resource.data.chargebackHold == resource.data.chargebackHold &&
+                           (!resource.data.evidenceLocked || request.resource.data.evidenceLocked == true) &&
+                           (!resource.data.get('adjournmentUsed', false) || request.resource.data.get('adjournmentUsed', false) == true) &&
+                           (request.resource.data.stage != 'WITHDRAWN' || request.auth.uid == resource.data.filedByUid) &&
+                           (request.resource.data.stage != 'RESOLVED_MUTUAL' || (
+                             request.auth.uid != resource.data.get('lastOfferByUid', '') &&
+                             request.resource.data.finalClientRefundInr is int &&
+                             request.resource.data.finalAdvocateReleaseInr is int &&
+                             request.resource.data.finalClientRefundInr >= 0 &&
+                             request.resource.data.finalAdvocateReleaseInr >= 0 &&
+                             (request.resource.data.finalClientRefundInr + request.resource.data.finalAdvocateReleaseInr) == request.resource.data.disputedTotalInr
+                           ))
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(disputeId);
+
+      // 13A. Append-Only Redacted Dispute Evidence Vault & Audit Entries
+      match /entries/{entryId} {
+        allow get: if isSignedIn() && isValidId(disputeId) && isValidId(entryId) && (isAdmin() || (resource != null && request.auth.uid in resource.data.participantUids));
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(disputeId) &&
+                         isValidId(entryId) &&
+                         request.resource.data.disputeId == disputeId &&
+                         isStr(request.resource.data.title, 2, 160) &&
+                         isStr(request.resource.data.body, 2, 2000) &&
+                         request.resource.data.entryType in ['FILING', 'STATEMENT', 'COUNTER_OFFER', 'EVIDENCE', 'ADJOURNMENT', 'STAGE_ESCALATION', 'ACCEPTANCE', 'WITHDRAWAL', 'ESCROW_DETERMINATION', 'CHARGEBACK_HOLD'] &&
+                         request.resource.data.privilegeRedactionConfirmed == true &&
+                         isValidTimestamp(request.resource.data.createdAt) &&
+                         (
+                           isAdmin() ||
+                           (
+                             request.resource.data.authorUid == request.auth.uid &&
+                             request.auth.uid in request.resource.data.participantUids &&
+                             !(request.resource.data.entryType in ['ESCROW_DETERMINATION', 'CHARGEBACK_HOLD']) &&
+                             exists(/databases/$(database)/documents/disputes/$(disputeId)) &&
+                             request.auth.uid in get(/databases/$(database)/documents/disputes/$(disputeId)).data.participantUids &&
+                             (request.resource.data.entryType != 'EVIDENCE' || get(/databases/$(database)/documents/disputes/$(disputeId)).data.evidenceLocked == false)
+                           )
+                         );
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(disputeId) && isValidId(entryId);
+      }
     }
   }
 }

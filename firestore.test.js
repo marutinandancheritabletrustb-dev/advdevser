@@ -2163,6 +2163,258 @@ test("13. Admin Backup Snapshots, Schedule Config, Payment Gateway Metadata & GS
   );
 });
 
+// ==================== 14. 4-STAGE PRIVILEGE-SAFE ESCROW DISPUTE CENTER ====================
+
+test("4-Stage Escrow Dispute Center enforces BCI Rule 36 Rs.0 fee, BSA s.132 evidence lock, split parity, and zero-trust roles", async () => {
+  const now = pastDate(8000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+    await ctx.firestore().collection("enquiries").doc("enq_dsp_1").set(makeEnquiryPayload());
+    await ctx.firestore().collection("payments").doc("pay_dsp_1").set({
+      enquiryId: "enq_dsp_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-DSP01",
+      amountInr: 11800,
+      baseAmountInr: 10000,
+      gstRatePercent: 18,
+      gstAmountInr: 1800,
+      totalAmountInr: 11800,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      description: "Milestone 1 writ drafting escrow",
+      status: "ESCROW_FUNDED",
+      sandboxMode: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const makeDisputePayload = (overrides = {}) => ({
+    caseNumber: "DSP-2026-1001",
+    paymentId: "pay_dsp_1",
+    enquiryId: "enq_dsp_1",
+    matterTitle: "High Court Writ Petition",
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    filedByUid: CLIENT_UID,
+    filedByRole: "CLIENT",
+    filedByName: "Aarav Patel",
+    reasonCategory: "DELIVERABLE_NOT_RECEIVED",
+    issueSummary: "Milestone 1 draft not received within agreed 7-day timeline.",
+    stage: "STAGE_1_FILED",
+    disputedTotalInr: 11800,
+    disputedBaseFeeInr: 10000,
+    disputedGstInr: 1800,
+    proposedClientRefundInr: 11800,
+    proposedAdvocateReleaseInr: 0,
+    lastOfferByUid: CLIENT_UID,
+    lastOfferByRole: "CLIENT",
+    offerCount: 1,
+    arbitrationFeeInr: 0,
+    responseDeadlineMillis: Date.now() + 7 * 86400000,
+    evidenceCutoffMillis: 0,
+    coolingOffUntilMillis: 0,
+    adjournmentUsed: false,
+    evidenceLocked: false,
+    chargebackHold: false,
+    privilegeRedactionConfirmed: true,
+    statutoryRightsPreserved: true,
+    finalClientRefundInr: 0,
+    finalAdvocateReleaseInr: 0,
+    sandboxMode: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  // 1) BCI Rule 36: non-zero arbitrationFeeInr is DENIED
+  await assertFails(
+    clientDb.collection("disputes").doc("dsp_bad_fee").set(makeDisputePayload({ arbitrationFeeInr: 380 }))
+  );
+
+  // 2) Exact split math violation (5000 + 5000 != 11800) is DENIED
+  await assertFails(
+    clientDb.collection("disputes").doc("dsp_bad_split").set(
+      makeDisputePayload({ proposedClientRefundInr: 5000, proposedAdvocateReleaseInr: 5000 })
+    )
+  );
+
+  // 3) Outsider cannot create dispute
+  await assertFails(
+    otherDb.collection("disputes").doc("dsp_intruder").set(makeDisputePayload({ filedByUid: OTHER_UID }))
+  );
+
+  // 4) Client validly opens Stage 1 dispute (Rs.0 fee)
+  await assertSucceeds(clientDb.collection("disputes").doc("dsp_001").set(makeDisputePayload()));
+
+  // 5) Outsider cannot read dispute
+  await assertFails(otherDb.collection("disputes").doc("dsp_001").get());
+
+  // 6) Client cannot self-accept their own initial offer
+  await assertFails(
+    clientDb.collection("disputes").doc("dsp_001").update({
+      stage: "RESOLVED_MUTUAL",
+      finalClientRefundInr: 11800,
+      finalAdvocateReleaseInr: 0,
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // 7) Advocate submits Stage 2 Counter-Offer (partial split Rs.4000 Client / Rs.7800 Advocate)
+  await assertSucceeds(
+    advDb.collection("disputes").doc("dsp_001").update({
+      stage: "STAGE_2_NEGOTIATION",
+      proposedClientRefundInr: 4000,
+      proposedAdvocateReleaseInr: 7800,
+      lastOfferByUid: ADVOCATE_UID,
+      lastOfferByRole: "ADVOCATE",
+      offerCount: 2,
+      updatedAt: pastDate(5500),
+    })
+  );
+
+  // 8) Advocate adds redacted evidence (BSA s.132 attestation = true SUCCEEDS; false DENIED)
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_bad_priv").set({
+      disputeId: "dsp_001",
+      authorUid: ADVOCATE_UID,
+      authorName: "Adv. Meera Desai",
+      authorRole: "ADVOCATE",
+      entryType: "EVIDENCE",
+      title: "Unredacted Draft",
+      body: "Missing redaction attestation.",
+      privilegeRedactionConfirmed: false,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(5200),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_ev_1").set({
+      disputeId: "dsp_001",
+      authorUid: ADVOCATE_UID,
+      authorName: "Adv. Meera Desai",
+      authorRole: "ADVOCATE",
+      entryType: "EVIDENCE",
+      evidenceCategory: "COURT_CAUSE_LIST",
+      title: "High Court Cause List Confirmation",
+      body: "Redacted cause list timestamp confirming hearing appearance on schedule.",
+      privilegeRedactionConfirmed: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(5000),
+    })
+  );
+
+  // 9) Entries are append-only: Advocate cannot edit or delete entry
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_ev_1").update({
+      body: "Tampered body",
+    })
+  );
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_ev_1").delete()
+  );
+
+  // 10) Advocate cannot forge Stage 4 Admin Determination or toggle chargebackHold
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").update({
+      stage: "RESOLVED_ESCROW_ORDER",
+      updatedAt: pastDate(4800),
+    })
+  );
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").update({
+      chargebackHold: true,
+      updatedAt: pastDate(4700),
+    })
+  );
+
+  // 11) Client escalates to Stage 4 Escrow Review & locks Evidence Vault
+  await assertSucceeds(
+    clientDb.collection("disputes").doc("dsp_001").update({
+      stage: "STAGE_4_ESCROW_REVIEW",
+      evidenceLocked: true,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // 12) Once evidenceLocked == true at Stage 4, participant CANNOT inject new EVIDENCE
+  await assertFails(
+    advDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_late_ev").set({
+      disputeId: "dsp_001",
+      authorUid: ADVOCATE_UID,
+      authorName: "Adv. Meera Desai",
+      authorRole: "ADVOCATE",
+      entryType: "EVIDENCE",
+      title: "Late Evidence Injection Attempt",
+      body: "Attempting to sneak evidence after Stage 4 lock.",
+      privilegeRedactionConfirmed: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(3500),
+    })
+  );
+
+  // 13) Super Admin issues Stage 4 Contractual Escrow Order & logs ESCROW_DETERMINATION entry
+  await assertSucceeds(
+    adminDb.collection("disputes").doc("dsp_001").update({
+      stage: "RESOLVED_ESCROW_ORDER",
+      finalClientRefundInr: 3800,
+      finalAdvocateReleaseInr: 8000,
+      proposedClientRefundInr: 3800,
+      proposedAdvocateReleaseInr: 8000,
+      resolutionSummary: "Based strictly on redacted vault timeline, ordered Rs.3800 client refund and Rs.8000 advocate release. Statutory legal rights preserved.",
+      resolvedByRole: "ADMIN",
+      creditNoteNumber: "CN-DSP-2026-1001",
+      coolingOffUntilMillis: Date.now() + 86400000,
+      resolvedAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("disputes").doc("dsp_001").collection("entries").doc("ent_admin_order").set({
+      disputeId: "dsp_001",
+      authorUid: ADMIN_UID,
+      authorName: "Escrow Review Desk (Super Admin)",
+      authorRole: "ADMIN",
+      entryType: "ESCROW_DETERMINATION",
+      title: "Stage 4 Contractual Escrow Order: Client ₹3800 / Advocate ₹8000",
+      body: "Statutory non-waiver notice attached per Indian Contract Act s.28.",
+      privilegeRedactionConfirmed: true,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(1900),
+    })
+  );
+
+  // 14) DISPUTE notification category is permitted
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("ntf_dsp_001").set({
+      recipientId: CLIENT_UID,
+      recipientRole: "CLIENT",
+      senderId: ADMIN_UID,
+      senderName: "Escrow Review Desk",
+      category: "DISPUTE",
+      title: "Escrow Determination Order: DSP-2026-1001",
+      body: "Stage 4 Escrow Order issued. Statutory legal rights remain fully preserved.",
+      paymentId: "pay_dsp_1",
+      read: false,
+      createdAt: pastDate(1800),
+    })
+  );
+});
+
 
 
 

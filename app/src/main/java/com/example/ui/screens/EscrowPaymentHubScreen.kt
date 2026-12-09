@@ -84,6 +84,8 @@ import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateWalletSummary
+import com.example.data.DisputeStage
+import com.example.data.EscrowDispute
 import com.example.data.LegalEnquiry
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
 import com.example.data.PaymentGatewayProvider
@@ -161,7 +163,9 @@ fun EscrowPaymentHubScreen(
     onSetDefaultPayoutMethod: (String) -> Unit = {},
     onDeletePayoutMethod: (String) -> Unit = {},
     onRequestWithdrawal: (PayoutMethod, Long) -> Unit = { _, _ -> },
-    onCancelWithdrawal: (PayoutWithdrawal) -> Unit = {}
+    onCancelWithdrawal: (PayoutWithdrawal) -> Unit = {},
+    disputes: List<EscrowDispute> = emptyList(),
+    onOpenDisputeCenter: (disputeId: String?, paymentId: String?) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     var selectedFilter by remember { mutableStateOf(EscrowFilter.ALL) }
@@ -428,6 +432,59 @@ fun EscrowPaymentHubScreen(
                     }
                 }
 
+                // 4-Stage Privilege-Safe Escrow Dispute Center Banner
+                item {
+                    val activeDisputesCount = disputes.count { !DisputeStage.fromWire(it.stage).isClosed }
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = GoldContainer.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Gavel, contentDescription = null, tint = OnGoldContainer)
+                                Column {
+                                    Text(
+                                        text = if (activeDisputesCount > 0) {
+                                            "Escrow Dispute Center ($activeDisputesCount Active)"
+                                        } else {
+                                            "4-Stage Escrow Dispute Center"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OnGoldContainer
+                                    )
+                                    Text(
+                                        text = "₹0 Fee (BCI Rule 36) • BSA s.132 Privilege Safe • Exact Rupee Split",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OnGoldContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { onOpenDisputeCenter(null, null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("escrow_open_dispute_center_btn")
+                            ) {
+                                Text("Open", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // Search Bar inside Escrow Ledger
                 item {
                     OutlinedTextField(
@@ -496,9 +553,11 @@ fun EscrowPaymentHubScreen(
                             }
                         } else {
                             items(filteredPayments, key = { it.id }) { pay ->
+                                val linkedDispute = disputes.firstOrNull { it.paymentId == pay.id }
                                 ProPaymentLedgerCard(
                                     payment = pay,
                                     currentUserId = currentUserId,
+                                    linkedDispute = linkedDispute,
                                     onViewInvoice = { invoiceViewerTarget = pay },
                                     onFundPendingEscrow = { fundTarget = pay },
                                     onReleaseEscrow = {
@@ -509,7 +568,16 @@ fun EscrowPaymentHubScreen(
                                             onReleaseEscrow(pay)
                                         }
                                     },
-                                    onClientDispute = { disputeTarget = pay },
+                                    onClientDispute = {
+                                        if (linkedDispute != null) {
+                                            onOpenDisputeCenter(linkedDispute.id, pay.id)
+                                        } else {
+                                            onOpenDisputeCenter(null, pay.id)
+                                        }
+                                    },
+                                    onOpenDisputeCase = {
+                                        onOpenDisputeCenter(linkedDispute?.id, pay.id)
+                                    },
                                     onAdvocateRefund = { refundTarget = pay },
                                     onAdvocateMarkPaid = {
                                         onAdvocateAcknowledgePaid(pay, "DIRECT-RCV-${(1000..9999).random()}")
@@ -789,10 +857,12 @@ private fun VaultKpiBox(
 private fun ProPaymentLedgerCard(
     payment: PaymentRecord,
     currentUserId: String,
+    linkedDispute: EscrowDispute? = null,
     onViewInvoice: () -> Unit,
     onFundPendingEscrow: () -> Unit,
     onReleaseEscrow: () -> Unit,
     onClientDispute: () -> Unit,
+    onOpenDisputeCase: () -> Unit = onClientDispute,
     onAdvocateRefund: () -> Unit,
     onAdvocateMarkPaid: () -> Unit
 ) {
@@ -1085,18 +1155,44 @@ private fun ProPaymentLedgerCard(
                     PaymentStatus.PARTIALLY_REFUNDED,
                     PaymentStatus.REFUND_REQUESTED,
                     PaymentStatus.DISPUTED -> {
-                        Button(
-                            onClick = onAdvocateRefund,
-                            colors = ButtonDefaults.buttonColors(containerColor = InfoBlue),
-                            modifier = Modifier.fillMaxWidth().testTag("pay_advocate_refund_${payment.id}")
-                        ) {
-                            Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Issue Full / Partial Refund to Client (Credit Note)")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onAdvocateRefund,
+                                colors = ButtonDefaults.buttonColors(containerColor = InfoBlue),
+                                modifier = Modifier.fillMaxWidth().testTag("pay_advocate_refund_${payment.id}")
+                            ) {
+                                Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Issue Full / Partial Refund to Client (Credit Note)")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenDisputeCase,
+                                modifier = Modifier.fillMaxWidth().testTag("pay_advocate_dispute_${payment.id}")
+                            ) {
+                                Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (linkedDispute != null) {
+                                        "Open Dispute Case ${linkedDispute.caseNumber} (${DisputeStage.fromWire(linkedDispute.stage).shortLabel})"
+                                    } else {
+                                        "Open 4-Stage Escrow Dispute (₹0 Fee)"
+                                    }
+                                )
+                            }
                         }
                     }
 
                     else -> Unit
+                }
+            }
+            if (linkedDispute != null && (status.isTerminal() || (isClient && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)))) {
+                OutlinedButton(
+                    onClick = onOpenDisputeCase,
+                    modifier = Modifier.fillMaxWidth().testTag("pay_view_dispute_${payment.id}")
+                ) {
+                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("View Dispute ${linkedDispute.caseNumber} (${DisputeStage.fromWire(linkedDispute.stage).shortLabel})")
                 }
             }
         }

@@ -99,7 +99,10 @@ import com.example.data.BackupTableOption
 import com.example.data.BackupType
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
+import com.example.data.DisputeEntry
+import com.example.data.DisputeStage
 import com.example.data.EnquiryStatus
+import com.example.data.EscrowDispute
 import com.example.data.GrievanceTrack
 import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
@@ -141,6 +144,7 @@ private enum class AdminSection(val label: String, val icon: ImageVector) {
     USERS("Users", Icons.Filled.People),
     VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
     PAYMENTS("Payments & Security", Icons.Filled.Payments),
+    DISPUTES("Disputes", Icons.Filled.Gavel),
     PAYOUTS("Payouts", Icons.Filled.AccountBalance),
     COMPLAINTS("Complaints", Icons.Filled.Report),
     AUDIT_LOGS("Audit Logs", Icons.Filled.History),
@@ -224,6 +228,12 @@ fun SuperAdminConsoleScreen(
     onVerifyBackupSnapshot: (BackupSnapshotRecord, String?, String?) -> Unit = { _, _, _ -> },
     onRestoreBackupJson: (String, String?, Set<BackupTableOption>, String?) -> Unit = { _, _, _, _ -> },
     onDeleteBackupSnapshot: (String) -> Unit = {},
+    // 4-Stage Escrow Dispute Desk callbacks
+    disputesState: UiState<List<EscrowDispute>> = UiState.Success(emptyList()),
+    selectedDisputeEntries: List<DisputeEntry> = emptyList(),
+    onSelectDispute: (String?) -> Unit = {},
+    onAdminIssueDisputeDetermination: (EscrowDispute, PaymentRecord?, Long, String, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onAdminToggleDisputeChargebackHold: (EscrowDispute, Boolean, String) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
@@ -400,6 +410,7 @@ fun SuperAdminConsoleScreen(
             val withdrawalsList = (withdrawalsState as? UiState.Success)?.data.orEmpty()
             val complaintsList = (complaintsState as? UiState.Success)?.data.orEmpty()
             val auditLogsList = (auditLogsState as? UiState.Success)?.data.orEmpty()
+            val disputesList = (disputesState as? UiState.Success)?.data.orEmpty()
 
             when (selectedSection) {
                 AdminSection.OVERVIEW -> AdminOverviewTab(
@@ -410,6 +421,7 @@ fun SuperAdminConsoleScreen(
                     withdrawalsState = withdrawalsState,
                     complaintsState = complaintsState,
                     auditLogsState = auditLogsState,
+                    disputes = disputesList,
                     onJumpTo = { selectedSection = it },
                     onOpenOnboard = { showOnboardForm = true }
                 )
@@ -493,6 +505,16 @@ fun SuperAdminConsoleScreen(
                     onShowMessage = onShowMessage
                 )
 
+                AdminSection.DISPUTES -> AdminDisputesTab(
+                    disputes = disputesList,
+                    payments = paymentsList,
+                    selectedDisputeEntries = selectedDisputeEntries,
+                    onSelectDispute = onSelectDispute,
+                    onIssueDetermination = onAdminIssueDisputeDetermination,
+                    onToggleChargebackHold = onAdminToggleDisputeChargebackHold,
+                    onNotify = onShowMessage
+                )
+
                 AdminSection.PAYOUTS -> AdminPayoutsTab(
                     withdrawalsState = withdrawalsState,
                     paymentsState = paymentsState,
@@ -550,6 +572,7 @@ private fun AdminOverviewTab(
     withdrawalsState: UiState<List<PayoutWithdrawal>>,
     complaintsState: UiState<List<ComplaintRecord>>,
     auditLogsState: UiState<List<AuditLog>>,
+    disputes: List<EscrowDispute> = emptyList(),
     onJumpTo: (AdminSection) -> Unit,
     onOpenOnboard: () -> Unit
 ) {
@@ -563,6 +586,8 @@ private fun AdminOverviewTab(
 
     val pendingVerifications = advocates.count { it.verificationStatus == "PENDING" }
     val paymentIssues = payments.count { it.status in listOf("DISPUTED", "REFUND_REQUESTED") }
+    val stage4Disputes = disputes.count { DisputeStage.fromWire(it.stage) == DisputeStage.STAGE_4_ESCROW_REVIEW }
+    val activeDisputes = disputes.count { !DisputeStage.fromWire(it.stage).isClosed }
     val pendingPayouts = withdrawals.count { it.status in listOf("REQUESTED", "PROCESSING") }
     val pendingPayoutInr = withdrawals.filter { it.status in listOf("REQUESTED", "PROCESSING") }.sumOf { it.amountInr }
     val openComplaints = complaints.count { it.status in listOf("OPEN", "INVESTIGATING") }
@@ -687,11 +712,11 @@ private fun AdminOverviewTab(
                     modifier = Modifier.weight(1f)
                 )
                 AdminKpiCard(
-                    title = "Total Payouts",
-                    value = "${withdrawals.size}",
-                    subtitle = "${withdrawals.count { it.status == "SETTLED" }} settled via UTR",
-                    accentColor = VerifiedGreen,
-                    onClick = { onJumpTo(AdminSection.PAYOUTS) },
+                    title = "Escrow Disputes",
+                    value = "$activeDisputes",
+                    subtitle = "$stage4Disputes awaiting Stage 4",
+                    accentColor = if (stage4Disputes > 0) ErrorCrimson else VerifiedGreen,
+                    onClick = { onJumpTo(AdminSection.DISPUTES) },
                     modifier = Modifier.weight(1f)
                 )
             }

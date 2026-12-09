@@ -503,6 +503,7 @@ data class PlatformComplianceConfig(
 
 enum class NotificationCategory(val wireValue: String, val label: String) {
     PAYMENT("PAYMENT", "Payments & Escrow"),
+    DISPUTE("DISPUTE", "Escrow Disputes"),
     MILESTONE("MILESTONE", "Milestones"),
     AGREEMENT("AGREEMENT", "Digital Agreement"),
     ENQUIRY("ENQUIRY", "Legal Matters"),
@@ -679,6 +680,7 @@ enum class AdminDatabaseTable(
     ADVOCATES("advocates", "Advocates & Verification Docs", "Advocate directory profiles and Bar Council verification records"),
     ENQUIRIES("enquiries", "Legal Enquiries & Milestones", "Client matters, digital agreements, and milestones"),
     PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST invoices, and credit notes"),
+    DISPUTES("disputes", "Escrow Disputes & Evidence Vault", "4-stage privilege-safe escrow disputes and settlement records"),
     PAYOUT_METHODS("payout_methods", "Advocate Bank & UPI Vault", "Saved masked IFSC bank accounts and UPI IDs"),
     WITHDRAWALS("withdrawals", "Payout Withdrawals & UTRs", "Advocate withdrawal requests and settlement receipts"),
     COMPLAINTS("complaints", "Complaints & Grievances", "3-track statutory grievance & dispute tickets"),
@@ -779,6 +781,7 @@ enum class BackupTableOption(
     ADVOCATES("advocates", "Advocates & Verification Docs", "Directory profiles, chamber logos & Bar Council verification docs"),
     ENQUIRIES("enquiries", "Legal Matters & Milestones", "Enquiries, digital agreements & milestone schedules (BSA s.132 chats excluded)"),
     PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST breakdowns & SHA-256 seals"),
+    DISPUTES("disputes", "Escrow Disputes & Redacted Evidence", "4-stage privilege-safe escrow disputes & determination orders"),
     PAYOUT_METHODS("payout_methods", "Advocate Bank & UPI Vault", "Masked IFSC bank accounts & UPI payout destinations"),
     WITHDRAWALS("withdrawals", "Payout Withdrawals & UTRs", "Advocate withdrawal queue & UTR settlement receipts"),
     COMPLAINTS("complaints", "Complaints & Grievances", "3-track statutory grievance tickets & officer notes"),
@@ -873,6 +876,133 @@ data class LedgerIntegrityAuditResult(
     val flaggedIds: List<String> = emptyList(),
     val auditedAtMillis: Long = System.currentTimeMillis()
 )
+
+// ==================== 4-STAGE PRIVILEGE-SAFE ESCROW DISPUTE CENTER ====================
+
+enum class DisputeStage(
+    val wireValue: String,
+    val label: String,
+    val shortLabel: String,
+    val stepNumber: Int,
+    val isClosed: Boolean
+) {
+    STAGE_1_FILED("STAGE_1_FILED", "Stage 1 • Issue Filed (7-Day SLA)", "1. Filed", 1, false),
+    STAGE_2_NEGOTIATION("STAGE_2_NEGOTIATION", "Stage 2 • Negotiation & Counter-Offers", "2. Negotiate", 2, false),
+    STAGE_3_FINAL_EVIDENCE("STAGE_3_FINAL_EVIDENCE", "Stage 3 • Final Evidence Cutoff (5-Day)", "3. Cutoff", 3, false),
+    STAGE_4_ESCROW_REVIEW("STAGE_4_ESCROW_REVIEW", "Stage 4 • Escrow Review (Evidence Locked)", "4. Review", 4, false),
+    RESOLVED_MUTUAL("RESOLVED_MUTUAL", "Resolved • Mutual Settlement", "Settled", 4, true),
+    RESOLVED_ESCROW_ORDER("RESOLVED_ESCROW_ORDER", "Resolved • Contractual Escrow Order", "Determined", 4, true),
+    WITHDRAWN("WITHDRAWN", "Withdrawn by Filer", "Withdrawn", 4, true);
+
+    fun isTerminal(): Boolean = isClosed
+
+    companion object {
+        fun fromWire(raw: String?): DisputeStage =
+            entries.firstOrNull { it.wireValue == raw } ?: STAGE_1_FILED
+    }
+}
+
+enum class DisputeReasonCategory(val wireValue: String, val label: String) {
+    DELIVERABLE_NOT_RECEIVED("DELIVERABLE_NOT_RECEIVED", "Deliverable Not Received / Incomplete"),
+    SCOPE_MISMATCH("SCOPE_MISMATCH", "Milestone Scope Mismatch"),
+    DELAY_MISSED_DEADLINE("DELAY_MISSED_DEADLINE", "Filing / Court Hearing Delay"),
+    FEE_BILLING_MISMATCH("FEE_BILLING_MISMATCH", "Fee / GST Breakdown Mismatch"),
+    MUTUAL_TERMINATION("MUTUAL_TERMINATION", "Mutual Termination / Partial Split"),
+    CLIENT_NON_RESPONSE("CLIENT_NON_RESPONSE", "Client Approval / Communication Delay"),
+    OTHER("OTHER", "Other Milestone Escrow Issue");
+
+    companion object {
+        fun fromWire(raw: String?): DisputeReasonCategory =
+            entries.firstOrNull { it.wireValue == raw } ?: SCOPE_MISMATCH
+    }
+}
+
+enum class DisputeEvidenceCategory(val wireValue: String, val label: String) {
+    MILESTONE_DELIVERY_PROOF("MILESTONE_DELIVERY_PROOF", "Milestone Delivery / Filing Timestamp Proof"),
+    ENGAGEMENT_AGREEMENT_REF("ENGAGEMENT_AGREEMENT_REF", "Signed Agreement / Scope Reference Hash"),
+    COURT_CAUSE_LIST_FILING("COURT_CAUSE_LIST_FILING", "Public Cause List / CNR / Filing Receipt"),
+    INVOICE_PAYMENT_PROOF("INVOICE_PAYMENT_PROOF", "GST Invoice / Escrow Reference Proof"),
+    COMMUNICATION_LOG_REDACTED("COMMUNICATION_LOG_REDACTED", "Redacted Communication Summary (Non-Privileged)"),
+    OTHER_REDACTED_PROOF("OTHER_REDACTED_PROOF", "Other Redacted Administrative Evidence");
+
+    companion object {
+        fun fromWire(raw: String?): DisputeEvidenceCategory =
+            entries.firstOrNull { it.wireValue == raw } ?: OTHER_REDACTED_PROOF
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class EscrowDispute(
+    @DocumentId val id: String = "",
+    val caseNumber: String = "",
+    val paymentId: String = "",
+    val enquiryId: String = "",
+    val milestoneId: String? = null,
+    val matterTitle: String = "",
+    val clientId: String = "",
+    val clientName: String = "",
+    val advocateId: String = "",
+    val advocateName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val filedByUid: String = "",
+    val filedByRole: String = "CLIENT",
+    val filedByName: String = "",
+    val reasonCategory: String = "SCOPE_MISMATCH",
+    val issueSummary: String = "",
+    val stage: String = "STAGE_1_FILED",
+    val disputedTotalInr: Long = 0L,
+    val disputedBaseFeeInr: Long = 0L,
+    val disputedGstInr: Long = 0L,
+    val proposedClientRefundInr: Long = 0L,
+    val proposedAdvocateReleaseInr: Long = 0L,
+    val lastOfferByUid: String = "",
+    val lastOfferByRole: String = "CLIENT",
+    val lastOfferNote: String? = null,
+    val offerCount: Long = 1L,
+    val arbitrationFeeInr: Long = 0L, // Strictly ₹0 per BCI Rule 36
+    val responseDeadlineMillis: Long = 0L,
+    val evidenceCutoffMillis: Long = 0L,
+    val coolingOffUntilMillis: Long = 0L,
+    val adjournmentUsed: Boolean = false,
+    val adjournmentReason: String? = null,
+    val evidenceLocked: Boolean = false,
+    val chargebackHold: Boolean = false,
+    val privilegeRedactionConfirmed: Boolean = true,
+    val statutoryRightsPreserved: Boolean = true,
+    val finalClientRefundInr: Long = 0L,
+    val finalAdvocateReleaseInr: Long = 0L,
+    val resolutionSummary: String? = null,
+    val resolvedByRole: String? = null,
+    val creditNoteNumber: String? = null,
+    val ledgerHash: String? = null,
+    val previousLedgerHash: String? = null,
+    val sandboxMode: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val resolvedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DisputeEntry(
+    @DocumentId val id: String = "",
+    val disputeId: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorRole: String = "CLIENT",
+    val entryType: String = "FILING", // FILING, STATEMENT, COUNTER_OFFER, EVIDENCE, ADJOURNMENT, STAGE_ESCALATION, ACCEPTANCE, WITHDRAWAL, ESCROW_DETERMINATION, CHARGEBACK_HOLD
+    val title: String = "",
+    val body: String = "",
+    val evidenceCategory: String? = null,
+    val referenceCode: String? = null,
+    val proposedClientRefundInr: Long? = null,
+    val proposedAdvocateReleaseInr: Long? = null,
+    val privilegeRedactionConfirmed: Boolean = true,
+    val participantUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 
 
 

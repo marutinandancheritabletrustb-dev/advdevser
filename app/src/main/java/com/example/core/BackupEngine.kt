@@ -38,6 +38,7 @@ data class ParsedBackupArchive(
     val collections: Map<String, Map<String, Map<String, Any?>>>,
     val verificationDocsByAdvocate: Map<String, Map<String, Map<String, Any?>>>,
     val milestonesByEnquiry: Map<String, Map<String, Map<String, Any?>>>,
+    val disputeEntriesByDispute: Map<String, Map<String, Map<String, Any?>>> = emptyMap(),
     val totalRecords: Int
 )
 
@@ -153,7 +154,8 @@ object BackupEngine {
         includedTables: List<String>,
         collections: Map<String, Map<String, Map<String, Any?>>>,
         verificationDocsByAdvocate: Map<String, Map<String, Map<String, Any?>>>,
-        milestonesByEnquiry: Map<String, Map<String, Map<String, Any?>>>
+        milestonesByEnquiry: Map<String, Map<String, Map<String, Any?>>>,
+        disputeEntriesByDispute: Map<String, Map<String, Map<String, Any?>>> = emptyMap()
     ): Pair<String, String> {
         val dataObj = JSONObject()
 
@@ -190,6 +192,19 @@ object BackupEngine {
             msRoot.put(enqId, dObj)
         }
         subObj.put("enquiry_milestones", msRoot)
+
+        if (disputeEntriesByDispute.isNotEmpty()) {
+            val dispRoot = JSONObject()
+            for (dispId in disputeEntriesByDispute.keys.sorted()) {
+                val docs = disputeEntriesByDispute[dispId].orEmpty()
+                val dObj = JSONObject()
+                for (docId in docs.keys.sorted()) {
+                    dObj.put(docId, toJsonValue(docs[docId]))
+                }
+                dispRoot.put(dispId, dObj)
+            }
+            subObj.put("dispute_entries", dispRoot)
+        }
         dataObj.put("subcollections", subObj)
 
         val canonicalDataStr = dataObj.toString()
@@ -270,6 +285,7 @@ object BackupEngine {
 
             val verifByAdv = linkedMapOf<String, Map<String, Map<String, Any?>>>()
             val msByEnq = linkedMapOf<String, Map<String, Map<String, Any?>>>()
+            val entriesByDispute = linkedMapOf<String, Map<String, Map<String, Any?>>>()
             val subObj = dataObj.optJSONObject("subcollections")
             if (subObj != null) {
                 val verifRoot = subObj.optJSONObject("advocate_verification_docs")
@@ -308,6 +324,24 @@ object BackupEngine {
                         if (dMap.isNotEmpty()) msByEnq[enqId] = dMap
                     }
                 }
+                val dispRoot = subObj.optJSONObject("dispute_entries")
+                if (dispRoot != null) {
+                    val dispIds = dispRoot.keys()
+                    while (dispIds.hasNext()) {
+                        val dispId = dispIds.next()
+                        val docsObj = dispRoot.optJSONObject(dispId) ?: continue
+                        val dMap = linkedMapOf<String, Map<String, Any?>>()
+                        val docIds = docsObj.keys()
+                        while (docIds.hasNext()) {
+                            val dId = docIds.next()
+                            @Suppress("UNCHECKED_CAST")
+                            val docMap = fromJsonValue(docsObj.optJSONObject(dId)) as? Map<String, Any?> ?: continue
+                            dMap[dId] = docMap
+                            totalCount++
+                        }
+                        if (dMap.isNotEmpty()) entriesByDispute[dispId] = dMap
+                    }
+                }
             }
 
             Result.success(
@@ -322,6 +356,7 @@ object BackupEngine {
                     collections = collections,
                     verificationDocsByAdvocate = verifByAdv,
                     milestonesByEnquiry = msByEnq,
+                    disputeEntriesByDispute = entriesByDispute,
                     totalRecords = totalCount
                 )
             )

@@ -109,7 +109,10 @@ fun NotificationsCenterScreen(
     val filteredItems = remember(allItems, selectedFilter) {
         when (selectedFilter) {
             "UNREAD" -> allItems.filter { !it.read }
-            "PAYMENT" -> allItems.filter { it.category == NotificationCategory.PAYMENT.wireValue }
+            "PAYMENT" -> allItems.filter {
+                it.category == NotificationCategory.PAYMENT.wireValue ||
+                    it.category == NotificationCategory.DISPUTE.wireValue
+            }
             "MATTERS" -> allItems.filter {
                 it.category in listOf(
                     NotificationCategory.ENQUIRY.wireValue,
@@ -393,6 +396,7 @@ private fun NotificationItemCard(
 
 private fun notificationVisuals(category: NotificationCategory): Triple<ImageVector, Color, Color> = when (category) {
     NotificationCategory.PAYMENT -> Triple(Icons.Filled.AccountBalanceWallet, EscrowEmerald, EscrowEmeraldBg)
+    NotificationCategory.DISPUTE -> Triple(Icons.Filled.Gavel, ErrorCrimson, ErrorCrimsonBg)
     NotificationCategory.MILESTONE -> Triple(Icons.Filled.Assignment, OnGoldContainer, GoldContainer)
     NotificationCategory.AGREEMENT -> Triple(Icons.Filled.Draw, NavyPrimary, InfoBlueBg)
     NotificationCategory.ENQUIRY -> Triple(Icons.Filled.Gavel, InfoBlue, InfoBlueBg)

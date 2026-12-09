@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppPreferences
 import com.example.core.BackupEngine
+import com.example.core.DisputeEngine
 import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.PaymentSecurityAuditor
@@ -28,9 +29,14 @@ import com.example.data.ClearingPaymentItem
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.ConsentRecord
+import com.example.data.DisputeEntry
+import com.example.data.DisputeEvidenceCategory
+import com.example.data.DisputeReasonCategory
+import com.example.data.DisputeStage
 import com.example.data.DocumentCategory
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
+import com.example.data.EscrowDispute
 import com.example.data.GrievanceTrack
 import com.example.data.HireAdvocateRepository
 import com.example.data.LedgerIntegrityAuditResult
@@ -277,11 +283,28 @@ class HireAdvocateViewModel(
     val myWithdrawalsState: StateFlow<UiState<List<PayoutWithdrawal>>> =
         repository.observeMyWithdrawals(currentUserId).toSafeUiState("withdrawals")
 
+    val myDisputesState: StateFlow<UiState<List<EscrowDispute>>> =
+        repository.observeMyDisputes(currentUserId).toSafeUiState("escrow disputes")
+
+    private val _selectedDisputeId = MutableStateFlow<String?>(null)
+    val selectedDisputeEntriesState: StateFlow<UiState<List<DisputeEntry>>> =
+        combine(_selectedDisputeId, _isAdmin) { dispId, admin -> dispId to admin }
+            .flatMapLatest { (dispId, admin) ->
+                if (dispId.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeDisputeEntries(dispId, admin)
+                }
+            }
+            .toSafeUiState("dispute entries")
+
     val advocateWalletSummary: StateFlow<AdvocateWalletSummary> =
-        combine(myPaymentsState, myWithdrawalsState) { payState, wdState ->
+        combine(myPaymentsState, myWithdrawalsState, myDisputesState) { payState, wdState, dispState ->
             val payments = (payState as? UiState.Success)?.data.orEmpty()
                 .filter { it.advocateId == currentUserId }
             val withdrawals = (wdState as? UiState.Success)?.data.orEmpty()
+            val disputes = (dispState as? UiState.Success)?.data.orEmpty()
+            val disputesByPayment = disputes.groupBy { it.paymentId }
             val nowMs = System.currentTimeMillis()
 
             val escrowLockedInr = payments
@@ -294,12 +317,17 @@ class HireAdvocateViewModel(
                     st == PaymentStatus.PAID ||
                     st == PaymentStatus.PARTIALLY_REFUNDED
                 val net = pay.netReleasedInr
-                if (!isEligible || net <= 0L) {
+                val linkedDisputes = disputesByPayment[pay.id].orEmpty()
+                val frozenByDispute = linkedDisputes.any { d ->
+                    !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+                }
+                val coolingOffMax = linkedDisputes.maxOfOrNull { it.coolingOffUntilMillis } ?: 0L
+                if (!isEligible || net <= 0L || frozenByDispute) {
                     null
                 } else {
                     val releasedMs = (pay.releasedAt ?: pay.updatedAt ?: pay.createdAt)?.toDate()?.time ?: nowMs
-                    val unlockAtMs = releasedMs + PAYOUT_CLEARING_MILLIS
-                    val cleared = (pay.clearingReleasedEarly == true) || (nowMs >= unlockAtMs)
+                    val unlockAtMs = maxOf(releasedMs + PAYOUT_CLEARING_MILLIS, coolingOffMax)
+                    val cleared = ((pay.clearingReleasedEarly == true) && nowMs >= coolingOffMax) || (nowMs >= unlockAtMs)
                     val remainingMs = if (cleared) 0L else (unlockAtMs - nowMs).coerceAtLeast(0L)
                     ClearingPaymentItem(
                         payment = pay,
@@ -414,6 +442,11 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAllWithdrawalsForAdmin() else flowOf(emptyList())
         }.toSafeUiState("all withdrawals")
+
+    val adminDisputesState: StateFlow<UiState<List<EscrowDispute>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllDisputesForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all escrow disputes")
 
     val backupScheduleState: StateFlow<BackupScheduleConfig> =
         _isAdmin.flatMapLatest { admin ->
@@ -1900,5 +1933,207 @@ class HireAdvocateViewModel(
             retentionCount = cfg.retentionCount.toInt().coerceIn(1, 30),
             onReadyForExport = null
         )
+    }
+
+    // ==================== 4-STAGE PRIVILEGE-SAFE ESCROW DISPUTE CENTER ====================
+
+    fun selectDispute(disputeId: String?) {
+        _selectedDisputeId.value = disputeId
+    }
+
+    private fun currentActorNameAndRole(dispute: EscrowDispute? = null): Pair<String, String> {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val name = profile?.displayName?.takeIf { it.isNotBlank() }
+            ?: currentUserDisplayName.takeIf { it.isNotBlank() }
+            ?: currentUserEmail.substringBefore("@").ifBlank { "Participant" }
+        val role = when {
+            dispute != null && currentUserId == dispute.advocateId -> "ADVOCATE"
+            dispute != null && currentUserId == dispute.clientId -> "CLIENT"
+            profile?.role == UserRole.ADVOCATE.wireValue -> "ADVOCATE"
+            else -> "CLIENT"
+        }
+        return name to role
+    }
+
+    fun openEscrowDispute(
+        payment: PaymentRecord,
+        reasonCategory: DisputeReasonCategory,
+        issueSummary: String,
+        proposedClientRefundInr: Long,
+        onOpened: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val role = if (currentUserId == payment.advocateId) "ADVOCATE" else "CLIENT"
+            val name = profile?.displayName?.takeIf { it.isNotBlank() }
+                ?: if (role == "ADVOCATE") payment.advocateName else payment.clientName
+            repository.openEscrowDispute(
+                payment = payment,
+                reasonCategory = reasonCategory,
+                issueSummary = issueSummary,
+                proposedClientRefundInr = proposedClientRefundInr,
+                filerName = name,
+                filerRole = role
+            ).onSuccess { newId ->
+                _selectedDisputeId.value = newId
+                showMessage("Stage 1 Escrow Dispute opened (₹0 fee • 7-day symmetric SLA).")
+                onOpened?.invoke(newId)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to open escrow dispute.")
+            }
+        }
+    }
+
+    fun submitDisputeCounterOffer(
+        dispute: EscrowDispute,
+        proposedClientRefundInr: Long,
+        note: String
+    ) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.submitDisputeCounterOffer(
+                dispute = dispute,
+                proposedClientRefundInr = proposedClientRefundInr,
+                note = note,
+                actorName = name,
+                actorRole = role
+            ).onSuccess {
+                val (r, a) = DisputeEngine.computeSplit(dispute.disputedTotalInr, proposedClientRefundInr)
+                showMessage("Counter-offer submitted: Client ₹$r / Advocate ₹$a.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to submit counter-offer.")
+            }
+        }
+    }
+
+    fun submitDisputeEvidence(
+        dispute: EscrowDispute,
+        category: DisputeEvidenceCategory,
+        title: String,
+        body: String,
+        referenceCode: String?,
+        privilegeRedactionConfirmed: Boolean
+    ) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.submitDisputeEvidence(
+                dispute = dispute,
+                category = category,
+                title = title,
+                body = body,
+                referenceCode = referenceCode,
+                privilegeRedactionConfirmed = privilegeRedactionConfirmed,
+                actorName = name,
+                actorRole = role
+            ).onSuccess {
+                showMessage("Redacted evidence added to BSA s.132 Dispute Evidence Vault.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to submit dispute evidence.")
+            }
+        }
+    }
+
+    fun requestDisputeAdjournment(dispute: EscrowDispute, courtReason: String) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.requestDisputeAdjournment(
+                dispute = dispute,
+                courtReason = courtReason,
+                actorName = name,
+                actorRole = role
+            ).onSuccess {
+                showMessage("1-time Court Engagement Adjournment applied (+${DisputeEngine.COURT_ADJOURNMENT_DAYS} days).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to apply adjournment extension.")
+            }
+        }
+    }
+
+    fun escalateDisputeStage(dispute: EscrowDispute, escalationNote: String) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.escalateDisputeStage(
+                dispute = dispute,
+                escalationNote = escalationNote,
+                actorName = name,
+                actorRole = role
+            ).onSuccess { target ->
+                showMessage("Dispute escalated to ${target.label} (₹0 arbitration fee).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to escalate dispute stage.")
+            }
+        }
+    }
+
+    fun acceptDisputeOffer(dispute: EscrowDispute, payment: PaymentRecord?) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.acceptDisputeOffer(
+                dispute = dispute,
+                payment = payment,
+                actorName = name,
+                actorRole = role
+            ).onSuccess { msg ->
+                showMessage(msg)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to accept settlement proposal.")
+            }
+        }
+    }
+
+    fun withdrawDispute(dispute: EscrowDispute, reason: String) {
+        viewModelScope.launch {
+            val (name, role) = currentActorNameAndRole(dispute)
+            repository.withdrawDispute(
+                dispute = dispute,
+                reason = reason,
+                actorName = name,
+                actorRole = role
+            ).onSuccess {
+                showMessage("Dispute ${dispute.caseNumber} withdrawn. Normal escrow terms resume.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to withdraw dispute.")
+            }
+        }
+    }
+
+    fun adminIssueDisputeDetermination(
+        dispute: EscrowDispute,
+        payment: PaymentRecord?,
+        clientRefundInr: Long,
+        orderNote: String,
+        chargebackHold: Boolean
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminIssueDisputeDetermination(
+                dispute = dispute,
+                payment = payment,
+                clientRefundInr = clientRefundInr,
+                orderNote = orderNote,
+                chargebackHold = chargebackHold
+            ).onSuccess {
+                val (r, a) = DisputeEngine.computeSplit(dispute.disputedTotalInr, clientRefundInr)
+                showMessage("Stage 4 Escrow Order issued: Client ₹$r / Advocate ₹$a (statutory rights preserved).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to issue Stage 4 determination order.")
+            }
+        }
+    }
+
+    fun adminToggleDisputeChargebackHold(dispute: EscrowDispute, hold: Boolean, note: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminToggleDisputeChargebackHold(dispute, hold, note)
+                .onSuccess {
+                    showMessage(
+                        if (hold) "Chargeback hold activated on ${dispute.caseNumber}. Payout frozen."
+                        else "Chargeback hold lifted on ${dispute.caseNumber}."
+                    )
+                }
+                .onFailure {
+                    showMessage(it.localizedMessage ?: "Failed to update chargeback hold.")
+                }
+        }
     }
 }

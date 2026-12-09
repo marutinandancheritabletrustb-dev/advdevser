@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.BackupEngine
+import com.example.core.DisputeEngine
 import com.example.core.EncodedAttachment
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.GatewayCaptureRequest
@@ -4020,6 +4021,13 @@ class HireAdvocateRepository(
                             deleteDocumentRefsInChunks(mSnap.documents.map { it.reference })
                         }
                     }
+                } else if (table == AdminDatabaseTable.DISPUTES) {
+                    for (doc in snap.documents) {
+                        val eSnap = doc.reference.collection("entries").get().await()
+                        if (!eSnap.isEmpty) {
+                            deleteDocumentRefsInChunks(eSnap.documents.map { it.reference })
+                        }
+                    }
                 }
 
                 if (parentRefs.isNotEmpty()) {
@@ -4168,6 +4176,7 @@ class HireAdvocateRepository(
             val collectionsData = linkedMapOf<String, Map<String, Map<String, Any?>>>()
             val verifDocsByAdv = linkedMapOf<String, Map<String, Map<String, Any?>>>()
             val milestonesByEnq = linkedMapOf<String, Map<String, Map<String, Any?>>>()
+            val disputeEntriesByDisp = linkedMapOf<String, Map<String, Map<String, Any?>>>()
             val countParts = mutableListOf<String>()
             var totalRecords = 0L
 
@@ -4203,6 +4212,18 @@ class HireAdvocateRepository(
                             }
                             if (mMap.isNotEmpty()) milestonesByEnq[doc.id] = mMap
                         }
+                    } else if (table == BackupTableOption.DISPUTES) {
+                        val eSnap = doc.reference.collection("entries").get().await()
+                        if (!eSnap.isEmpty) {
+                            val eMap = linkedMapOf<String, Map<String, Any?>>()
+                            for (eDoc in eSnap.documents) {
+                                eDoc.data?.let {
+                                    eMap[eDoc.id] = it
+                                    totalRecords++
+                                }
+                            }
+                            if (eMap.isNotEmpty()) disputeEntriesByDisp[doc.id] = eMap
+                        }
                     }
                 }
                 collectionsData[table.collectionName] = docsMap
@@ -4218,7 +4239,8 @@ class HireAdvocateRepository(
                 includedTables = includedNames,
                 collections = collectionsData,
                 verificationDocsByAdvocate = verifDocsByAdv,
-                milestonesByEnquiry = milestonesByEnq
+                milestonesByEnquiry = milestonesByEnq,
+                disputeEntriesByDispute = disputeEntriesByDisp
             )
 
             val useEncryption = !encryptionPassphrase.isNullOrBlank()
@@ -4471,6 +4493,21 @@ class HireAdvocateRepository(
                         }
                     }
                     if (subCount > 0) restoredCounts["milestones"] = subCount
+                } else if (table == BackupTableOption.DISPUTES) {
+                    var subCount = 0
+                    for ((dispId, eDocs) in parsed.disputeEntriesByDispute) {
+                        for ((eId, rawData) in eDocs) {
+                            val clean = sanitizeMap(rawData)
+                            if (clean.isNotEmpty()) {
+                                pendingWrites.add(
+                                    db.collection("disputes").document(dispId)
+                                        .collection("entries").document(eId) to clean
+                                )
+                                subCount++
+                            }
+                        }
+                    }
+                    if (subCount > 0) restoredCounts["dispute_entries"] = subCount
                 }
             }
 
@@ -4530,6 +4567,988 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== 4-STAGE PRIVILEGE-SAFE ESCROW DISPUTE CENTER ====================
+
+    fun observeMyDisputes(userId: String): Flow<List<EscrowDispute>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("disputes")
+                .whereArrayContains("participantUids", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { it.toObject(EscrowDispute::class.java) }
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeAllDisputesForAdmin(): Flow<List<EscrowDispute>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("disputes")
+                .snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { it.toObject(EscrowDispute::class.java) }
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeDisputeEntries(disputeId: String, isAdmin: Boolean): Flow<List<DisputeEntry>> = flow {
+        val uid = auth.currentUser?.uid
+        if (disputeId.isBlank() || uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val query = if (isAdmin) {
+            db.collection("disputes").document(disputeId).collection("entries")
+        } else {
+            db.collection("disputes").document(disputeId).collection("entries")
+                .whereArrayContains("participantUids", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { it.toObject(DisputeEntry::class.java) }
+                        .sortedBy { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        )
+    }
+
+    private suspend fun appendDisputeEntryInternal(
+        disputeId: String,
+        participantUids: List<String>,
+        authorUid: String,
+        authorName: String,
+        authorRole: String,
+        entryType: String,
+        title: String,
+        body: String,
+        evidenceCategory: String? = null,
+        referenceCode: String? = null,
+        proposedClientRefundInr: Long? = null,
+        proposedAdvocateReleaseInr: Long? = null,
+        privilegeRedactionConfirmed: Boolean = true
+    ) {
+        val entryId = "ent_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val hash = SecurityEngine.sha256Hex(
+            "DISPUTE_ENTRY|$disputeId|$entryId|$authorUid|$entryType|$title|${proposedClientRefundInr ?: -1}"
+        )
+        val payload = sanitizeMap(
+            mapOf(
+                "disputeId" to disputeId,
+                "authorUid" to authorUid,
+                "authorName" to authorName.trim().ifBlank { "Participant" }.take(120),
+                "authorRole" to authorRole,
+                "entryType" to entryType,
+                "evidenceCategory" to evidenceCategory,
+                "title" to title.trim().take(160),
+                "body" to body.trim().take(2000),
+                "referenceCode" to referenceCode?.trim()?.takeIf { it.isNotBlank() }?.take(120),
+                "proposedClientRefundInr" to proposedClientRefundInr,
+                "proposedAdvocateReleaseInr" to proposedAdvocateReleaseInr,
+                "privilegeRedactionConfirmed" to privilegeRedactionConfirmed,
+                "participantUids" to participantUids,
+                "entryHash" to hash,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        db.collection("disputes").document(disputeId)
+            .collection("entries").document(entryId)
+            .set(payload).await()
+    }
+
+    suspend fun openEscrowDispute(
+        payment: PaymentRecord,
+        reasonCategory: DisputeReasonCategory,
+        issueSummary: String,
+        proposedClientRefundInr: Long,
+        filerName: String,
+        filerRole: String
+    ): Result<String> {
+        val cleanSummary = issueSummary.trim()
+        if (cleanSummary.length < 15) {
+            return Result.failure(IllegalArgumentException("Please describe the escrow dispute clearly (at least 15 characters)."))
+        }
+        val total = payment.effectiveTotalInr
+        if (total <= 0L) {
+            return Result.failure(IllegalArgumentException("Only funded escrow payments with a positive balance can be disputed."))
+        }
+        val safeRole = if (filerRole == "ADVOCATE") "ADVOCATE" else "CLIENT"
+        val (clampedRefund, clampedRelease) = DisputeEngine.computeSplit(total, proposedClientRefundInr)
+        val disputeId = "dsp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "disputes/$disputeId"
+        return try {
+            val uid = requireUserId()
+            if (uid != payment.clientId && uid != payment.advocateId) {
+                return Result.failure(IllegalAccessException("Only the matter's Client or Advocate can open an escrow dispute."))
+            }
+            val nowMs = System.currentTimeMillis()
+            val responseDeadline = nowMs + DisputeEngine.STAGE_1_RESPONSE_MILLIS
+            val caseNumber = DisputeEngine.generateCaseNumber()
+            val participants = listOf(payment.clientId, payment.advocateId).distinct()
+            val sealHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = disputeId,
+                paymentId = payment.id,
+                stage = DisputeStage.STAGE_1_FILED.wireValue,
+                clientRefundInr = clampedRefund,
+                advocateReleaseInr = clampedRelease,
+                actorUid = uid,
+                previousHash = "GENESIS"
+            )
+
+            val resolvedTitle = (payment.milestoneTitle?.takeIf { it.isNotBlank() }
+                ?: payment.description.takeIf { it.isNotBlank() }
+                ?: "Legal Milestone Escrow").take(180)
+            val payload = sanitizeMap(
+                mapOf(
+                    "caseNumber" to caseNumber,
+                    "paymentId" to payment.id,
+                    "enquiryId" to payment.enquiryId,
+                    "milestoneId" to payment.milestoneId,
+                    "matterTitle" to resolvedTitle,
+                    "clientId" to payment.clientId,
+                    "clientName" to payment.clientName.take(120),
+                    "advocateId" to payment.advocateId,
+                    "advocateName" to payment.advocateName.take(120),
+                    "participantUids" to participants,
+                    "filedByUid" to uid,
+                    "filedByRole" to safeRole,
+                    "filedByName" to filerName.trim().ifBlank { if (safeRole == "CLIENT") payment.clientName else payment.advocateName }.take(120),
+                    "reasonCategory" to reasonCategory.wireValue,
+                    "issueSummary" to cleanSummary.take(1500),
+                    "stage" to DisputeStage.STAGE_1_FILED.wireValue,
+                    "disputedTotalInr" to total,
+                    "disputedBaseFeeInr" to payment.effectiveBaseInr,
+                    "disputedGstInr" to payment.effectiveGstInr,
+                    "proposedClientRefundInr" to clampedRefund,
+                    "proposedAdvocateReleaseInr" to clampedRelease,
+                    "lastOfferByUid" to uid,
+                    "lastOfferByRole" to safeRole,
+                    "lastOfferNote" to "Initial opening proposal at Stage 1 filing.",
+                    "offerCount" to 1L,
+                    "arbitrationFeeInr" to DisputeEngine.ARBITRATION_FEE_INR,
+                    "responseDeadlineMillis" to responseDeadline,
+                    "evidenceCutoffMillis" to 0L,
+                    "coolingOffUntilMillis" to 0L,
+                    "adjournmentUsed" to false,
+                    "evidenceLocked" to false,
+                    "chargebackHold" to false,
+                    "privilegeRedactionConfirmed" to true,
+                    "statutoryRightsPreserved" to true,
+                    "finalClientRefundInr" to 0L,
+                    "finalAdvocateReleaseInr" to 0L,
+                    "ledgerHash" to sealHash,
+                    "previousLedgerHash" to "GENESIS",
+                    "sandboxMode" to (payment.sandboxMode ?: true),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("disputes").document(disputeId).set(payload).await()
+
+            appendDisputeEntryInternal(
+                disputeId = disputeId,
+                participantUids = participants,
+                authorUid = uid,
+                authorName = filerName,
+                authorRole = safeRole,
+                entryType = "FILING",
+                title = "Stage 1 Dispute Opened ($caseNumber • ${reasonCategory.label})",
+                body = cleanSummary,
+                proposedClientRefundInr = clampedRefund,
+                proposedAdvocateReleaseInr = clampedRelease,
+                privilegeRedactionConfirmed = true
+            )
+
+            // If Client opened the dispute on a funded payment, mirror DISPUTED status on /payments
+            if (uid == payment.clientId && PaymentStatus.fromWire(payment.status) in listOf(PaymentStatus.ESCROW_FUNDED, PaymentStatus.PAID, PaymentStatus.REFUND_REQUESTED)) {
+                runCatching {
+                    clientUpdatePayment(
+                        payment = payment,
+                        newStatus = PaymentStatus.DISPUTED,
+                        issueNote = "4-Stage Escrow Dispute $caseNumber: ${reasonCategory.label} — ${cleanSummary.take(180)}"
+                    )
+                }
+            }
+
+            val otherUid = if (uid == payment.clientId) payment.advocateId else payment.clientId
+            val otherRole = if (uid == payment.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "Escrow Dispute Opened: $caseNumber",
+                body = "$filerName opened Stage 1 dispute for $resolvedTitle (₹$total). Proposed split: Client ₹$clampedRefund / Advocate ₹$clampedRelease. You have 7 days to respond.",
+                senderNameOverride = filerName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.DISPUTE,
+                title = "New Escrow Dispute $caseNumber (₹$total)",
+                body = "$filerName ($safeRole) filed a 4-stage escrow dispute on ${payment.invoiceNumber}. Stage 1-3 party resolution active (₹0 fee).",
+                senderNameOverride = filerName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            recordAuditLog(
+                actorRole = safeRole,
+                action = "ESCROW_DISPUTE_OPENED",
+                category = "PAYMENT",
+                severity = "WARNING",
+                targetId = disputeId,
+                details = "Opened $caseNumber on payment ${payment.id} (₹$total). Proposed Client ₹$clampedRefund / Advocate ₹$clampedRelease. Seal ${SecurityEngine.shortHash(sealHash)}"
+            )
+            Result.success(disputeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitDisputeCounterOffer(
+        dispute: EscrowDispute,
+        proposedClientRefundInr: Long,
+        note: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        if (currentStage.isClosed || currentStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+            return Result.failure(IllegalStateException("Counter-offers can only be submitted during Stages 1–3."))
+        }
+        val cleanNote = note.trim()
+        if (cleanNote.length < 5) {
+            return Result.failure(IllegalArgumentException("Please add a brief explanation for your proposed split (min 5 chars)."))
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            val (clampedRefund, clampedRelease) = DisputeEngine.computeSplit(dispute.disputedTotalInr, proposedClientRefundInr)
+            val nextStage = if (currentStage == DisputeStage.STAGE_1_FILED) DisputeStage.STAGE_2_NEGOTIATION else currentStage
+            val prevHash = dispute.ledgerHash ?: "GENESIS"
+            val nextHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = dispute.id,
+                paymentId = dispute.paymentId,
+                stage = nextStage.wireValue,
+                clientRefundInr = clampedRefund,
+                advocateReleaseInr = clampedRelease,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("disputes").document(dispute.id).update(
+                mapOf(
+                    "stage" to nextStage.wireValue,
+                    "proposedClientRefundInr" to clampedRefund,
+                    "proposedAdvocateReleaseInr" to clampedRelease,
+                    "lastOfferByUid" to uid,
+                    "lastOfferByRole" to actorRole,
+                    "lastOfferNote" to cleanNote.take(600),
+                    "offerCount" to (dispute.offerCount + 1L),
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "COUNTER_OFFER",
+                title = "Settlement Proposal #${dispute.offerCount + 1L}: Client ₹$clampedRefund / Advocate ₹$clampedRelease",
+                body = cleanNote,
+                proposedClientRefundInr = clampedRefund,
+                proposedAdvocateReleaseInr = clampedRelease,
+                privilegeRedactionConfirmed = true
+            )
+
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "Counter-Offer on ${dispute.caseNumber}",
+                body = "$actorName proposed Client Refund ₹$clampedRefund / Advocate Release ₹$clampedRelease. Review and accept or counter in Dispute Center.",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitDisputeEvidence(
+        dispute: EscrowDispute,
+        category: DisputeEvidenceCategory,
+        title: String,
+        body: String,
+        referenceCode: String?,
+        privilegeRedactionConfirmed: Boolean,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        if (currentStage.isClosed || dispute.evidenceLocked || currentStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+            return Result.failure(IllegalStateException("Evidence Vault is locked at Stage 4 Review. No new evidence can be added."))
+        }
+        if (!privilegeRedactionConfirmed) {
+            return Result.failure(IllegalArgumentException("You must confirm BSA 2023 s.132 privilege redaction before submitting evidence."))
+        }
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.length < 4 || cleanBody.length < 10) {
+            return Result.failure(IllegalArgumentException("Provide a clear title (min 4 chars) and redacted summary (min 10 chars)."))
+        }
+        val path = "disputes/${dispute.id}/entries"
+        return try {
+            val uid = requireUserId()
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "EVIDENCE",
+                evidenceCategory = category.wireValue,
+                title = cleanTitle,
+                body = cleanBody,
+                referenceCode = referenceCode,
+                privilegeRedactionConfirmed = true
+            )
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "Redacted Evidence Added: ${dispute.caseNumber}",
+                body = "$actorName submitted '${cleanTitle.take(80)}' (${category.label}) to the privilege-safe Dispute Evidence Vault.",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestDisputeAdjournment(
+        dispute: EscrowDispute,
+        courtReason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        if (currentStage.isClosed || currentStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+            return Result.failure(IllegalStateException("Adjournment extension is only available during Stages 1–3."))
+        }
+        if (dispute.adjournmentUsed) {
+            return Result.failure(IllegalStateException("The 1-time 3-day Court Engagement Adjournment has already been used on this dispute."))
+        }
+        val cleanReason = courtReason.trim()
+        if (cleanReason.length < 8) {
+            return Result.failure(IllegalArgumentException("Enter the court hearing/adjournment reason (min 8 chars)."))
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            val nowMs = System.currentTimeMillis()
+            val newResponseDeadline = maxOf(dispute.responseDeadlineMillis, nowMs) + DisputeEngine.COURT_ADJOURNMENT_MILLIS
+            val newEvidenceCutoff = if (dispute.evidenceCutoffMillis > 0L) {
+                maxOf(dispute.evidenceCutoffMillis, nowMs) + DisputeEngine.COURT_ADJOURNMENT_MILLIS
+            } else 0L
+
+            db.collection("disputes").document(dispute.id).update(
+                mapOf(
+                    "adjournmentUsed" to true,
+                    "adjournmentReason" to cleanReason.take(400),
+                    "responseDeadlineMillis" to newResponseDeadline,
+                    "evidenceCutoffMillis" to newEvidenceCutoff,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "ADJOURNMENT",
+                title = "Court Engagement Adjournment (+${DisputeEngine.COURT_ADJOURNMENT_DAYS} Days)",
+                body = cleanReason,
+                privilegeRedactionConfirmed = true
+            )
+
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "+3-Day Court Adjournment: ${dispute.caseNumber}",
+                body = "$actorName invoked the 1-time court engagement adjournment: ${cleanReason.take(120)}",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun escalateDisputeStage(
+        dispute: EscrowDispute,
+        escalationNote: String,
+        actorName: String,
+        actorRole: String
+    ): Result<DisputeStage> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        val targetStage = when (currentStage) {
+            DisputeStage.STAGE_1_FILED, DisputeStage.STAGE_2_NEGOTIATION -> DisputeStage.STAGE_3_FINAL_EVIDENCE
+            DisputeStage.STAGE_3_FINAL_EVIDENCE -> DisputeStage.STAGE_4_ESCROW_REVIEW
+            else -> return Result.failure(IllegalStateException("Dispute cannot be escalated from ${currentStage.label}."))
+        }
+        val cleanNote = escalationNote.trim().ifBlank {
+            if (targetStage == DisputeStage.STAGE_3_FINAL_EVIDENCE) {
+                "Escalated to Stage 3 Final Evidence & Offer (5-day window, ₹0 fee)."
+            } else {
+                "Escalated to Stage 4 Escrow Desk Review. Evidence Vault locked (₹0 fee)."
+            }
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            val nowMs = System.currentTimeMillis()
+            val prevHash = dispute.ledgerHash ?: "GENESIS"
+            val nextHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = dispute.id,
+                paymentId = dispute.paymentId,
+                stage = targetStage.wireValue,
+                clientRefundInr = dispute.proposedClientRefundInr,
+                advocateReleaseInr = dispute.proposedAdvocateReleaseInr,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+
+            val updates = linkedMapOf<String, Any>(
+                "stage" to targetStage.wireValue,
+                "previousLedgerHash" to prevHash,
+                "ledgerHash" to nextHash,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (targetStage == DisputeStage.STAGE_3_FINAL_EVIDENCE) {
+                updates["evidenceCutoffMillis"] = nowMs + DisputeEngine.STAGE_3_EVIDENCE_MILLIS
+            } else if (targetStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+                updates["evidenceLocked"] = true
+            }
+
+            db.collection("disputes").document(dispute.id).update(updates).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "STAGE_ESCALATION",
+                title = "Escalated to ${targetStage.label} (₹0 BCI Rule 36 Fee)",
+                body = cleanNote,
+                privilegeRedactionConfirmed = true
+            )
+
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "${dispute.caseNumber} -> ${targetStage.shortLabel}",
+                body = "$actorName escalated ${dispute.caseNumber} to ${targetStage.label}. ${if (targetStage == DisputeStage.STAGE_4_ESCROW_REVIEW) "Evidence Vault is now locked for Escrow Desk determination." else "You have 5 days to upload final redacted evidence."}",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            if (targetStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.DISPUTE,
+                    title = "Stage 4 Escrow Review Required: ${dispute.caseNumber}",
+                    body = "${dispute.matterTitle} (₹${dispute.disputedTotalInr}) escalated to Stage 4. Evidence locked for BSA s.132 privilege-safe Escrow Determination.",
+                    senderNameOverride = actorName,
+                    enquiryId = dispute.enquiryId,
+                    paymentId = dispute.paymentId
+                )
+            }
+            recordAuditLog(
+                actorRole = actorRole,
+                action = "DISPUTE_ESCALATED_${targetStage.wireValue}",
+                category = "PAYMENT",
+                severity = "WARNING",
+                targetId = dispute.id,
+                details = "${dispute.caseNumber} escalated to ${targetStage.label} (₹0 fee). Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(targetStage)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptDisputeOffer(
+        dispute: EscrowDispute,
+        payment: PaymentRecord?,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        if (currentStage.isClosed || currentStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+            return Result.failure(IllegalStateException("Offer acceptance is only available during Stages 1–3."))
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            if (uid == dispute.lastOfferByUid) {
+                return Result.failure(IllegalStateException("You cannot accept your own proposal. Wait for the other party to accept or counter."))
+            }
+            val (finalRefund, finalRelease) = DisputeEngine.computeSplit(dispute.disputedTotalInr, dispute.proposedClientRefundInr)
+            val creditNote = if (finalRefund > 0L) DisputeEngine.generateCreditNoteNumber() else null
+            val coolingOffUntil = System.currentTimeMillis() + DisputeEngine.COOLING_OFF_MILLIS
+            val prevHash = dispute.ledgerHash ?: "GENESIS"
+            val nextHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = dispute.id,
+                paymentId = dispute.paymentId,
+                stage = DisputeStage.RESOLVED_MUTUAL.wireValue,
+                clientRefundInr = finalRefund,
+                advocateReleaseInr = finalRelease,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+
+            val summaryText = "Mutually settled via two-step confirmed acceptance by $actorName ($actorRole): Client Refund ₹$finalRefund / Advocate Release ₹$finalRelease.${creditNote?.let { " GST Credit Note: $it." } ?: ""} 24-hour cooling-off notice active."
+            val updates = sanitizeMap(
+                mapOf(
+                    "stage" to DisputeStage.RESOLVED_MUTUAL.wireValue,
+                    "finalClientRefundInr" to finalRefund,
+                    "finalAdvocateReleaseInr" to finalRelease,
+                    "resolutionSummary" to summaryText,
+                    "resolvedByRole" to "MUTUAL_$actorRole",
+                    "creditNoteNumber" to creditNote,
+                    "coolingOffUntilMillis" to coolingOffUntil,
+                    "evidenceLocked" to true,
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "resolvedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("disputes").document(dispute.id).update(updates).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "ACCEPTANCE",
+                title = "Mutual Settlement Confirmed (Client ₹$finalRefund / Advocate ₹$finalRelease)",
+                body = summaryText,
+                proposedClientRefundInr = finalRefund,
+                proposedAdvocateReleaseInr = finalRelease,
+                referenceCode = creditNote,
+                privilegeRedactionConfirmed = true
+            )
+
+            // Role-safe settlement execution on /payments (respecting zero-trust Firestore rules)
+            var ledgerResultNote = "Mutual settlement recorded! Escrow Desk notified to finalize disbursement."
+            if (payment != null && !dispute.chargebackHold) {
+                if (uid == dispute.clientId && finalRefund == 0L) {
+                    val relRes = clientReleaseEscrow(payment)
+                    if (relRes.isSuccess) {
+                        ledgerResultNote = "Mutual settlement confirmed & ₹$finalRelease released to Advocate in Escrow Ledger!"
+                    }
+                } else if (uid == dispute.advocateId && finalRefund > 0L) {
+                    val refRes = advocateIssueRefundToClient(
+                        payment = payment,
+                        refundAmountInr = finalRefund,
+                        refundReason = "Mutual Dispute Settlement ${dispute.caseNumber}: Client ₹$finalRefund / Advocate ₹$finalRelease"
+                    )
+                    if (refRes.isSuccess) {
+                        ledgerResultNote = "Mutual settlement confirmed & ₹$finalRefund refund (${creditNote ?: "CN"}) applied to Escrow Ledger!"
+                    }
+                }
+            }
+
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "Dispute Settled Mutually: ${dispute.caseNumber}",
+                body = "$actorName confirmed the settlement split (Client ₹$finalRefund / Advocate ₹$finalRelease). 24-hour cooling-off window active.",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.DISPUTE,
+                title = "Dispute Settled Mutually: ${dispute.caseNumber}",
+                body = "Mutual settlement confirmed (Client ₹$finalRefund / Advocate ₹$finalRelease). Verify ledger sync & 24h cooling-off.",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            recordAuditLog(
+                actorRole = actorRole,
+                action = "DISPUTE_MUTUAL_SETTLEMENT",
+                category = "PAYMENT",
+                severity = "INFO",
+                targetId = dispute.id,
+                details = "${dispute.caseNumber} mutually settled: Client ₹$finalRefund / Advocate ₹$finalRelease. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(ledgerResultNote)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun withdrawDispute(
+        dispute: EscrowDispute,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> {
+        val currentStage = DisputeStage.fromWire(dispute.stage)
+        if (currentStage.isClosed || currentStage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
+            return Result.failure(IllegalStateException("Disputes can only be withdrawn by the filer during Stages 1–3."))
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            if (uid != dispute.filedByUid) {
+                return Result.failure(IllegalAccessException("Only the party who filed this dispute may withdraw it."))
+            }
+            val cleanReason = reason.trim().ifBlank { "Withdrawn voluntarily by filer after mutual clarification." }
+            val prevHash = dispute.ledgerHash ?: "GENESIS"
+            val nextHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = dispute.id,
+                paymentId = dispute.paymentId,
+                stage = DisputeStage.WITHDRAWN.wireValue,
+                clientRefundInr = 0L,
+                advocateReleaseInr = dispute.disputedTotalInr,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("disputes").document(dispute.id).update(
+                mapOf(
+                    "stage" to DisputeStage.WITHDRAWN.wireValue,
+                    "resolutionSummary" to "Withdrawn by filer ($actorName): ${cleanReason.take(400)}",
+                    "resolvedByRole" to actorRole,
+                    "evidenceLocked" to true,
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "resolvedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = actorName,
+                authorRole = actorRole,
+                entryType = "WITHDRAWAL",
+                title = "Dispute Withdrawn by Filer",
+                body = cleanReason,
+                privilegeRedactionConfirmed = true
+            )
+
+            val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
+            val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
+            sendNotification(
+                recipientId = otherUid,
+                recipientRole = otherRole,
+                category = NotificationCategory.DISPUTE,
+                title = "Dispute Withdrawn: ${dispute.caseNumber}",
+                body = "$actorName withdrew dispute ${dispute.caseNumber}. Normal escrow terms resume.",
+                senderNameOverride = actorName,
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Super Admin Stage 4 Contractual Escrow Release Determination.
+     * Explicitly preserves all statutory legal remedies (Indian Contract Act s.28 / Advocates Act s.35 / CPA 2019).
+     */
+    suspend fun adminIssueDisputeDetermination(
+        dispute: EscrowDispute,
+        payment: PaymentRecord?,
+        clientRefundInr: Long,
+        orderNote: String,
+        chargebackHold: Boolean = false
+    ): Result<Unit> {
+        val cleanOrder = orderNote.trim()
+        if (cleanOrder.length < 15) {
+            return Result.failure(IllegalArgumentException("Enter a reasoned determination summary (at least 15 characters)."))
+        }
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            val (finalRefund, finalRelease) = DisputeEngine.computeSplit(dispute.disputedTotalInr, clientRefundInr)
+            val creditNote = if (finalRefund > 0L) DisputeEngine.generateCreditNoteNumber() else null
+            val coolingOffUntil = System.currentTimeMillis() + DisputeEngine.COOLING_OFF_MILLIS
+            val prevHash = dispute.ledgerHash ?: "GENESIS"
+            val nextHash = DisputeEngine.computeDisputeSealHash(
+                disputeId = dispute.id,
+                paymentId = dispute.paymentId,
+                stage = DisputeStage.RESOLVED_ESCROW_ORDER.wireValue,
+                clientRefundInr = finalRefund,
+                advocateReleaseInr = finalRelease,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+
+            val updates = sanitizeMap(
+                mapOf(
+                    "stage" to DisputeStage.RESOLVED_ESCROW_ORDER.wireValue,
+                    "finalClientRefundInr" to finalRefund,
+                    "finalAdvocateReleaseInr" to finalRelease,
+                    "proposedClientRefundInr" to finalRefund,
+                    "proposedAdvocateReleaseInr" to finalRelease,
+                    "resolutionSummary" to cleanOrder.take(1200),
+                    "resolvedByRole" to "ADMIN",
+                    "creditNoteNumber" to creditNote,
+                    "coolingOffUntilMillis" to coolingOffUntil,
+                    "evidenceLocked" to true,
+                    "chargebackHold" to chargebackHold,
+                    "statutoryRightsPreserved" to true,
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "resolvedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("disputes").document(dispute.id).update(updates).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = "Escrow Review Desk (Super Admin)",
+                authorRole = "ADMIN",
+                entryType = "ESCROW_DETERMINATION",
+                title = "Stage 4 Contractual Escrow Order: Client ₹$finalRefund / Advocate ₹$finalRelease",
+                body = "$cleanOrder\n\nStatutory Non-Waiver: ${DisputeEngine.STATUTORY_NON_WAIVER_NOTICE}",
+                proposedClientRefundInr = finalRefund,
+                proposedAdvocateReleaseInr = finalRelease,
+                referenceCode = creditNote,
+                privilegeRedactionConfirmed = true
+            )
+
+            // Sync Escrow Payment ledger directly as Super Admin when not frozen by Chargeback Hold
+            if (payment != null && !chargebackHold) {
+                val targetPayStatus = when {
+                    finalRefund <= 0L -> PaymentStatus.RELEASED
+                    finalRefund >= dispute.disputedTotalInr -> PaymentStatus.REFUNDED
+                    else -> PaymentStatus.PARTIALLY_REFUNDED
+                }
+                val payPrevHash = payment.ledgerHash ?: "GENESIS"
+                val payNextHash = SecurityEngine.computePaymentLedgerHash(
+                    paymentId = payment.id,
+                    enquiryId = payment.enquiryId,
+                    milestoneId = payment.milestoneId,
+                    totalAmountInr = payment.effectiveTotalInr,
+                    refundedAmountInr = finalRefund,
+                    status = targetPayStatus.wireValue,
+                    actorUid = uid,
+                    previousHash = payPrevHash
+                )
+                val payUpdates = LinkedHashMap<String, Any>()
+                payUpdates["status"] = targetPayStatus.wireValue
+                payUpdates["refundedAmountInr"] = finalRefund
+                payUpdates["refundReason"] = "Stage 4 Escrow Order ${dispute.caseNumber}: ${cleanOrder.take(400)}"
+                creditNote?.let { payUpdates["creditNoteNumber"] = it }
+                if (targetPayStatus == PaymentStatus.RELEASED) {
+                    payUpdates["releasedAt"] = FieldValue.serverTimestamp()
+                } else {
+                    payUpdates["direction"] = "ADVOCATE_TO_CLIENT"
+                    payUpdates["refundedAt"] = FieldValue.serverTimestamp()
+                }
+                payUpdates["previousLedgerHash"] = payPrevHash
+                payUpdates["ledgerHash"] = payNextHash
+                payUpdates["lastActorUid"] = uid
+                payUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                db.collection("payments").document(payment.id).update(payUpdates).await()
+            }
+
+            val noticeBody = "Stage 4 Escrow Order issued on ${dispute.caseNumber}: Client Refund ₹$finalRefund / Advocate Release ₹$finalRelease.${creditNote?.let { " Credit Note: $it." } ?: ""} Statutory legal rights remain fully preserved."
+            sendNotification(
+                recipientId = dispute.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.DISPUTE,
+                title = "Escrow Determination Order: ${dispute.caseNumber}",
+                body = noticeBody,
+                senderNameOverride = "Escrow Review Desk",
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            sendNotification(
+                recipientId = dispute.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.DISPUTE,
+                title = "Escrow Determination Order: ${dispute.caseNumber}",
+                body = noticeBody,
+                senderNameOverride = "Escrow Review Desk",
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DISPUTE_STAGE4_ORDER",
+                category = "PAYMENT",
+                severity = "HIGH",
+                targetId = dispute.id,
+                details = "Issued Stage 4 order on ${dispute.caseNumber}: Client ₹$finalRefund / Advocate ₹$finalRelease (chargebackHold=$chargebackHold). Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminToggleDisputeChargebackHold(
+        dispute: EscrowDispute,
+        hold: Boolean,
+        note: String
+    ): Result<Unit> {
+        val path = "disputes/${dispute.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanNote = note.trim().ifBlank {
+                if (hold) "Bank/Card chargeback notice received. Escrow & payout frozen pending bank reconciliation."
+                else "Bank/Card chargeback hold cleared by Super Admin."
+            }
+            db.collection("disputes").document(dispute.id).update(
+                mapOf(
+                    "chargebackHold" to hold,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            appendDisputeEntryInternal(
+                disputeId = dispute.id,
+                participantUids = dispute.participantUids,
+                authorUid = uid,
+                authorName = "Escrow Review Desk (Super Admin)",
+                authorRole = "ADMIN",
+                entryType = "CHARGEBACK_HOLD",
+                title = if (hold) "Chargeback / Bank Hold Activated" else "Chargeback Hold Lifted",
+                body = cleanNote,
+                privilegeRedactionConfirmed = true
+            )
+
+            sendNotification(
+                recipientId = dispute.clientId,
+                recipientRole = "CLIENT",
+                category = NotificationCategory.DISPUTE,
+                title = if (hold) "Chargeback Hold Active: ${dispute.caseNumber}" else "Chargeback Hold Lifted: ${dispute.caseNumber}",
+                body = cleanNote,
+                senderNameOverride = "Escrow Review Desk",
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            sendNotification(
+                recipientId = dispute.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.DISPUTE,
+                title = if (hold) "Payout Frozen (Chargeback): ${dispute.caseNumber}" else "Chargeback Hold Lifted: ${dispute.caseNumber}",
+                body = cleanNote,
+                senderNameOverride = "Escrow Review Desk",
+                enquiryId = dispute.enquiryId,
+                paymentId = dispute.paymentId
+            )
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = if (hold) "DISPUTE_CHARGEBACK_HOLD_ON" else "DISPUTE_CHARGEBACK_HOLD_OFF",
+                category = "SECURITY",
+                severity = "HIGH",
+                targetId = dispute.id,
+                details = "${dispute.caseNumber}: chargebackHold=$hold. ${cleanNote.take(160)}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

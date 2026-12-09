@@ -110,6 +110,7 @@ import com.example.ui.screens.ClientHomeScreen
 import com.example.ui.screens.ClientRegistrationScreen
 import com.example.ui.screens.ClientWorkHubScreen
 import com.example.ui.screens.DiscoverAdvocatesScreen
+import com.example.ui.screens.DisputeCenterScreen
 import com.example.ui.screens.EnquiryChatScreen
 import com.example.ui.screens.EscrowPaymentHubScreen
 import com.example.ui.screens.GrievanceRedressalScreen
@@ -174,6 +175,10 @@ private sealed interface ActiveSubScreen {
     data class Chat(val enquiry: LegalEnquiry) : ActiveSubScreen
     data class MatterWorkspace(val enquiryId: String) : ActiveSubScreen
     data object Payments : ActiveSubScreen
+    data class DisputeCenter(
+        val initialDisputeId: String? = null,
+        val initialPaymentId: String? = null
+    ) : ActiveSubScreen
     data object SecurityCenter : ActiveSubScreen
     data object EditAdvocateProfile : ActiveSubScreen
     data class LegalCenter(val initialDocId: String? = null) : ActiveSubScreen
@@ -486,6 +491,8 @@ private fun AuthenticatedHireAdvocateShell(
     val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
     val myPayoutMethodsState by vm.myPayoutMethodsState.collectAsStateWithLifecycle()
     val myWithdrawalsState by vm.myWithdrawalsState.collectAsStateWithLifecycle()
+    val myDisputesState by vm.myDisputesState.collectAsStateWithLifecycle()
+    val selectedDisputeEntriesState by vm.selectedDisputeEntriesState.collectAsStateWithLifecycle()
     val advocateWalletSummary by vm.advocateWalletSummary.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
     val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
@@ -511,6 +518,7 @@ private fun AuthenticatedHireAdvocateShell(
     val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
     val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
     val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
+    val adminDisputesState by vm.adminDisputesState.collectAsStateWithLifecycle()
     val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
     val adminNotificationsState by vm.adminNotificationsState.collectAsStateWithLifecycle()
@@ -795,6 +803,15 @@ private fun AuthenticatedHireAdvocateShell(
                             vm.adminRestoreFromBackupJson(json, pass, tables, snapId)
                         },
                         onDeleteBackupSnapshot = { vm.adminDeleteBackupSnapshot(it) },
+                        disputesState = adminDisputesState,
+                        selectedDisputeEntries = (selectedDisputeEntriesState as? UiState.Success)?.data.orEmpty(),
+                        onSelectDispute = { vm.selectDispute(it) },
+                        onAdminIssueDisputeDetermination = { disp, pay, refAmt, note, hold ->
+                            vm.adminIssueDisputeDetermination(disp, pay, refAmt, note, hold)
+                        },
+                        onAdminToggleDisputeChargebackHold = { disp, hold, note ->
+                            vm.adminToggleDisputeChargebackHold(disp, hold, note)
+                        },
                         onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
@@ -1131,7 +1148,50 @@ private fun AuthenticatedHireAdvocateShell(
                                     },
                                     onCancelWithdrawal = { wd ->
                                         vm.cancelRequestedWithdrawal(wd)
+                                    },
+                                    disputes = (myDisputesState as? UiState.Success)?.data.orEmpty(),
+                                    onOpenDisputeCenter = { dispId, payId ->
+                                        subScreen = ActiveSubScreen.DisputeCenter(
+                                            initialDisputeId = dispId,
+                                            initialPaymentId = payId
+                                        )
                                     }
+                                )
+                            }
+
+                            is ActiveSubScreen.DisputeCenter -> {
+                                DisputeCenterScreen(
+                                    currentUserId = vm.currentUserId,
+                                    disputes = (myDisputesState as? UiState.Success)?.data.orEmpty(),
+                                    payments = (myPaymentsState as? UiState.Success)?.data.orEmpty(),
+                                    selectedDisputeEntries = (selectedDisputeEntriesState as? UiState.Success)?.data.orEmpty(),
+                                    initialDisputeId = active.initialDisputeId,
+                                    initialPaymentId = active.initialPaymentId,
+                                    onSelectDispute = { vm.selectDispute(it) },
+                                    onOpenDispute = { pay, reason, summary, refundInr, onOpened ->
+                                        vm.openEscrowDispute(pay, reason, summary, refundInr, onOpened)
+                                    },
+                                    onSubmitCounterOffer = { disp, refundInr, note ->
+                                        vm.submitDisputeCounterOffer(disp, refundInr, note)
+                                    },
+                                    onSubmitEvidence = { disp, cat, title, body, ref, confirmed ->
+                                        vm.submitDisputeEvidence(disp, cat, title, body, ref, confirmed)
+                                    },
+                                    onRequestAdjournment = { disp, reason ->
+                                        vm.requestDisputeAdjournment(disp, reason)
+                                    },
+                                    onEscalateStage = { disp, note ->
+                                        vm.escalateDisputeStage(disp, note)
+                                    },
+                                    onAcceptOffer = { disp, pay ->
+                                        vm.acceptDisputeOffer(disp, pay)
+                                    },
+                                    onWithdrawDispute = { disp, reason ->
+                                        vm.withdrawDispute(disp, reason)
+                                    },
+                                    onOpenGrievanceCenter = { subScreen = ActiveSubScreen.GrievanceCenter },
+                                    onNotify = { vm.showMessage(it) },
+                                    onBack = { subScreen = ActiveSubScreen.Payments }
                                 )
                             }
 
@@ -1255,6 +1315,11 @@ private fun AuthenticatedHireAdvocateShell(
                                         when (NotificationCategory.fromWire(notif.category)) {
                                             NotificationCategory.PAYMENT -> {
                                                 subScreen = ActiveSubScreen.Payments
+                                            }
+                                            NotificationCategory.DISPUTE -> {
+                                                subScreen = ActiveSubScreen.DisputeCenter(
+                                                    initialPaymentId = notif.paymentId
+                                                )
                                             }
                                             NotificationCategory.CHAT -> {
                                                 if (matchedEnq != null) {

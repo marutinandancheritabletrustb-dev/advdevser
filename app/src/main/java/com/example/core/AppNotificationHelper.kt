@@ -63,7 +63,11 @@ object AppNotificationHelper {
         ensureChannels(context)
 
         val category = NotificationCategory.fromWire(item.category)
-        val channelId = if (category == NotificationCategory.PAYMENT || category == NotificationCategory.GRIEVANCE) {
+        val channelId = if (
+            category == NotificationCategory.PAYMENT ||
+            category == NotificationCategory.DISPUTE ||
+            category == NotificationCategory.GRIEVANCE
+        ) {
             CHANNEL_PAYMENTS
         } else {
             CHANNEL_UPDATES
