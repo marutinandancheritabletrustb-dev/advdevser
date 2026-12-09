@@ -130,6 +130,8 @@ import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.ErrorCrimsonBg
+import com.example.ui.theme.EscrowEmerald
+import com.example.ui.theme.EscrowEmeraldBg
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldContainer
 import com.example.ui.theme.NavyDark
@@ -1635,6 +1637,7 @@ fun ClientWorkHubScreen(
 ) {
     var selectedTab by remember { mutableStateOf("ALL") }
     var ratingTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
+    var closeWorkTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
     val tabs = listOf("ALL" to "All", "PENDING" to "Pending", "ACTIVE" to "Active", "COMPLETED" to "Completed", "CLOSED" to "Closed")
 
     Column(
@@ -1738,23 +1741,34 @@ fun ClientWorkHubScreen(
                                             }
                                         }
                                         Spacer(modifier = Modifier.width(6.dp))
+                                        val (pillBg, pillFg) = when {
+                                            st == EnquiryStatus.COMPLETED -> VerifiedGreenBg to VerifiedGreen
+                                            st == EnquiryStatus.CLOSED -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                            st == EnquiryStatus.CONFIRMED || st == EnquiryStatus.IN_PROGRESS -> EscrowEmeraldBg to EscrowEmerald
+                                            else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                        }
                                         Surface(
-                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            color = pillBg,
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
                                                 text = st.label,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                color = pillFg,
+                                                fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "${enq.district}, ${enq.state}${if (enq.blockedByUids.isNotEmpty()) " • Chat Frozen (Blocked)" else ""}",
+                                        text = "${enq.district}, ${enq.state}" + when {
+                                            st.terminal() -> " • Read-Only Archived"
+                                            enq.blockedByUids.isNotEmpty() -> " • Chat Frozen (Blocked)"
+                                            else -> ""
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (enq.blockedByUids.isNotEmpty()) ErrorCrimson else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (enq.blockedByUids.isNotEmpty() && !st.terminal()) ErrorCrimson else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (!enq.advocateResponse.isNullOrBlank()) {
                                         Spacer(modifier = Modifier.height(8.dp))
@@ -1810,7 +1824,7 @@ fun ClientWorkHubScreen(
                                         ) {
                                             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Chat")
+                                            Text(if (st.terminal()) "Chat Archive" else "Chat", maxLines = 1)
                                         }
                                         if (st == EnquiryStatus.COMPLETED || st == EnquiryStatus.CLOSED) {
                                             Button(
@@ -1833,14 +1847,25 @@ fun ClientWorkHubScreen(
                                                 onClick = { onClientAdvanceStatus(enq.id, EnquiryStatus.CONFIRMED) },
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Confirm")
+                                                Text("Confirm", maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { closeWorkTarget = enq },
+                                                modifier = Modifier.testTag("client_close_work_btn_${enq.id}")
+                                            ) {
+                                                Text("Close", maxLines = 1)
                                             }
                                         } else if (!st.terminal()) {
                                             OutlinedButton(
-                                                onClick = { onClientAdvanceStatus(enq.id, EnquiryStatus.CLOSED) },
-                                                modifier = Modifier.weight(1f)
+                                                onClick = { closeWorkTarget = enq },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("client_close_work_btn_${enq.id}")
                                             ) {
-                                                Text("Close")
+                                                Text(
+                                                    if (st == EnquiryStatus.CONFIRMED || st == EnquiryStatus.IN_PROGRESS) "Finish / Close" else "Close Work",
+                                                    maxLines = 1
+                                                )
                                             }
                                         }
                                     }
@@ -1851,6 +1876,75 @@ fun ClientWorkHubScreen(
                 }
             }
         }
+    }
+
+    closeWorkTarget?.let { enq ->
+        val enqSt = EnquiryStatus.fromWire(enq.status)
+        val allowComplete = enqSt == EnquiryStatus.CONFIRMED || enqSt == EnquiryStatus.IN_PROGRESS || enqSt == EnquiryStatus.DISCUSSION
+        AlertDialog(
+            onDismissRequest = { closeWorkTarget = null },
+            title = { Text("Finalize or Close Work?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Finalize \"${enq.subject}\" with ${enq.advocateName}.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "After completion/closure:\n• Chat becomes Read-Only Archive (new messages disabled)\n• Document upload & deletion are permanently locked\n• Active escrow or disputes must be settled first\n• Both parties receive an email confirmation notice",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (allowComplete) {
+                    Button(
+                        onClick = {
+                            onClientAdvanceStatus(enq.id, EnquiryStatus.COMPLETED)
+                            closeWorkTarget = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
+                        modifier = Modifier.testTag("confirm_complete_work_dialog_btn")
+                    ) {
+                        Text("Mark Completed")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            onClientAdvanceStatus(enq.id, EnquiryStatus.CLOSED)
+                            closeWorkTarget = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson),
+                        modifier = Modifier.testTag("confirm_close_work_dialog_btn")
+                    ) {
+                        Text("Close Matter")
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (allowComplete) {
+                        TextButton(
+                            onClick = {
+                                onClientAdvanceStatus(enq.id, EnquiryStatus.CLOSED)
+                                closeWorkTarget = null
+                            }
+                        ) {
+                            Text("Close Without Completing", color = ErrorCrimson)
+                        }
+                    }
+                    TextButton(onClick = { closeWorkTarget = null }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
     }
 
     ratingTarget?.let { enq ->

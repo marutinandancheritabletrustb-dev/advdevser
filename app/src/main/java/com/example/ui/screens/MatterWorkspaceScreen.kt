@@ -154,6 +154,7 @@ fun MatterWorkspaceScreen(
     onUploadCaseDocument: (title: String, category: DocumentCategory, attachment: EncodedAttachment, notes: String?) -> Unit = { _, _, _, _ -> },
     onDeleteCaseDocument: (docId: String) -> Unit = {},
     onSubmitReview: (rating: Int, comment: String?) -> Unit = { _, _ -> },
+    onClientAdvanceStatus: (EnquiryStatus) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit
 ) {
@@ -167,12 +168,20 @@ fun MatterWorkspaceScreen(
     var revisionTarget by remember { mutableStateOf<EngagementMilestone?>(null) }
     var fundTarget by remember { mutableStateOf<EngagementMilestone?>(null) }
     var showRateDialog by remember { mutableStateOf(false) }
+    var showCloseWorkDialog by remember { mutableStateOf(false) }
 
     val milestones = (milestonesState as? UiState.Success)?.data.orEmpty()
     val caseDocs = (documentsState as? UiState.Success)?.data.orEmpty()
     val totalProposedInr = milestones.sumOf { it.amountInr }.takeIf { it > 0L } ?: (enquiry.feeEstimateInr ?: 0L)
     val agreementStatus = AgreementStatus.fromWire(enquiry.agreementStatus)
     val enquiryStatus = EnquiryStatus.fromWire(enquiry.status)
+    val isMatterClosed = enquiryStatus.terminal()
+    val blockingEscrowPayment = remember(matterPayments) {
+        matterPayments.firstOrNull { pay ->
+            val ps = PaymentStatus.fromWire(pay.status)
+            ps == PaymentStatus.ESCROW_FUNDED || ps == PaymentStatus.DISPUTED || ps == PaymentStatus.REFUND_REQUESTED
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -263,8 +272,72 @@ fun MatterWorkspaceScreen(
                         }
                     }
 
-                    // Post-completion Client Rating & Review Banner
-                    if (isClient && enquiryStatus.terminal()) {
+                    // Post-completion Client Rating & Review Banner OR Client Complete/Close Work Action Strip
+                    if (isMatterClosed) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("workspace_archived_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = GoldBright, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Matter ${enquiryStatus.label} • Read-Only Archive (Chat, Uploads, Deletions & Edits Locked)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFFFDF8),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else if (isClient) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showCloseWorkDialog = true }
+                                .testTag("workspace_client_close_work_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (blockingEscrowPayment != null) {
+                                            "Active escrow (${blockingEscrowPayment.invoiceNumber}) must settle before closing work"
+                                        } else {
+                                            "Work finished? Mark Completed or Close Matter & archive records"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFFFDF8),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "FINISH",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldBright,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (isClient && isMatterClosed) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = GoldAccent.copy(alpha = 0.18f),
@@ -350,6 +423,7 @@ fun MatterWorkspaceScreen(
                     matterPayments = matterPayments,
                     isAdvocate = isAdvocate,
                     isClient = isClient,
+                    isMatterClosed = isMatterClosed,
                     onAddMilestone = { showAddMilestoneDialog = true },
                     onDeleteMilestone = onDeleteMilestone,
                     onStartWork = { ms ->
@@ -372,6 +446,7 @@ fun MatterWorkspaceScreen(
                     documentsState = documentsState,
                     currentUserId = currentUserId,
                     isAdmin = isAdmin,
+                    isMatterClosed = isMatterClosed,
                     onUploadDocument = onUploadCaseDocument,
                     onDeleteDocument = onDeleteCaseDocument,
                     onShowMessage = onShowMessage
@@ -418,6 +493,86 @@ fun MatterWorkspaceScreen(
                 onSubmitReview(rating, comment)
             },
             onDismiss = { showRateDialog = false }
+        )
+    }
+
+    if (showCloseWorkDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloseWorkDialog = false },
+            title = { Text("Finalize & Archive Work", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (blockingEscrowPayment != null) {
+                        Surface(
+                            color = ErrorCrimsonBg,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Escrow Payment ${blockingEscrowPayment.invoiceNumber} is still ${PaymentStatus.fromWire(blockingEscrowPayment.status).label}. Please release escrow or resolve the dispute in the Escrow Hub before finalizing this work.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ErrorCrimson,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Choose how to finalize \"${enquiry.subject}\":",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Once marked Completed or Closed:\n• Confidential chat becomes Read-Only Archived\n• Case document upload & deletion are permanently disabled\n• New milestones, invoices, and agreement edits are locked\n• Both parties receive a transactional email confirmation",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (blockingEscrowPayment == null) {
+                    Button(
+                        onClick = {
+                            showCloseWorkDialog = false
+                            onClientAdvanceStatus(EnquiryStatus.COMPLETED)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
+                        modifier = Modifier.testTag("workspace_confirm_complete_work_button")
+                    ) {
+                        Text("Mark Completed")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            showCloseWorkDialog = false
+                            onOpenPaymentsHub()
+                        }
+                    ) {
+                        Text("Open Escrow Hub")
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (blockingEscrowPayment == null) {
+                        TextButton(
+                            onClick = {
+                                showCloseWorkDialog = false
+                                onClientAdvanceStatus(EnquiryStatus.CLOSED)
+                            },
+                            modifier = Modifier.testTag("workspace_confirm_close_matter_button")
+                        ) {
+                            Text("Close Matter", color = ErrorCrimson)
+                        }
+                    }
+                    TextButton(onClick = { showCloseWorkDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
         )
     }
 
@@ -478,6 +633,7 @@ private fun MilestonesTabContent(
     matterPayments: List<PaymentRecord>,
     isAdvocate: Boolean,
     isClient: Boolean,
+    isMatterClosed: Boolean,
     onAddMilestone: () -> Unit,
     onDeleteMilestone: (String) -> Unit,
     onStartWork: (EngagementMilestone) -> Unit,
@@ -491,7 +647,28 @@ private fun MilestonesTabContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (isAdvocate) {
+        if (isMatterClosed) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Milestones are locked in Read-Only Archive mode because this engagement is finalized.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else if (isAdvocate) {
             item {
                 Button(
                     onClick = onAddMilestone,
@@ -555,6 +732,7 @@ private fun MilestonesTabContent(
                             linkedPayment = linkedPayment,
                             isAdvocate = isAdvocate,
                             isClient = isClient,
+                            isMatterClosed = isMatterClosed,
                             onDelete = { onDeleteMilestone(ms.id) },
                             onStartWork = { onStartWork(ms) },
                             onSubmitDeliverable = { onOpenDeliverableModal(ms) },
@@ -575,6 +753,7 @@ private fun MilestoneTimelineCard(
     linkedPayment: PaymentRecord?,
     isAdvocate: Boolean,
     isClient: Boolean,
+    isMatterClosed: Boolean,
     onDelete: () -> Unit,
     onStartWork: () -> Unit,
     onSubmitDeliverable: () -> Unit,
@@ -710,8 +889,8 @@ private fun MilestoneTimelineCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
 
-            // Role-Aware Freelancing Action Buttons
-            if (isAdvocate) {
+            // Role-Aware Freelancing Action Buttons (disabled once matter is completed/closed)
+            if (!isMatterClosed && isAdvocate) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -763,7 +942,7 @@ private fun MilestoneTimelineCard(
                         else -> Unit
                     }
                 }
-            } else if (isClient) {
+            } else if (!isMatterClosed && isClient) {
                 when (status) {
                     MilestoneStatus.PROPOSED -> {
                         Button(
@@ -950,8 +1129,8 @@ private fun DigitalAgreementTabContent(
             }
         }
 
-        // Advocate Chamber Logo Branding Controls (Visible to Advocate)
-        if (isAdvocate) {
+        // Advocate Chamber Logo Branding Controls (Visible to Advocate only while matter is open)
+        if (isAdvocate && !isClosed) {
             item {
                 Card(
                     shape = RoundedCornerShape(14.dp),

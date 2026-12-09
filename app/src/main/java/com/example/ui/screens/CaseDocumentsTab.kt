@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -85,6 +86,7 @@ fun CaseDocumentsTabContent(
     documentsState: UiState<List<CaseDocument>>,
     currentUserId: String,
     isAdmin: Boolean,
+    isMatterClosed: Boolean = false,
     onUploadDocument: (title: String, category: DocumentCategory, attachment: EncodedAttachment, notes: String?) -> Unit,
     onDeleteDocument: (docId: String) -> Unit,
     onShowMessage: (String) -> Unit
@@ -126,84 +128,128 @@ fun CaseDocumentsTabContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Upload Case Document Action Card (Optional PDFs, Images, Word/Other)
+        // Upload Case Document Action Card OR Read-Only Archive Banner when work is completed/closed
         item {
-            Card(
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            if (isMatterClosed && !isAdmin) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("case_vault_archived_banner")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.UploadFile,
-                            contentDescription = null,
-                            tint = GoldAccent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Case Vault Archived",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Case Document Vault (Optional)",
+                                text = "Case Document Vault Archived (Read-Only)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Upload pleadings, court orders, evidence photos, or PDFs (up to 480 KB each). Shared securely with case participants only.",
+                                text = "Work is finalized. Uploading new files and deleting existing records are disabled to preserve evidentiary integrity. You can open and view all saved documents anytime.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-
-                    if (isEncoding) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Processing document...", style = MaterialTheme.typography.labelMedium)
+                }
+            } else {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.UploadFile,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Case Document Vault (Optional)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Upload pleadings, court orders, evidence photos, or PDFs (up to 480 KB each). Shared securely with case participants only.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { documentPicker.launch(arrayOf("application/pdf")) },
-                                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("case_doc_upload_pdf_button")
+
+                        if (isEncoding) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("PDF", maxLines = 1)
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Processing document...", style = MaterialTheme.typography.labelMedium)
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("case_doc_upload_image_button")
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Image", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { documentPicker.launch(arrayOf("*/*")) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("case_doc_upload_other_button")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Other", maxLines = 1)
+                                Button(
+                                    onClick = { documentPicker.launch(arrayOf("application/pdf")) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("case_doc_upload_pdf_button")
+                                ) {
+                                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("PDF", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("case_doc_upload_image_button")
+                                ) {
+                                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Image", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { documentPicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("case_doc_upload_other_button")
+                                ) {
+                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Other", maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -268,7 +314,7 @@ fun CaseDocumentsTabContent(
                         val thumb = remember(doc.fileData, doc.fileType) {
                             if (doc.fileType == "IMAGE") DocumentAttachmentHelper.decodeBase64ToBitmap(doc.fileData) else null
                         }
-                        val canDelete = doc.uploaderId == currentUserId || isAdmin
+                        val canDelete = (!isMatterClosed && doc.uploaderId == currentUserId) || isAdmin
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()

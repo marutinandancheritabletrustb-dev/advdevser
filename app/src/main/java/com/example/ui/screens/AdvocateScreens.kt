@@ -368,19 +368,32 @@ fun AdvocateDashboardScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Milestones, Case Docs & Escrow Workspace")
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Chat")
+                                        Text(if (st.terminal()) "Chat Archive" else "Chat")
                                     }
                                     if (!st.terminal()) {
                                         OutlinedButton(onClick = { respondTarget = enq }, modifier = Modifier.weight(1f)) {
                                             Text("Respond / Stage")
                                         }
-                                    }
-                                    OutlinedButton(onClick = { invoiceTarget = enq }) {
-                                        Icon(Icons.Filled.ReceiptLong, contentDescription = "Create Invoice", modifier = Modifier.size(16.dp))
+                                        OutlinedButton(onClick = { invoiceTarget = enq }) {
+                                            Icon(Icons.Filled.ReceiptLong, contentDescription = "Create Invoice", modifier = Modifier.size(16.dp))
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Read-Only Archive",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

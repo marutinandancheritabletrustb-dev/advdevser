@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
@@ -101,6 +102,11 @@ import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.DisputeEntry
 import com.example.data.DisputeStage
+import com.example.data.EmailDeliveryMode
+import com.example.data.EmailDeliveryStatus
+import com.example.data.EmailEventType
+import com.example.data.EmailOutboxRecord
+import com.example.data.EmailSettings
 import com.example.data.EnquiryStatus
 import com.example.data.EscrowDispute
 import com.example.data.GrievanceTrack
@@ -146,6 +152,7 @@ private enum class AdminSection(val label: String, val icon: ImageVector) {
     PAYMENTS("Payments & Security", Icons.Filled.Payments),
     DISPUTES("Disputes", Icons.Filled.Gavel),
     PAYOUTS("Payouts", Icons.Filled.AccountBalance),
+    EMAIL("Email", Icons.Filled.Email),
     COMPLAINTS("Complaints", Icons.Filled.Report),
     AUDIT_LOGS("Audit Logs", Icons.Filled.History),
     DB_RESET("DB Reset", Icons.Filled.CleaningServices),
@@ -234,6 +241,13 @@ fun SuperAdminConsoleScreen(
     onSelectDispute: (String?) -> Unit = {},
     onAdminIssueDisputeDetermination: (EscrowDispute, PaymentRecord?, Long, String, Boolean) -> Unit = { _, _, _, _, _ -> },
     onAdminToggleDisputeChargebackHold: (EscrowDispute, Boolean, String) -> Unit = { _, _, _ -> },
+    // Super Admin Email Management callbacks
+    emailSettings: EmailSettings = EmailSettings(),
+    emailOutboxState: UiState<List<EmailOutboxRecord>> = UiState.Success(emptyList()),
+    onSaveEmailSettings: (EmailSettings) -> Unit = {},
+    onSendTestEmail: (toEmail: String, recipientName: String, eventType: EmailEventType) -> Unit = { _, _, _ -> },
+    onUpdateEmailRecord: (EmailOutboxRecord, EmailDeliveryStatus, String?, EmailDeliveryMode?, String?) -> Unit = { _, _, _, _, _ -> },
+    onDeleteEmailRecord: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
@@ -411,6 +425,7 @@ fun SuperAdminConsoleScreen(
             val complaintsList = (complaintsState as? UiState.Success)?.data.orEmpty()
             val auditLogsList = (auditLogsState as? UiState.Success)?.data.orEmpty()
             val disputesList = (disputesState as? UiState.Success)?.data.orEmpty()
+            val emailOutboxList = (emailOutboxState as? UiState.Success)?.data.orEmpty()
 
             when (selectedSection) {
                 AdminSection.OVERVIEW -> AdminOverviewTab(
@@ -520,6 +535,18 @@ fun SuperAdminConsoleScreen(
                     paymentsState = paymentsState,
                     onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
                     onAdminFastForwardClearing = onAdminFastForwardClearing
+                )
+
+                AdminSection.EMAIL -> AdminEmailTab(
+                    adminEmail = adminEmail,
+                    emailSettings = emailSettings,
+                    outbox = emailOutboxList,
+                    users = usersList,
+                    onSaveSettings = onSaveEmailSettings,
+                    onSendTestEmail = onSendTestEmail,
+                    onUpdateRecord = onUpdateEmailRecord,
+                    onDeleteRecord = onDeleteEmailRecord,
+                    onShowMessage = onShowMessage
                 )
 
                 AdminSection.COMPLAINTS -> AdminComplaintsTab(

@@ -540,10 +540,15 @@ service cloud.firestore {
       }
     }
 
+    function enquiryIsOpen(enquiryId) {
+      return !(get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.status in ['COMPLETED', 'CLOSED']);
+    }
+
     function canUpdateEnquiry(d, old, changed) {
       return (
-        // Participant block/unblock toggle on thread (fast path)
+        // Participant block/unblock toggle on thread (only while matter is open)
         (request.auth.uid in old.participantUids &&
+         !(old.status in ['COMPLETED', 'CLOSED']) &&
          changed.hasOnly(['blockedByUids', 'updatedAt'])) ||
         (!(old.status in ['COMPLETED', 'CLOSED']) && (
           // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
@@ -592,7 +597,7 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(enquiryId);
 
-      // 3A. Freelancing Milestones & Deliverables Subcollection
+      // 3A. Freelancing Milestones & Deliverables Subcollection (Locked after work completion)
       match /milestones/{milestoneId} {
         allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(milestoneId) && (request.auth.uid in existing().participantUids || isAdmin());
         allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
@@ -609,6 +614,7 @@ service cloud.firestore {
                          exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
                          (
                            (request.auth.uid == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.advocateId &&
+                            enquiryIsOpen(enquiryId) &&
                             incoming().advocateId == request.auth.uid &&
                             incoming().clientId == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.clientId &&
                             incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids) ||
@@ -627,48 +633,50 @@ service cloud.firestore {
                          (
                            (isAdmin() &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliverableNote', 'revisionFeedback', 'paymentId', 'updatedAt'])) ||
-                           // Advocate edits PROPOSED milestone before escrow funding
-                           (request.auth.uid == existing().advocateId &&
-                            existing().status == 'PROPOSED' &&
-                            incoming().status == 'PROPOSED' &&
-                            incoming().revisionsUsed == existing().revisionsUsed &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'scopeDescription', 'amountInr', 'dueLabel', 'maxRevisions', 'paymentId', 'updatedAt'])) ||
-                           // Advocate starts work, submits deliverables, or marks refunded (cannot self-approve or alter funded amount)
-                           (request.auth.uid == existing().advocateId &&
-                            existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'REVISION_REQUESTED', 'DELIVERED', 'DISPUTED'] &&
-                            incoming().amountInr == existing().amountInr &&
-                            incoming().revisionsUsed == existing().revisionsUsed &&
-                            incoming().status in ['IN_PROGRESS', 'DELIVERED', 'REFUNDED'] &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliverableNote', 'deliverableFileName', 'updatedAt'])) ||
-                           // Client funds proposed milestone into escrow (amount locked)
-                           (request.auth.uid == existing().clientId &&
-                            existing().status == 'PROPOSED' &&
-                            incoming().status == 'ESCROW_FUNDED' &&
-                            incoming().amountInr == existing().amountInr &&
-                            incoming().revisionsUsed == existing().revisionsUsed &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentId', 'updatedAt'])) ||
-                           // Client approves deliverable, requests bounded revision, or opens dispute
-                           (request.auth.uid == existing().clientId &&
-                            existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'DELIVERED', 'REVISION_REQUESTED'] &&
-                            incoming().amountInr == existing().amountInr &&
-                            (
-                              (incoming().status == 'REVISION_REQUESTED' &&
-                               existing().status == 'DELIVERED' &&
-                               incoming().revisionsUsed == existing().revisionsUsed + 1 &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionsUsed', 'revisionFeedback', 'updatedAt'])) ||
-                              (incoming().status in ['APPROVED', 'DISPUTED'] &&
-                               incoming().revisionsUsed == existing().revisionsUsed &&
-                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionFeedback', 'updatedAt']))
-                            ))
+                           (enquiryIsOpen(enquiryId) && (
+                             // Advocate edits PROPOSED milestone before escrow funding
+                             (request.auth.uid == existing().advocateId &&
+                              existing().status == 'PROPOSED' &&
+                              incoming().status == 'PROPOSED' &&
+                              incoming().revisionsUsed == existing().revisionsUsed &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'scopeDescription', 'amountInr', 'dueLabel', 'maxRevisions', 'paymentId', 'updatedAt'])) ||
+                             // Advocate starts work, submits deliverables, or marks refunded (cannot self-approve or alter funded amount)
+                             (request.auth.uid == existing().advocateId &&
+                              existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'REVISION_REQUESTED', 'DELIVERED', 'DISPUTED'] &&
+                              incoming().amountInr == existing().amountInr &&
+                              incoming().revisionsUsed == existing().revisionsUsed &&
+                              incoming().status in ['IN_PROGRESS', 'DELIVERED', 'REFUNDED'] &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliverableNote', 'deliverableFileName', 'updatedAt'])) ||
+                             // Client funds proposed milestone into escrow (amount locked)
+                             (request.auth.uid == existing().clientId &&
+                              existing().status == 'PROPOSED' &&
+                              incoming().status == 'ESCROW_FUNDED' &&
+                              incoming().amountInr == existing().amountInr &&
+                              incoming().revisionsUsed == existing().revisionsUsed &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentId', 'updatedAt'])) ||
+                             // Client approves deliverable, requests bounded revision, or opens dispute
+                             (request.auth.uid == existing().clientId &&
+                              existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'DELIVERED', 'REVISION_REQUESTED'] &&
+                              incoming().amountInr == existing().amountInr &&
+                              (
+                                (incoming().status == 'REVISION_REQUESTED' &&
+                                 existing().status == 'DELIVERED' &&
+                                 incoming().revisionsUsed == existing().revisionsUsed + 1 &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionsUsed', 'revisionFeedback', 'updatedAt'])) ||
+                                (incoming().status in ['APPROVED', 'DISPUTED'] &&
+                                 incoming().revisionsUsed == existing().revisionsUsed &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionFeedback', 'updatedAt']))
+                              ))
+                           ))
                          );
 
         allow delete: if isSignedIn() && isValidId(enquiryId) && isValidId(milestoneId) && (
           isAdmin() ||
-          (request.auth.uid == existing().advocateId && existing().status == 'PROPOSED')
+          (request.auth.uid == existing().advocateId && existing().status == 'PROPOSED' && enquiryIsOpen(enquiryId))
         );
       }
 
-      // 3B. Confidential 1-to-1 Messaging Subcollection (Privileged BSA s.132: participant-only read, no default Admin access)
+      // 3B. Confidential 1-to-1 Messaging Subcollection (Privileged BSA s.132 + Read-Only after work completion)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(messageId) && request.auth.uid in existing().participantUids;
         allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
@@ -682,6 +690,7 @@ service cloud.firestore {
                          incoming().keys().hasAll(['enquiryId', 'senderId', 'senderName', 'senderRole', 'body', 'attachmentType', 'readByRecipient', 'participantUids', 'createdAt']) &&
                          incoming().keys().hasOnly(['enquiryId', 'senderId', 'senderName', 'senderRole', 'senderPhotoUrl', 'body', 'attachmentName', 'attachmentType', 'attachmentMimeType', 'attachmentData', 'attachmentSizeBytes', 'readByRecipient', 'participantUids', 'createdAt']) &&
                          exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
+                         enquiryIsOpen(enquiryId) &&
                          request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
                          incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
                          get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.get('blockedByUids', []).size() == 0;
@@ -701,7 +710,7 @@ service cloud.firestore {
         allow delete: if isAdmin() && isValidId(enquiryId) && isValidId(messageId);
       }
 
-      // 3C. Case Documents Vault Subcollection (Privileged BSA s.132: participant-only read, no default Admin access)
+      // 3C. Case Documents Vault Subcollection (Privileged BSA s.132 + Upload/Delete disabled after work completion)
       match /documents/{docId} {
         allow get: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && request.auth.uid in existing().participantUids;
         allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
@@ -716,7 +725,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['enquiryId', 'uploaderId', 'uploaderName', 'uploaderRole', 'uploaderPhotoUrl', 'title', 'category', 'fileName', 'mimeType', 'fileType', 'sizeBytes', 'fileData', 'notes', 'participantUids', 'createdAt']) &&
                          exists(/databases/$(database)/documents/enquiries/$(enquiryId)) &&
                          (
-                           (request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
+                           (enquiryIsOpen(enquiryId) &&
+                            request.auth.uid in get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids &&
                             incoming().participantUids == get(/databases/$(database)/documents/enquiries/$(enquiryId)).data.participantUids) ||
                            isAdmin()
                          );
@@ -724,7 +734,7 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isSignedIn() && isValidId(enquiryId) && isValidId(docId) && (
-          existing().uploaderId == request.auth.uid || isAdmin()
+          (existing().uploaderId == request.auth.uid && enquiryIsOpen(enquiryId)) || isAdmin()
         );
       }
     }
@@ -833,20 +843,27 @@ service cloud.firestore {
       let keys = d.keys();
       return keys.hasAll(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'participantUids', 'createdAt', 'updatedAt']) &&
              keys.hasOnly(['enquiryId', 'clientId', 'clientName', 'advocateId', 'advocateName', 'invoiceNumber', 'amountInr', 'description', 'status', 'milestoneId', 'milestoneTitle', 'direction', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'escrowFundedAt', 'releasedAt', 'refundedAt', 'paymentReference', 'issueNote', 'adminResolutionNote', 'clearingReleasedEarly', 'participantUids', 'createdAt', 'updatedAt']) &&
+             isStr(d.enquiryId, 1, 128) &&
+             isStr(d.clientId, 1, 128) &&
+             isStr(d.advocateId, 1, 128) &&
+             isStr(d.invoiceNumber, 3, 60) &&
              d.clientId in d.participantUids &&
              d.advocateId in d.participantUids &&
+             isValidTimestamp(d.createdAt) &&
+             isValidPaymentUpdateCore(d) &&
              (
-               (d.get('refundedAmountInr', 0) == 0 && (
-                 (request.auth.uid == d.advocateId && d.status == 'PENDING') ||
-                 (request.auth.uid == d.clientId &&
-                  d.status == 'ESCROW_FUNDED' &&
-                  d.get('milestoneId', null) != null &&
-                  d.get('baseAmountInr', null) != null &&
-                  get(/databases/$(database)/documents/enquiries/$(d.enquiryId)/milestones/$(d.milestoneId)).data.amountInr == d.baseAmountInr)
-               ) && exists(/databases/$(database)/documents/enquiries/$(d.enquiryId))) ||
+               (d.get('refundedAmountInr', 0) == 0 &&
+                exists(/databases/$(database)/documents/enquiries/$(d.enquiryId)) &&
+                enquiryIsOpen(d.enquiryId) && (
+                  (request.auth.uid == d.advocateId && d.status == 'PENDING') ||
+                  (request.auth.uid == d.clientId &&
+                   d.status == 'ESCROW_FUNDED' &&
+                   d.get('milestoneId', null) != null &&
+                   d.get('baseAmountInr', null) != null &&
+                   get(/databases/$(database)/documents/enquiries/$(d.enquiryId)/milestones/$(d.milestoneId)).data.amountInr == d.baseAmountInr)
+                )) ||
                isAdmin()
-             ) &&
-             isValidPaymentRecord(d);
+             );
     }
 
     function allowPaymentUpdate() {
@@ -1296,6 +1313,74 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin() && isValidId(disputeId) && isValidId(entryId);
       }
+    }
+
+    // 14. Super Admin Email Management Policy (/email_settings/{docId})
+    function isValidEmailSettings(d) {
+      return d.masterEmailEnabled is bool &&
+             d.sandboxHoldMode is bool &&
+             isStr(d.senderName, 2, 120) &&
+             isStr(d.senderEmail, 5, 150) &&
+             isStr(d.replyToEmail, 5, 150) &&
+             isStr(d.smtpProviderLabel, 2, 140) &&
+             isStr(d.footerLegalText, 10, 800) &&
+             d.enabledEvents is list && d.enabledEvents.size() <= 25 &&
+             isStr(d.updatedBy, 1, 150) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /email_settings/{docId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(docId) && isValidEmailSettings(incoming());
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // 15. Transactional Email Outbox & Audit Queue (/mail/{mailId} — Firebase Trigger Email Compatible)
+    function isValidMailDoc(d) {
+      return d.to is list && d.to.size() <= 3 &&
+             isOptStr(d, 'replyTo', 150) &&
+             d.message is map &&
+             isStr(d.message.subject, 2, 200) &&
+             isStr(d.message.text, 2, 4000) &&
+             isStr(d.message.html, 2, 16000) &&
+             isStr(d.eventType, 2, 60) &&
+             isStr(d.recipientUid, 1, 128) &&
+             isStr(d.recipientName, 1, 120) &&
+             d.recipientRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             isOptStr(d, 'recipientEmail', 150) &&
+             isStr(d.subjectPreview, 2, 200) &&
+             isOptStr(d, 'summaryPreview', 400) &&
+             d.status in ['SANDBOX_QUEUED', 'QUEUED', 'PENDING_RELAY', 'SENT', 'DISPATCHED_VIA_CLIENT', 'FAILED', 'PAUSED'] &&
+             d.deliveryMode in ['SANDBOX_OUTBOX', 'TRIGGER_EMAIL_LIVE', 'ADMIN_MANUAL_CLIENT'] &&
+             isOptStr(d, 'referenceId', 128) &&
+             isStr(d.triggeredByUid, 1, 128) &&
+             d.sandboxMode is bool &&
+             isOptStr(d, 'errorMessage', 500) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /mail/{mailId} {
+      allow get: if isSignedIn() && isValidId(mailId) && (isAdmin() || (resource != null && resource.data.recipientUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.recipientUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(mailId) &&
+                       isValidMailDoc(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (
+                           incoming().triggeredByUid == request.auth.uid &&
+                           incoming().status in ['SANDBOX_QUEUED', 'QUEUED', 'PENDING_RELAY']
+                         )
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidId(mailId) &&
+                       isValidMailDoc(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(mailId);
     }
   }
 }

@@ -531,6 +531,8 @@ private fun AuthenticatedHireAdvocateShell(
     val backupBusy by vm.backupBusy.collectAsStateWithLifecycle()
     val lastBackupExportJson by vm.lastBackupExportJson.collectAsStateWithLifecycle()
     val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
+    val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
+    val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
         if (isAdmin && adminModeActive && backupSchedule.enabled) {
@@ -812,6 +814,14 @@ private fun AuthenticatedHireAdvocateShell(
                         onAdminToggleDisputeChargebackHold = { disp, hold, note ->
                             vm.adminToggleDisputeChargebackHold(disp, hold, note)
                         },
+                        emailSettings = emailSettings,
+                        emailOutboxState = adminEmailOutboxState,
+                        onSaveEmailSettings = { vm.adminSaveEmailSettings(it) },
+                        onSendTestEmail = { to, name, ev -> vm.adminSendTestEmail(to, name, ev) },
+                        onUpdateEmailRecord = { rec, st, email, mode, err ->
+                            vm.adminUpdateEmailRecord(rec, st, email, mode, err)
+                        },
+                        onDeleteEmailRecord = { vm.adminDeleteEmailRecord(it) },
                         onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
@@ -1095,6 +1105,9 @@ private fun AuthenticatedHireAdvocateShell(
                                         },
                                         onSubmitReview = { rating, comment ->
                                             vm.submitAdvocateReview(liveEnquiry, rating, comment)
+                                        },
+                                        onClientAdvanceStatus = { nextStatus ->
+                                            vm.clientAdvanceEnquiry(liveEnquiry.id, nextStatus)
                                         },
                                         onShowMessage = { vm.showMessage(it) },
                                         onRequirePaymentPin = requestPaymentPin

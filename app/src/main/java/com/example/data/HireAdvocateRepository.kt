@@ -5,6 +5,7 @@ import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.BackupEngine
 import com.example.core.DisputeEngine
+import com.example.core.EmailNotificationEngine
 import com.example.core.EncodedAttachment
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.GatewayCaptureRequest
@@ -963,6 +964,41 @@ class HireAdvocateRepository(
                         enquiryId = enquiryId
                     )
                 }
+                if (newStatus.terminal()) {
+                    val enqSubject = snap.getString("subject").orEmpty().ifBlank { "Legal Matter" }
+                    val enqClientName = snap.getString("clientName").orEmpty().ifBlank { "Client" }
+                    if (enqClientId.isNotBlank()) {
+                        queueTransactionalEmail(
+                            eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                            recipientUid = enqClientId,
+                            recipientName = enqClientName,
+                            recipientRole = "CLIENT",
+                            headline = "Matter Marked ${newStatus.label}: $enqSubject",
+                            introLine = "$enqAdvName marked your legal matter as ${newStatus.label}. Chat messaging and case document uploads/deletions are now locked in read-only archival mode.",
+                            details = listOf(
+                                "Matter" to enqSubject,
+                                "Advocate" to enqAdvName,
+                                "Final Status" to newStatus.label,
+                                "Archive Policy" to "Read-only archive (chat & document edits disabled)"
+                            ),
+                            referenceId = enquiryId
+                        )
+                    }
+                    queueTransactionalEmail(
+                        eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                        recipientUid = requireUserId(),
+                        recipientName = enqAdvName,
+                        recipientRole = "ADVOCATE",
+                        headline = "Matter Archived (${newStatus.label}): $enqSubject",
+                        introLine = "You marked '$enqSubject' as ${newStatus.label}. All records, receipts, and past messages remain viewable in read-only archive mode.",
+                        details = listOf(
+                            "Matter" to enqSubject,
+                            "Client" to enqClientName,
+                            "Final Status" to newStatus.label
+                        ),
+                        referenceId = enquiryId
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1008,6 +1044,40 @@ class HireAdvocateRepository(
                         senderNameOverride = enqClientName,
                         enquiryId = enquiryId
                     )
+                }
+                if (newStatus.terminal()) {
+                    val enqAdvName = snap.getString("advocateName").orEmpty().ifBlank { "Advocate" }
+                    queueTransactionalEmail(
+                        eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                        recipientUid = requireUserId(),
+                        recipientName = enqClientName,
+                        recipientRole = "CLIENT",
+                        headline = "Work ${newStatus.label}: $enqSubject",
+                        introLine = "You have marked this legal engagement as ${newStatus.label}. Chat, new file uploads, document deletion, and milestone edits are now safely locked in read-only archive mode.",
+                        details = listOf(
+                            "Matter" to enqSubject,
+                            "Advocate" to enqAdvName,
+                            "Final Status" to newStatus.label,
+                            "Vault & Chat Access" to "Read-Only Archive (View & Print Receipts Enabled)"
+                        ),
+                        referenceId = enquiryId
+                    )
+                    if (enqAdvId.isNotBlank()) {
+                        queueTransactionalEmail(
+                            eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                            recipientUid = enqAdvId,
+                            recipientName = enqAdvName,
+                            recipientRole = "ADVOCATE",
+                            headline = "Client Marked Work ${newStatus.label}: $enqSubject",
+                            introLine = "$enqClientName finalized and closed '$enqSubject' as ${newStatus.label}. Messaging and document vault are now read-only archived.",
+                            details = listOf(
+                                "Matter" to enqSubject,
+                                "Client" to enqClientName,
+                                "Final Status" to newStatus.label
+                            ),
+                            referenceId = enquiryId
+                        )
+                    }
                 }
             }
             Result.success(Unit)
@@ -1078,6 +1148,9 @@ class HireAdvocateRepository(
         val path = "enquiries/${enquiry.id}/messages/$msgId"
         return try {
             val uid = requireUserId()
+            if (EnquiryStatus.fromWire(enquiry.status).terminal() && senderRole != "ADMIN") {
+                return Result.failure(IllegalStateException("Work is ${EnquiryStatus.fromWire(enquiry.status).label}. Messaging is disabled on archived matters."))
+            }
             if (enquiry.blockedByUids.isNotEmpty() && senderRole != "ADMIN") {
                 return Result.failure(IllegalStateException("Messaging is blocked on this conversation."))
             }
@@ -1182,6 +1255,9 @@ class HireAdvocateRepository(
         val path = "enquiries/${enquiry.id}/documents/$docId"
         return try {
             val uid = requireUserId()
+            if (EnquiryStatus.fromWire(enquiry.status).terminal() && uploaderRole != "ADMIN") {
+                return Result.failure(IllegalStateException("Work is ${EnquiryStatus.fromWire(enquiry.status).label}. Uploading new case files is disabled on archived matters."))
+            }
             val safeTitle = title.trim().ifBlank { attachment.fileName.substringBeforeLast('.') }.let {
                 if (it.length >= 2) it else "Case Document"
             }.take(160)
@@ -1245,6 +1321,13 @@ class HireAdvocateRepository(
         val path = "enquiries/$enquiryId/documents/$docId"
         return try {
             requireUserId()
+            if (actorRole != "ADMIN") {
+                val enqSnap = db.collection("enquiries").document(enquiryId).get().await()
+                val enqStatus = EnquiryStatus.fromWire(enqSnap.getString("status"))
+                if (enqStatus.terminal()) {
+                    return Result.failure(IllegalStateException("Work is ${enqStatus.label}. Deleting case documents is disabled on archived matters."))
+                }
+            }
             db.collection("enquiries").document(enquiryId)
                 .collection("documents").document(docId)
                 .delete().await()
@@ -1395,6 +1478,9 @@ class HireAdvocateRepository(
         val path = "enquiries/${enquiry.id}/milestones/$milestoneId"
         return try {
             val uid = requireUserId()
+            if (EnquiryStatus.fromWire(enquiry.status).terminal()) {
+                return Result.failure(IllegalStateException("Cannot add milestones after work is completed or closed."))
+            }
             require(title.trim().length >= 3) { "Milestone title must be at least 3 characters." }
             require(scopeDescription.trim().length >= 5) { "Milestone scope must be at least 5 characters." }
             require(amountInr in 1L..50000000L) { "Milestone fee must be between ₹1 and ₹5,00,00,000." }
@@ -1692,6 +1778,38 @@ class HireAdvocateRepository(
                     enquiryId = enquiry.id
                 )
             }
+            if (nextStatus == AgreementStatus.DUAL_SIGNED) {
+                val shortSeal = SecurityEngine.shortHash(contractHash)
+                queueTransactionalEmail(
+                    eventType = EmailEventType.AGREEMENT_DUAL_SIGNED,
+                    recipientUid = enquiry.clientId,
+                    recipientName = enquiry.clientName,
+                    recipientRole = "CLIENT",
+                    headline = "Engagement Agreement Dual-Signed: ${enquiry.subject}",
+                    introLine = "Both Client and Advocate have digitally executed the Engagement Agreement. The contract is SHA-256 sealed and matter status is Confirmed.",
+                    details = listOf(
+                        "Matter" to enquiry.subject,
+                        "Advocate" to enquiry.advocateName,
+                        "SHA-256 Seal" to shortSeal,
+                        "Revision Allowance" to "${maxRevisions.coerceIn(0, 10)} revision(s)"
+                    ),
+                    referenceId = enquiry.id
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.AGREEMENT_DUAL_SIGNED,
+                    recipientUid = enquiry.advocateId,
+                    recipientName = enquiry.advocateName,
+                    recipientRole = "ADVOCATE",
+                    headline = "Engagement Agreement Dual-Signed: ${enquiry.subject}",
+                    introLine = "Your Digital Engagement Agreement with ${enquiry.clientName} is now dual-signed and cryptographically sealed.",
+                    details = listOf(
+                        "Matter" to enquiry.subject,
+                        "Client" to enquiry.clientName,
+                        "SHA-256 Seal" to shortSeal
+                    ),
+                    referenceId = enquiry.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1716,6 +1834,9 @@ class HireAdvocateRepository(
         val path = "payments/$paymentId"
         return try {
             val uid = requireUserId()
+            if (EnquiryStatus.fromWire(enquiry.status).terminal() && actorRole != "ADMIN") {
+                return Result.failure(IllegalStateException("Cannot issue a new invoice after work is completed or closed."))
+            }
             require(amountInr in 1L..50000000L) { "Fee amount must be between ₹1 and ₹5,00,00,000." }
             require(description.trim().length >= 3) { "Invoice description is required." }
             val gst = SecurityEngine.computeGstBreakdown(amountInr, applyGst18)
@@ -1941,6 +2062,39 @@ class HireAdvocateRepository(
                 enquiryId = enquiry.id,
                 paymentId = paymentId
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = enquiry.clientId,
+                recipientName = enquiry.clientName,
+                recipientRole = "CLIENT",
+                headline = "Escrow Funded Receipt: Rs. ${gst.totalAmountInr} ($invNum)",
+                introLine = "Your milestone escrow deposit has been secured in the Hire Advocate Escrow Vault for '${enquiry.subject}'.",
+                details = listOf(
+                    "Invoice Number" to invNum,
+                    "Milestone" to milestone.title,
+                    "Total Secured" to "Rs. ${gst.totalAmountInr} (Base Rs. ${gst.baseAmountInr} + GST Rs. ${gst.gstAmountInr})",
+                    "Payment Mode" to paymentMethod.label,
+                    "Order Reference" to captured.orderId,
+                    "Ledger Seal" to SecurityEngine.shortHash(hash)
+                ),
+                referenceId = paymentId
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = enquiry.advocateId,
+                recipientName = enquiry.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Client Funded Escrow: Rs. ${gst.totalAmountInr} ($invNum)",
+                introLine = "${enquiry.clientName} has secured escrow funds for Milestone '${milestone.title}'. You may now commence work.",
+                details = listOf(
+                    "Invoice Number" to invNum,
+                    "Matter" to enquiry.subject,
+                    "Milestone" to milestone.title,
+                    "Escrow Amount" to "Rs. ${gst.totalAmountInr}",
+                    "Platform Fee" to "Rs. 0 (BCI Rule 36 Compliant)"
+                ),
+                referenceId = paymentId
+            )
             Result.success(paymentId)
         } catch (e: CancellationException) {
             throw e
@@ -2079,6 +2233,37 @@ class HireAdvocateRepository(
                 lastActorUid = uid,
                 escrowFundedAt = Timestamp.now()
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Invoice Escrow Receipt: Rs. ${payment.effectiveTotalInr} (${payment.invoiceNumber})",
+                introLine = "Your payment for invoice ${payment.invoiceNumber} is locked safely in Escrow Vault pending deliverable sign-off.",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Advocate" to payment.advocateName,
+                    "Amount Locked" to "Rs. ${payment.effectiveTotalInr}",
+                    "Payment Method" to paymentMethod.label,
+                    "Gateway Ref" to captured.transactionId
+                ),
+                referenceId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = payment.advocateId,
+                recipientName = payment.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Payment Received in Escrow: Rs. ${payment.effectiveTotalInr}",
+                introLine = "${payment.clientName} has funded invoice ${payment.invoiceNumber} in Escrow Vault.",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Client" to payment.clientName,
+                    "Amount Locked" to "Rs. ${payment.effectiveTotalInr}",
+                    "Platform Fee" to "Rs. 0"
+                ),
+                referenceId = payment.id
+            )
             Result.success(updatedPayment)
         } catch (e: CancellationException) {
             throw e
@@ -2151,6 +2336,37 @@ class HireAdvocateRepository(
                 senderNameOverride = payment.clientName,
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_RELEASED,
+                recipientUid = payment.advocateId,
+                recipientName = payment.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Payment Received: Rs. ${payment.effectiveTotalInr} Released (${payment.invoiceNumber})",
+                introLine = "${payment.clientName} approved deliverables and released escrow funds to your Advocate Wallet (Rs. 0 platform commission).",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Client" to payment.clientName,
+                    "Amount Credited" to "Rs. ${payment.effectiveTotalInr}",
+                    "Clearing Window" to "24-hour anti-fraud clearing before bank/UPI payout",
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_RELEASED,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Escrow Release Confirmation: Rs. ${payment.effectiveTotalInr}",
+                introLine = "You have authorized release of escrow payment ${payment.invoiceNumber} to ${payment.advocateName}.",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Advocate" to payment.advocateName,
+                    "Amount Released" to "Rs. ${payment.effectiveTotalInr}",
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2241,6 +2457,35 @@ class HireAdvocateRepository(
                 senderNameOverride = payment.advocateName,
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_REFUNDED,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Refund & Credit Note Issued: Rs. $refundAmountInr ($creditNote)",
+                introLine = "${payment.advocateName} issued a ${nextStatus.label.lowercase()} for invoice ${payment.invoiceNumber}.",
+                details = listOf(
+                    "Credit Note" to creditNote,
+                    "Original Invoice" to payment.invoiceNumber,
+                    "Refund Amount" to "Rs. $refundAmountInr",
+                    "Reason" to refundReason.trim().take(200)
+                ),
+                referenceId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_REFUNDED,
+                recipientUid = payment.advocateId,
+                recipientName = payment.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Credit Note Confirmation: Rs. $refundAmountInr ($creditNote)",
+                introLine = "Your refund of Rs. $refundAmountInr to ${payment.clientName} has been logged with GST Credit Note $creditNote.",
+                details = listOf(
+                    "Credit Note" to creditNote,
+                    "Original Invoice" to payment.invoiceNumber,
+                    "Refund Amount" to "Rs. $refundAmountInr"
+                ),
+                referenceId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2608,6 +2853,23 @@ class HireAdvocateRepository(
                 },
                 senderNameOverride = "Hire Advocate Admin"
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.SECURITY_ALERT,
+                recipientUid = targetUserId,
+                recipientName = userName,
+                recipientRole = "CLIENT",
+                headline = "Account Status Updated: $newStatus",
+                introLine = if (newStatus == "SUSPENDED") {
+                    "Your Hire Advocate account has been temporarily suspended by Platform Administration. Please contact the Grievance Officer if you believe this is in error."
+                } else {
+                    "Your Hire Advocate account has been restored to ACTIVE status."
+                },
+                details = listOf(
+                    "Account Holder" to userName,
+                    "New Status" to newStatus
+                ),
+                referenceId = targetUserId
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2649,6 +2911,20 @@ class HireAdvocateRepository(
                 title = "Bar Council Verification: ${newStatus.label}",
                 body = "Your Advocate credentials status is now ${newStatus.label}.${note.trim().takeIf { it.isNotBlank() }?.let { " Note: ${it.take(160)}" } ?: ""}",
                 senderNameOverride = "Hire Advocate Verification Desk"
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.ADVOCATE_VERIFICATION,
+                recipientUid = advocateId,
+                recipientName = advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Bar Council Verification: ${newStatus.label}",
+                introLine = "The Hire Advocate Verification Desk has updated your Bar Council enrollment verification status.",
+                details = listOf(
+                    "Advocate" to advocateName,
+                    "Verification Decision" to newStatus.label,
+                    "Reviewer Note" to note.trim().ifBlank { "No additional remarks." }
+                ),
+                referenceId = advocateId
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2752,6 +3028,37 @@ class HireAdvocateRepository(
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
             )
+            val resolvedEmailEvent = if (finalRefund > 0L) EmailEventType.PAYMENT_REFUNDED else EmailEventType.PAYMENT_RELEASED
+            queueTransactionalEmail(
+                eventType = resolvedEmailEvent,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Escrow Payment Order: ${newStatus.label} (${payment.invoiceNumber})",
+                introLine = arbBody,
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Resolution Status" to newStatus.label,
+                    "Refund to Client" to "Rs. $finalRefund",
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = resolvedEmailEvent,
+                recipientUid = payment.advocateId,
+                recipientName = payment.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Escrow Payment Order: ${newStatus.label} (${payment.invoiceNumber})",
+                introLine = arbBody,
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Resolution Status" to newStatus.label,
+                    "Refund to Client" to "Rs. $finalRefund",
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2804,6 +3111,21 @@ class HireAdvocateRepository(
                         body = "Grievance Officer updated your ticket: ${(actionTaken ?: adminNote).take(180)}",
                         senderNameOverride = assignedOfficer ?: GRIEVANCE_OFFICER_NAME,
                         complaintId = complaintId
+                    )
+                    queueTransactionalEmail(
+                        eventType = EmailEventType.GRIEVANCE_UPDATE,
+                        recipientUid = reporterId,
+                        recipientName = snap.getString("reporterName").orEmpty().ifBlank { "User" },
+                        recipientRole = "CLIENT",
+                        headline = "Grievance Ticket Updated: ${newStatus.label}",
+                        introLine = "The Grievance Redressal Officer has updated your compliance ticket.",
+                        details = listOf(
+                            "Ticket ID" to complaintId,
+                            "Status" to newStatus.label,
+                            "Officer" to (assignedOfficer ?: GRIEVANCE_OFFICER_NAME),
+                            "Remarks" to (actionTaken ?: adminNote).trim().take(240)
+                        ),
+                        referenceId = complaintId
                     )
                 }
             }
@@ -3186,6 +3508,23 @@ class HireAdvocateRepository(
                 senderNameOverride = cleanAdvName,
                 paymentId = withdrawalId
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.WITHDRAWAL_REQUESTED,
+                recipientUid = uid,
+                recipientName = cleanAdvName,
+                recipientRole = "ADVOCATE",
+                headline = "Withdrawal Request Received: Rs. $amountInr",
+                introLine = "Your bank/UPI withdrawal request has been logged for Super Admin settlement with Rs. 0 platform withdrawal fee.",
+                details = listOf(
+                    "Withdrawal ID" to withdrawalId,
+                    "Amount Requested" to "Rs. $amountInr",
+                    "Payout Fee" to "Rs. 0 (100% Net Payout)",
+                    "Destination" to destLabel,
+                    "Status" to WithdrawalStatus.REQUESTED.label,
+                    "Ledger Seal" to SecurityEngine.shortHash(initialHash)
+                ),
+                referenceId = withdrawalId
+            )
             Result.success(withdrawalId)
         } catch (e: CancellationException) {
             throw e
@@ -3335,6 +3674,35 @@ class HireAdvocateRepository(
                 senderNameOverride = "Hire Advocate Payout Desk",
                 paymentId = withdrawal.id
             )
+            if (nextStatus == WithdrawalStatus.SETTLED || nextStatus == WithdrawalStatus.REJECTED) {
+                val payoutEvent = if (nextStatus == WithdrawalStatus.SETTLED) {
+                    EmailEventType.WITHDRAWAL_SETTLED
+                } else {
+                    EmailEventType.WITHDRAWAL_FAILED
+                }
+                queueTransactionalEmail(
+                    eventType = payoutEvent,
+                    recipientUid = withdrawal.advocateId,
+                    recipientName = withdrawal.advocateName,
+                    recipientRole = "ADVOCATE",
+                    headline = if (nextStatus == WithdrawalStatus.SETTLED) {
+                        "Withdrawal Settled: Rs. ${withdrawal.amountInr} (UTR: ${cleanUtr ?: "-"})"
+                    } else {
+                        "Withdrawal Rejected / Failed: Rs. ${withdrawal.amountInr}"
+                    },
+                    introLine = notifBody,
+                    details = buildList {
+                        add("Withdrawal ID" to withdrawal.id)
+                        add("Amount" to "Rs. ${withdrawal.amountInr} (Fee: Rs. 0)")
+                        add("Destination" to withdrawal.destinationLabel)
+                        add("Status" to nextStatus.label)
+                        cleanUtr?.let { add("Bank / UPI UTR" to it) }
+                        cleanReject?.let { add("Rejection Reason" to it) }
+                        add("Ledger Seal" to SecurityEngine.shortHash(nextHash))
+                    },
+                    referenceId = withdrawal.id
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -4828,6 +5196,22 @@ class HireAdvocateRepository(
                 targetId = disputeId,
                 details = "Opened $caseNumber on payment ${payment.id} (₹$total). Proposed Client ₹$clampedRefund / Advocate ₹$clampedRelease. Seal ${SecurityEngine.shortHash(sealHash)}"
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                recipientUid = otherUid,
+                recipientName = if (otherUid == payment.advocateId) payment.advocateName else payment.clientName,
+                recipientRole = otherRole,
+                headline = "Escrow Dispute Opened: $caseNumber (Rs. $total)",
+                introLine = "$filerName opened a Stage 1 escrow dispute on ${payment.invoiceNumber}. You have 7 days to respond or submit a counter-offer (Rs. 0 arbitration fee).",
+                details = listOf(
+                    "Case Number" to caseNumber,
+                    "Invoice" to payment.invoiceNumber,
+                    "Disputed Escrow" to "Rs. $total",
+                    "Proposed Split" to "Client Rs. $clampedRefund / Advocate Rs. $clampedRelease",
+                    "Stage" to DisputeStage.STAGE_1_FILED.label
+                ),
+                referenceId = disputeId
+            )
             Result.success(disputeId)
         } catch (e: CancellationException) {
             throw e
@@ -5137,6 +5521,21 @@ class HireAdvocateRepository(
                 targetId = dispute.id,
                 details = "${dispute.caseNumber} escalated to ${targetStage.label} (₹0 fee). Seal ${SecurityEngine.shortHash(nextHash)}"
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                recipientUid = otherUid,
+                recipientName = if (otherUid == dispute.advocateId) dispute.advocateName else dispute.clientName,
+                recipientRole = otherRole,
+                headline = "Dispute Escalated: ${dispute.caseNumber} -> ${targetStage.shortLabel}",
+                introLine = "$actorName escalated escrow dispute ${dispute.caseNumber} to ${targetStage.label} (Rs. 0 BCI Rule 36 fee).",
+                details = listOf(
+                    "Case Number" to dispute.caseNumber,
+                    "Matter" to dispute.matterTitle,
+                    "New Stage" to targetStage.label,
+                    "Evidence Vault" to if (targetStage == DisputeStage.STAGE_4_ESCROW_REVIEW) "Locked for Review" else "5-Day Final Evidence Window"
+                ),
+                referenceId = dispute.id
+            )
             Result.success(targetStage)
         } catch (e: CancellationException) {
             throw e
@@ -5259,6 +5658,36 @@ class HireAdvocateRepository(
                 severity = "INFO",
                 targetId = dispute.id,
                 details = "${dispute.caseNumber} mutually settled: Client ₹$finalRefund / Advocate ₹$finalRelease. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_RESOLVED,
+                recipientUid = dispute.clientId,
+                recipientName = dispute.clientName,
+                recipientRole = "CLIENT",
+                headline = "Dispute Mutually Settled: ${dispute.caseNumber}",
+                introLine = "Both parties confirmed a mutual escrow settlement on ${dispute.caseNumber}. 24-hour cooling-off notice active.",
+                details = buildList {
+                    add("Case Number" to dispute.caseNumber)
+                    add("Client Refund" to "Rs. $finalRefund")
+                    add("Advocate Release" to "Rs. $finalRelease")
+                    creditNote?.let { add("GST Credit Note" to it) }
+                },
+                referenceId = dispute.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_RESOLVED,
+                recipientUid = dispute.advocateId,
+                recipientName = dispute.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Dispute Mutually Settled: ${dispute.caseNumber}",
+                introLine = "Mutual escrow settlement confirmed on ${dispute.caseNumber}.",
+                details = buildList {
+                    add("Case Number" to dispute.caseNumber)
+                    add("Client Refund" to "Rs. $finalRefund")
+                    add("Advocate Release" to "Rs. $finalRelease")
+                    creditNote?.let { add("GST Credit Note" to it) }
+                },
+                referenceId = dispute.id
             )
             Result.success(ledgerResultNote)
         } catch (e: CancellationException) {
@@ -5476,6 +5905,38 @@ class HireAdvocateRepository(
                 targetId = dispute.id,
                 details = "Issued Stage 4 order on ${dispute.caseNumber}: Client ₹$finalRefund / Advocate ₹$finalRelease (chargebackHold=$chargebackHold). Seal ${SecurityEngine.shortHash(nextHash)}"
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_RESOLVED,
+                recipientUid = dispute.clientId,
+                recipientName = dispute.clientName,
+                recipientRole = "CLIENT",
+                headline = "Stage 4 Escrow Determination Order: ${dispute.caseNumber}",
+                introLine = noticeBody,
+                details = buildList {
+                    add("Case Number" to dispute.caseNumber)
+                    add("Client Refund" to "Rs. $finalRefund")
+                    add("Advocate Release" to "Rs. $finalRelease")
+                    creditNote?.let { add("GST Credit Note" to it) }
+                    add("Statutory Rights" to "Preserved (Indian Contract Act s.28 / CPA 2019)")
+                },
+                referenceId = dispute.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_RESOLVED,
+                recipientUid = dispute.advocateId,
+                recipientName = dispute.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Stage 4 Escrow Determination Order: ${dispute.caseNumber}",
+                introLine = noticeBody,
+                details = buildList {
+                    add("Case Number" to dispute.caseNumber)
+                    add("Client Refund" to "Rs. $finalRefund")
+                    add("Advocate Release" to "Rs. $finalRelease")
+                    creditNote?.let { add("GST Credit Note" to it) }
+                    add("Statutory Rights" to "Preserved (Advocates Act s.35 / Civil Court)")
+                },
+                referenceId = dispute.id
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -5549,6 +6010,343 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== TRANSACTIONAL EMAIL NOTIFICATION & ADMIN EMAIL MANAGEMENT ====================
+
+    fun observeEmailSettings(): Flow<EmailSettings> = flow {
+        val uid = requireUserId()
+        val path = "email_settings/global"
+        emitAll(
+            db.collection("email_settings").document("global")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(EmailSettings::class.java) ?: EmailSettings()
+                    } else {
+                        EmailSettings()
+                    }
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    suspend fun fetchEmailSettingsOnce(): EmailSettings {
+        return runCatching {
+            val snap = db.collection("email_settings").document("global").get().await()
+            if (snap.exists()) snap.toObject(EmailSettings::class.java) ?: EmailSettings() else EmailSettings()
+        }.getOrDefault(EmailSettings())
+    }
+
+    suspend fun adminSaveEmailSettings(settings: EmailSettings): Result<Unit> {
+        val path = "email_settings/global"
+        return try {
+            requireUserId()
+            val cleanSenderName = settings.senderName.trim().ifBlank { "Hire Advocate Notifications" }.take(120)
+            val cleanSenderEmail = settings.senderEmail.trim().ifBlank { "noreply@hireadvocate.in" }.take(150)
+            val cleanReplyTo = settings.replyToEmail.trim().ifBlank { BOOTSTRAPPED_ADMIN_EMAIL }.take(150)
+            val cleanProvider = settings.smtpProviderLabel.trim().ifBlank { "Firebase Trigger Email (firestore-send-email)" }.take(140)
+            val cleanFooter = settings.footerLegalText.trim().ifBlank {
+                "Automated transactional notice from Hire Advocate. Private chats and legal files are excluded per BSA 2023 s.132."
+            }.take(800)
+            val cleanEvents = settings.enabledEvents.distinct().take(25)
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "masterEmailEnabled" to settings.masterEmailEnabled,
+                    "sandboxHoldMode" to settings.sandboxHoldMode,
+                    "senderName" to cleanSenderName,
+                    "senderEmail" to cleanSenderEmail,
+                    "replyToEmail" to cleanReplyTo,
+                    "smtpProviderLabel" to cleanProvider,
+                    "footerLegalText" to cleanFooter,
+                    "enabledEvents" to cleanEvents,
+                    "updatedBy" to currentUserEmail().take(150),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("email_settings").document("global").set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EMAIL_SETTINGS_UPDATED",
+                category = "SECURITY",
+                severity = "INFO",
+                targetId = "global",
+                details = "Updated Email Policy: master=${settings.masterEmailEnabled}, sandboxHold=${settings.sandboxHoldMode}, events=${cleanEvents.size}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllEmailOutboxForAdmin(): Flow<List<EmailOutboxRecord>> = flow {
+        val uid = requireUserId()
+        val path = "mail"
+        emitAll(
+            db.collection("mail")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(EmailOutboxRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMyEmailHistory(userId: String): Flow<List<EmailOutboxRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user email outbox observation." }
+        val path = "mail"
+        emitAll(
+            db.collection("mail")
+                .whereEqualTo("recipientUid", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(EmailOutboxRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    /**
+     * Privacy-preserving transactional email dispatcher.
+     * - Respects Admin `email_settings/global` master switch & per-event switches.
+     * - Zero-trust recipient email resolution:
+     *   1. If `recipientUid == currentUserId`: reads `auth.currentUser?.email` directly.
+     *   2. If actor is Super Admin: reads `/users/{recipientUid}` to get verified email.
+     *   3. If non-Admin triggers email to counterparty: leaves `to = []` & sets `status = PENDING_RELAY`
+     *      so private user emails are never leaked across accounts, while Admin Email Console (or
+     *      Cloud Function) can resolve & dispatch safely.
+     */
+    suspend fun queueTransactionalEmail(
+        eventType: EmailEventType,
+        recipientUid: String,
+        recipientName: String,
+        recipientRole: String,
+        headline: String,
+        introLine: String,
+        details: List<Pair<String, String>>,
+        referenceId: String? = null,
+        explicitEmailOverride: String? = null
+    ): Result<String?> = runCatching {
+        val uid = auth.currentUser?.uid ?: return@runCatching null
+        if (recipientUid.isBlank()) return@runCatching null
+
+        val settings = fetchEmailSettingsOnce()
+        if (!settings.masterEmailEnabled) return@runCatching null
+        if (eventType.wireValue !in settings.enabledEvents) return@runCatching null
+
+        val isAdminActor = checkIsAdmin(uid)
+        val resolvedEmail: String? = when {
+            !explicitEmailOverride.isNullOrBlank() && explicitEmailOverride.contains("@") ->
+                explicitEmailOverride.trim().take(150)
+            recipientUid == uid ->
+                auth.currentUser?.email?.trim()?.takeIf { it.contains("@") }?.take(150)
+            isAdminActor -> runCatching {
+                db.collection("users").document(recipientUid).get().await()
+                    .getString("email")?.trim()?.takeIf { it.contains("@") }?.take(150)
+            }.getOrNull()
+            else -> null
+        }
+
+        val rendered = EmailNotificationEngine.buildEmail(
+            settings = settings,
+            eventType = eventType,
+            recipientName = recipientName,
+            headline = headline,
+            introLine = introLine,
+            details = details,
+            referenceId = referenceId
+        )
+
+        val safeRole = recipientRole.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "CLIENT"
+        val deliveryMode = if (settings.sandboxHoldMode) {
+            EmailDeliveryMode.SANDBOX_OUTBOX.wireValue
+        } else {
+            EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
+        }
+        val initialStatus = when {
+            resolvedEmail.isNullOrBlank() -> EmailDeliveryStatus.PENDING_RELAY.wireValue
+            settings.sandboxHoldMode -> EmailDeliveryStatus.SANDBOX_QUEUED.wireValue
+            else -> EmailDeliveryStatus.QUEUED.wireValue
+        }
+
+        val mailId = "mail_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val payload = sanitizeMap(
+            mapOf(
+                "to" to if (resolvedEmail != null) listOf(resolvedEmail) else emptyList<String>(),
+                "replyTo" to settings.replyToEmail.trim().take(150),
+                "message" to mapOf(
+                    "subject" to rendered.subject,
+                    "text" to rendered.text,
+                    "html" to rendered.html
+                ),
+                "eventType" to eventType.wireValue,
+                "recipientUid" to recipientUid.take(128),
+                "recipientName" to recipientName.trim().ifBlank { "User" }.take(120),
+                "recipientRole" to safeRole,
+                "recipientEmail" to resolvedEmail,
+                "subjectPreview" to rendered.subject.take(200),
+                "summaryPreview" to rendered.summaryPreview.take(400),
+                "status" to initialStatus,
+                "deliveryMode" to deliveryMode,
+                "referenceId" to referenceId?.take(128),
+                "triggeredByUid" to uid.take(128),
+                "sandboxMode" to settings.sandboxHoldMode,
+                "errorMessage" to null,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        db.collection("mail").document(mailId).set(payload).await()
+        mailId
+    }
+
+    suspend fun adminSendTestEmail(
+        toEmail: String,
+        recipientName: String,
+        eventType: EmailEventType
+    ): Result<String> {
+        val path = "mail"
+        return try {
+            val uid = requireUserId()
+            val cleanEmail = toEmail.trim()
+            require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Enter a valid test recipient email address." }
+            val settings = fetchEmailSettingsOnce()
+            val rendered = EmailNotificationEngine.buildEmail(
+                settings = settings,
+                eventType = eventType,
+                recipientName = recipientName.ifBlank { "Super Admin Test Recipient" },
+                headline = "Test Verification Notice (${eventType.label})",
+                introLine = "This test email verifies template formatting, XSS escaping, and Firebase Trigger Email queue schema for Hire Advocate.",
+                details = listOf(
+                    "Event Template" to eventType.label,
+                    "Delivery Mode" to if (settings.sandboxHoldMode) "Sandbox Outbox Hold" else "Live Trigger Email Extension",
+                    "Sender Identity" to "${settings.senderName} <${settings.senderEmail}>",
+                    "Triggered By" to currentUserEmail()
+                ),
+                referenceId = "TEST-${(10000..99999).random()}"
+            )
+            val mailId = "mail_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val status = if (settings.sandboxHoldMode) {
+                EmailDeliveryStatus.SANDBOX_QUEUED.wireValue
+            } else {
+                EmailDeliveryStatus.QUEUED.wireValue
+            }
+            val mode = if (settings.sandboxHoldMode) {
+                EmailDeliveryMode.SANDBOX_OUTBOX.wireValue
+            } else {
+                EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
+            }
+            val payload = sanitizeMap(
+                mapOf(
+                    "to" to listOf(cleanEmail.take(150)),
+                    "replyTo" to settings.replyToEmail.trim().take(150),
+                    "message" to mapOf(
+                        "subject" to rendered.subject,
+                        "text" to rendered.text,
+                        "html" to rendered.html
+                    ),
+                    "eventType" to eventType.wireValue,
+                    "recipientUid" to uid.take(128),
+                    "recipientName" to recipientName.trim().ifBlank { "Test Recipient" }.take(120),
+                    "recipientRole" to "ADMIN",
+                    "recipientEmail" to cleanEmail.take(150),
+                    "subjectPreview" to rendered.subject.take(200),
+                    "summaryPreview" to rendered.summaryPreview.take(400),
+                    "status" to status,
+                    "deliveryMode" to mode,
+                    "referenceId" to "ADMIN_TEST",
+                    "triggeredByUid" to uid.take(128),
+                    "sandboxMode" to settings.sandboxHoldMode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("mail").document(mailId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_TEST_EMAIL_QUEUED",
+                category = "SECURITY",
+                targetId = mailId,
+                details = "Queued test email (${eventType.wireValue}) to $cleanEmail [$status]"
+            )
+            Result.success(mailId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateEmailRecord(
+        record: EmailOutboxRecord,
+        nextStatus: EmailDeliveryStatus,
+        resolvedEmail: String? = null,
+        deliveryMode: EmailDeliveryMode? = null,
+        errorMessage: String? = null
+    ): Result<Unit> {
+        val path = "mail/${record.id}"
+        return try {
+            requireUserId()
+            val finalEmail = resolvedEmail?.trim()?.takeIf { it.contains("@") }?.take(150)
+                ?: record.recipientEmail?.trim()?.takeIf { it.contains("@") }?.take(150)
+                ?: record.to.firstOrNull()?.trim()?.takeIf { it.contains("@") }?.take(150)
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = nextStatus.wireValue
+            if (finalEmail != null) {
+                updates["to"] = listOf(finalEmail)
+                updates["recipientEmail"] = finalEmail
+            }
+            if (deliveryMode != null) {
+                updates["deliveryMode"] = deliveryMode.wireValue
+            }
+            if (errorMessage != null) {
+                updates["errorMessage"] = errorMessage.trim().take(500)
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("mail").document(record.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EMAIL_STATUS_${nextStatus.wireValue}",
+                category = "SECURITY",
+                targetId = record.id,
+                details = "Updated email ${record.id} (${record.eventType}) -> ${nextStatus.label} [to=${finalEmail ?: "unresolved"}]"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteEmailRecord(mailId: String): Result<Unit> {
+        val path = "mail/$mailId"
+        return try {
+            requireUserId()
+            db.collection("mail").document(mailId).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EMAIL_RECORD_DELETED",
+                category = "SECURITY",
+                targetId = mailId,
+                details = "Deleted email outbox record $mailId"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

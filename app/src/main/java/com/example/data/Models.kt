@@ -1003,6 +1003,195 @@ data class DisputeEntry(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+// ==================== TRANSACTIONAL EMAIL NOTIFICATION SYSTEM ====================
+
+enum class EmailEventCategory(val label: String) {
+    PAYMENTS_AND_PAYOUTS("Payments, Escrow & Payouts"),
+    DISPUTES("4-Stage Escrow Disputes"),
+    WORK_AND_AGREEMENTS("Matter Lifecycle & Agreements"),
+    VERIFICATION_AND_COMPLIANCE("Verification, Grievances & Security")
+}
+
+enum class EmailEventType(
+    val wireValue: String,
+    val label: String,
+    val recipientSummary: String,
+    val triggerDescription: String,
+    val category: EmailEventCategory,
+    val defaultEnabled: Boolean = true
+) {
+    PAYMENT_FUNDED(
+        wireValue = "PAYMENT_FUNDED",
+        label = "Escrow Funded / Payment Receipt",
+        recipientSummary = "Client & Advocate",
+        triggerDescription = "Sent when a client funds milestone escrow or settles a GST invoice.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    PAYMENT_RELEASED(
+        wireValue = "PAYMENT_RELEASED",
+        label = "Escrow Released to Advocate Wallet",
+        recipientSummary = "Advocate & Client",
+        triggerDescription = "Sent when client approves deliverables and escrow funds release to Advocate wallet.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    PAYMENT_REFUNDED(
+        wireValue = "PAYMENT_REFUNDED",
+        label = "Refund & GST Credit Note Issued",
+        recipientSummary = "Client & Advocate",
+        triggerDescription = "Sent when an escrow refund or partial settlement credit note is processed.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    WITHDRAWAL_REQUESTED(
+        wireValue = "WITHDRAWAL_REQUESTED",
+        label = "Withdrawal Request Confirmation",
+        recipientSummary = "Advocate",
+        triggerDescription = "Sent immediately when an Advocate submits a bank/UPI payout request.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    WITHDRAWAL_SETTLED(
+        wireValue = "WITHDRAWAL_SETTLED",
+        label = "Withdrawal Settled (UTR Issued)",
+        recipientSummary = "Advocate",
+        triggerDescription = "Sent when Super Admin approves and settles a payout with bank UTR reference.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    WITHDRAWAL_FAILED(
+        wireValue = "WITHDRAWAL_FAILED",
+        label = "Withdrawal Failed / Rejected",
+        recipientSummary = "Advocate",
+        triggerDescription = "Sent when a payout fails or is rejected so the Advocate can update bank/UPI details.",
+        category = EmailEventCategory.PAYMENTS_AND_PAYOUTS
+    ),
+    DISPUTE_OPENED_OR_ESCALATED(
+        wireValue = "DISPUTE_OPENED_OR_ESCALATED",
+        label = "Dispute Opened / Escalated (Stage 1–4)",
+        recipientSummary = "Counterparty",
+        triggerDescription = "Sent when an escrow dispute is filed, counter-offered, or escalated with SLA deadlines.",
+        category = EmailEventCategory.DISPUTES
+    ),
+    DISPUTE_RESOLVED(
+        wireValue = "DISPUTE_RESOLVED",
+        label = "Dispute Resolved / Escrow Order",
+        recipientSummary = "Client & Advocate",
+        triggerDescription = "Sent when a mutual split is accepted or a Stage 4 Contractual Escrow Order is issued.",
+        category = EmailEventCategory.DISPUTES
+    ),
+    MATTER_COMPLETED_CLOSED(
+        wireValue = "MATTER_COMPLETED_CLOSED",
+        label = "Work Completed / Matter Archived",
+        recipientSummary = "Client & Advocate",
+        triggerDescription = "Sent when a matter is marked Completed or Closed and enters read-only archival.",
+        category = EmailEventCategory.WORK_AND_AGREEMENTS
+    ),
+    AGREEMENT_DUAL_SIGNED(
+        wireValue = "AGREEMENT_DUAL_SIGNED",
+        label = "Digital Engagement Dual-Signed",
+        recipientSummary = "Client & Advocate",
+        triggerDescription = "Sent with SHA-256 verification hash once both parties execute the agreement.",
+        category = EmailEventCategory.WORK_AND_AGREEMENTS
+    ),
+    ADVOCATE_VERIFICATION(
+        wireValue = "ADVOCATE_VERIFICATION",
+        label = "Bar Council Verification Decision",
+        recipientSummary = "Advocate",
+        triggerDescription = "Sent when Admin verifies or rejects an Advocate's Bar Council enrollment profile.",
+        category = EmailEventCategory.VERIFICATION_AND_COMPLIANCE
+    ),
+    GRIEVANCE_UPDATE(
+        wireValue = "GRIEVANCE_UPDATE",
+        label = "Grievance / Compliance Ticket Update",
+        recipientSummary = "Reporter",
+        triggerDescription = "Sent when Grievance Officer updates or resolves a filed compliance complaint.",
+        category = EmailEventCategory.VERIFICATION_AND_COMPLIANCE
+    ),
+    SECURITY_ALERT(
+        wireValue = "SECURITY_ALERT",
+        label = "Account Status / Security Alert",
+        recipientSummary = "Account Holder",
+        triggerDescription = "Sent on account suspension, reactivation, or critical administrative security notices.",
+        category = EmailEventCategory.VERIFICATION_AND_COMPLIANCE
+    );
+
+    companion object {
+        fun fromWire(raw: String?): EmailEventType =
+            entries.firstOrNull { it.wireValue == raw } ?: PAYMENT_FUNDED
+
+        fun allDefaultEnabledWireValues(): List<String> =
+            entries.filter { it.defaultEnabled }.map { it.wireValue }
+    }
+}
+
+enum class EmailDeliveryStatus(val wireValue: String, val label: String) {
+    SANDBOX_QUEUED("SANDBOX_QUEUED", "Sandbox Queued"),
+    QUEUED("QUEUED", "Queued (Live)"),
+    PENDING_RELAY("PENDING_RELAY", "Pending Relay"),
+    SENT("SENT", "Sent"),
+    DISPATCHED_VIA_CLIENT("DISPATCHED_VIA_CLIENT", "Sent via Mail App"),
+    FAILED("FAILED", "Failed"),
+    PAUSED("PAUSED", "Paused");
+
+    companion object {
+        fun fromWire(raw: String?): EmailDeliveryStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: SANDBOX_QUEUED
+    }
+}
+
+enum class EmailDeliveryMode(val wireValue: String, val label: String) {
+    SANDBOX_OUTBOX("SANDBOX_OUTBOX", "Sandbox Outbox (Testing)"),
+    TRIGGER_EMAIL_LIVE("TRIGGER_EMAIL_LIVE", "Firebase Trigger Email (Live)"),
+    ADMIN_MANUAL_CLIENT("ADMIN_MANUAL_CLIENT", "Admin Mail App Dispatch");
+
+    companion object {
+        fun fromWire(raw: String?): EmailDeliveryMode =
+            entries.firstOrNull { it.wireValue == raw } ?: SANDBOX_OUTBOX
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class EmailSettings(
+    @DocumentId val id: String = "global",
+    val masterEmailEnabled: Boolean = true,
+    val sandboxHoldMode: Boolean = true,
+    val senderName: String = "Hire Advocate Notifications",
+    val senderEmail: String = "noreply@hireadvocate.in",
+    val replyToEmail: String = "marutinandancheritabletrustb@gmail.com",
+    val smtpProviderLabel: String = "Firebase Trigger Email (firestore-send-email)",
+    val footerLegalText: String = "Automated transactional notice from Hire Advocate. Private attorney-client chats and legal case files are never included in emails (BSA 2023 s.132). Platform & escrow review fee: Rs. 0 (BCI Rule 36).",
+    val enabledEvents: List<String> = EmailEventType.allDefaultEnabledWireValues(),
+    val updatedBy: String = "system",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class EmailOutboxRecord(
+    @DocumentId val id: String = "",
+    val to: List<String> = emptyList(),
+    val replyTo: String? = null,
+    val message: Map<String, String> = emptyMap(),
+    val eventType: String = "PAYMENT_FUNDED",
+    val recipientUid: String = "",
+    val recipientName: String = "",
+    val recipientRole: String = "CLIENT",
+    val recipientEmail: String? = null,
+    val subjectPreview: String = "",
+    val summaryPreview: String? = null,
+    val status: String = "SANDBOX_QUEUED",
+    val deliveryMode: String = "SANDBOX_OUTBOX",
+    val referenceId: String? = null,
+    val triggeredByUid: String = "",
+    val sandboxMode: Boolean = true,
+    val errorMessage: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val messageSubject: String get() = message["subject"]?.takeIf { it.isNotBlank() } ?: subjectPreview
+    val messageText: String get() = message["text"].orEmpty()
+    val messageHtml: String get() = message["html"].orEmpty()
+}
+
+
 
 
 

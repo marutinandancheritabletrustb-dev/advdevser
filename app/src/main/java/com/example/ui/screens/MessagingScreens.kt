@@ -214,6 +214,20 @@ fun MessagesListScreen(
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
+                                            } else if (status.terminal()) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (status == EnquiryStatus.COMPLETED) "COMPLETED" else "ARCHIVED",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         Text(
@@ -283,6 +297,7 @@ fun EnquiryChatScreen(
     val blockedByOther = enquiry.blockedByUids.any { it != currentUserId }
     val threadIsBlocked = enquiry.blockedByUids.isNotEmpty()
     val matterStatus = EnquiryStatus.fromWire(enquiry.status)
+    val isMatterClosed = matterStatus.terminal()
 
     fun handlePickedUri(uri: Uri?) {
         if (uri == null) return
@@ -364,15 +379,17 @@ fun EnquiryChatScreen(
                     ) {
                         Icon(Icons.Filled.Report, contentDescription = "Report user")
                     }
-                    IconButton(
-                        onClick = { showBlockConfirmDialog = true },
-                        modifier = Modifier.testTag("chat_block_button")
-                    ) {
-                        Icon(
-                            imageVector = if (blockedByMe) Icons.Filled.CheckCircle else Icons.Filled.Block,
-                            contentDescription = if (blockedByMe) "Unblock user" else "Block user",
-                            tint = if (blockedByMe) VerifiedGreen else ErrorCrimson
-                        )
+                    if (!isMatterClosed) {
+                        IconButton(
+                            onClick = { showBlockConfirmDialog = true },
+                            modifier = Modifier.testTag("chat_block_button")
+                        ) {
+                            Icon(
+                                imageVector = if (blockedByMe) Icons.Filled.CheckCircle else Icons.Filled.Block,
+                                contentDescription = if (blockedByMe) "Unblock user" else "Block user",
+                                tint = if (blockedByMe) VerifiedGreen else ErrorCrimson
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -563,8 +580,8 @@ fun EnquiryChatScreen(
                 }
             }
 
-            // Attachment preview chip before sending
-            if (isEncodingAttachment) {
+            // Attachment preview chip before sending (disabled once work is completed/closed)
+            if (!isMatterClosed && isEncodingAttachment) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth()
@@ -581,7 +598,7 @@ fun EnquiryChatScreen(
                         )
                     }
                 }
-            } else if (pendingAttachment != null) {
+            } else if (!isMatterClosed && pendingAttachment != null) {
                 val att = pendingAttachment!!
                 val previewBmp = remember(att.base64Data, att.attachmentType) {
                     if (att.attachmentType == "IMAGE") DocumentAttachmentHelper.decodeBase64ToBitmap(att.base64Data) else null
@@ -633,8 +650,53 @@ fun EnquiryChatScreen(
                 }
             }
 
-            // Bottom Composer OR Blocked Safety Banner
-            if (threadIsBlocked) {
+            // Bottom Composer OR Archived Read-Only Banner OR Blocked Safety Banner
+            if (isMatterClosed) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 3.dp,
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_archived_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Chat Archived",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Work ${matterStatus.label} • Chat Disabled (Read-Only Archive)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "New messages and attachments are locked after work completion. Past messages and shared files remain permanently viewable.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else if (threadIsBlocked) {
                 Surface(
                     color = ErrorCrimsonBg,
                     modifier = Modifier

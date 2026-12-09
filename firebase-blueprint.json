@@ -548,6 +548,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["disputeId", "authorUid", "authorName", "authorRole", "entryType", "title", "body", "privilegeRedactionConfirmed", "participantUids", "createdAt"]
+    },
+    "EmailSettings": {
+      "title": "EmailSettings",
+      "description": "Super Admin email notification policy, sender identity, delivery mode (Sandbox Outbox vs Live Firebase Trigger Email), and per-event toggles.",
+      "type": "object",
+      "properties": {
+        "masterEmailEnabled": { "type": "boolean" },
+        "sandboxHoldMode": { "type": "boolean" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "replyToEmail": { "type": "string" },
+        "smtpProviderLabel": { "type": "string" },
+        "footerLegalText": { "type": "string" },
+        "enabledEvents": { "type": "array", "items": { "type": "string" } },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["masterEmailEnabled", "sandboxHoldMode", "senderName", "senderEmail", "replyToEmail", "smtpProviderLabel", "footerLegalText", "enabledEvents", "updatedBy", "updatedAt"]
+    },
+    "EmailOutboxRecord": {
+      "title": "EmailOutboxRecord",
+      "description": "Transactional user email notification queued in Firebase Trigger Email compatible format (/mail) with BSA s.132 privilege isolation.",
+      "type": "object",
+      "properties": {
+        "to": { "type": "array", "items": { "type": "string" } },
+        "replyTo": { "type": "string" },
+        "message": { "type": "object" },
+        "eventType": { "type": "string" },
+        "recipientUid": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "recipientRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "recipientEmail": { "type": "string" },
+        "subjectPreview": { "type": "string" },
+        "summaryPreview": { "type": "string" },
+        "status": { "type": "string", "enum": ["SANDBOX_QUEUED", "QUEUED", "PENDING_RELAY", "SENT", "DISPATCHED_VIA_CLIENT", "FAILED", "PAUSED"] },
+        "deliveryMode": { "type": "string", "enum": ["SANDBOX_OUTBOX", "TRIGGER_EMAIL_LIVE", "ADMIN_MANUAL_CLIENT"] },
+        "referenceId": { "type": "string" },
+        "triggeredByUid": { "type": "string" },
+        "sandboxMode": { "type": "boolean" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["to", "message", "eventType", "recipientUid", "recipientName", "recipientRole", "subjectPreview", "status", "deliveryMode", "triggeredByUid", "sandboxMode", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -569,15 +613,15 @@
     },
     "/enquiries/{enquiryId}/milestones/{milestoneId}": {
       "schema": { "$ref": "#/entities/EngagementMilestone" },
-      "description": "Freelancing milestone proposals, deliverables, bounded revisions, and escrow linkage scoped to enquiry participants."
+      "description": "Freelancing milestone proposals, deliverables, bounded revisions, and escrow linkage scoped to enquiry participants (locked after work completion)."
     },
     "/enquiries/{enquiryId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Confidential 1-to-1 legal messages with viewable attachments scoped to enquiry participants."
+      "description": "Confidential 1-to-1 legal messages with viewable attachments scoped to enquiry participants (read-only archive after work completion)."
     },
     "/enquiries/{enquiryId}/documents/{docId}": {
       "schema": { "$ref": "#/entities/CaseDocument" },
-      "description": "Case documents (PDFs, images, others) uploaded by client or advocate inside a matter workspace."
+      "description": "Case documents (PDFs, images, others) uploaded by client or advocate inside a matter workspace (upload & delete disabled after work completion)."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/AdvocateReview" },
@@ -630,6 +674,14 @@
     "/disputes/{disputeId}/entries/{entryId}": {
       "schema": { "$ref": "#/entities/DisputeEntry" },
       "description": "Append-only redacted dispute evidence vault, offers, adjournments, and Stage 4 escrow determination audit trail."
+    },
+    "/email_settings/{docId}": {
+      "schema": { "$ref": "#/entities/EmailSettings" },
+      "description": "Super Admin email notification policy and per-event toggles (readable by authenticated users, writable strictly by Super Admin)."
+    },
+    "/mail/{mailId}": {
+      "schema": { "$ref": "#/entities/EmailOutboxRecord" },
+      "description": "Transactional email outbox & audit queue compatible with Firebase Trigger Email extension, scoped to recipientUid and Super Admin."
     }
   }
 }

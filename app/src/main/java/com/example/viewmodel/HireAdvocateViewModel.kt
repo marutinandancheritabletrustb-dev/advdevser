@@ -34,6 +34,11 @@ import com.example.data.DisputeEvidenceCategory
 import com.example.data.DisputeReasonCategory
 import com.example.data.DisputeStage
 import com.example.data.DocumentCategory
+import com.example.data.EmailDeliveryMode
+import com.example.data.EmailDeliveryStatus
+import com.example.data.EmailEventType
+import com.example.data.EmailOutboxRecord
+import com.example.data.EmailSettings
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
 import com.example.data.EscrowDispute
@@ -463,6 +468,22 @@ class HireAdvocateViewModel(
             if (e is CancellationException) throw e
             emit(emptyList())
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    val emailSettingsState: StateFlow<EmailSettings> =
+        repository.observeEmailSettings()
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(EmailSettings())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), EmailSettings())
+
+    val adminEmailOutboxState: StateFlow<UiState<List<EmailOutboxRecord>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllEmailOutboxForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("email outbox")
+
+    val myEmailHistoryState: StateFlow<UiState<List<EmailOutboxRecord>>> =
+        repository.observeMyEmailHistory(currentUserId).toSafeUiState("my email notifications")
 
     init {
         viewModelScope.launch {
@@ -962,8 +983,34 @@ class HireAdvocateViewModel(
 
     fun clientAdvanceEnquiry(enquiryId: String, status: EnquiryStatus) {
         viewModelScope.launch {
+            if (status.terminal()) {
+                val payments = (myPaymentsState.value as? UiState.Success)?.data.orEmpty()
+                    .filter { it.enquiryId == enquiryId }
+                val activeEscrow = payments.firstOrNull { pay ->
+                    val ps = PaymentStatus.fromWire(pay.status)
+                    ps == PaymentStatus.ESCROW_FUNDED || ps == PaymentStatus.DISPUTED || ps == PaymentStatus.REFUND_REQUESTED
+                }
+                if (activeEscrow != null) {
+                    showMessage(
+                        "Cannot mark work ${status.label} while ${activeEscrow.invoiceNumber} is ${PaymentStatus.fromWire(activeEscrow.status).label}. Release escrow or resolve the dispute first."
+                    )
+                    return@launch
+                }
+                val activeDispute = (myDisputesState.value as? UiState.Success)?.data.orEmpty()
+                    .firstOrNull { it.enquiryId == enquiryId && !DisputeStage.fromWire(it.stage).isTerminal() }
+                if (activeDispute != null) {
+                    showMessage("Cannot close work while Escrow Dispute ${activeDispute.caseNumber} is still active.")
+                    return@launch
+                }
+            }
             repository.clientUpdateEnquiryStatus(enquiryId, status)
-                .onSuccess { showMessage("Status updated to ${status.label}") }
+                .onSuccess {
+                    if (status.terminal()) {
+                        showMessage("Work marked ${status.label}. Chat & case vault are now archived (read-only).")
+                    } else {
+                        showMessage("Status updated to ${status.label}")
+                    }
+                }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not update status") }
         }
     }
@@ -2134,6 +2181,57 @@ class HireAdvocateViewModel(
                 .onFailure {
                     showMessage(it.localizedMessage ?: "Failed to update chargeback hold.")
                 }
+        }
+    }
+
+    // ==================== SUPER ADMIN EMAIL MANAGEMENT ====================
+
+    fun adminSaveEmailSettings(settings: EmailSettings) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminSaveEmailSettings(settings)
+                .onSuccess {
+                    val modeText = if (settings.sandboxHoldMode) "Sandbox Outbox Hold" else "Live Firebase Trigger Email"
+                    showMessage("Email settings saved ($modeText • ${settings.enabledEvents.size} active events).")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to save email settings.") }
+        }
+    }
+
+    fun adminSendTestEmail(toEmail: String, recipientName: String, eventType: EmailEventType) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminSendTestEmail(toEmail, recipientName, eventType)
+                .onSuccess { mailId ->
+                    showMessage("Test email queued ($mailId) to $toEmail.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to queue test email.") }
+        }
+    }
+
+    fun adminUpdateEmailRecord(
+        record: EmailOutboxRecord,
+        nextStatus: EmailDeliveryStatus,
+        resolvedEmail: String? = null,
+        deliveryMode: EmailDeliveryMode? = null,
+        errorMessage: String? = null
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminUpdateEmailRecord(record, nextStatus, resolvedEmail, deliveryMode, errorMessage)
+                .onSuccess {
+                    showMessage("Email ${record.id.take(12)} updated to ${nextStatus.label}.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update email record.") }
+        }
+    }
+
+    fun adminDeleteEmailRecord(mailId: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteEmailRecord(mailId)
+                .onSuccess { showMessage("Email record deleted from outbox.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete email record.") }
         }
     }
 }

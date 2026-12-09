@@ -2415,6 +2415,178 @@ test("4-Stage Escrow Dispute Center enforces BCI Rule 36 Rs.0 fee, BSA s.132 evi
   );
 });
 
+// ==================== 15. WORK COMPLETION LOCKS & EMAIL MANAGEMENT (/email_settings + /mail) ====================
+
+test("Work completion locks chat/docs/milestones/invoices AND Email Management (/email_settings + /mail) enforces zero-trust rules", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(CLIENT_UID).set(makeUserPayload(CLIENT_UID, "CLIENT"));
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" }));
+    await db.collection("enquiries").doc("enq_lock_1").set(makeEnquiryPayload({ status: "IN_PROGRESS" }));
+    await db.collection("enquiries").doc("enq_lock_1").collection("documents").doc("doc_before_close").set({
+      enquiryId: "enq_lock_1",
+      uploaderId: CLIENT_UID,
+      uploaderName: "Aarav Patel",
+      uploaderRole: "CLIENT",
+      title: "Sale Deed Copy",
+      category: "EVIDENCE",
+      fileName: "sale_deed.pdf",
+      mimeType: "application/pdf",
+      fileType: "PDF",
+      sizeBytes: 2048,
+      fileData: "JVBERi0xLjQK",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(10000),
+    });
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  // 1) Client completes / closes the work
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_lock_1").update({
+      status: "COMPLETED",
+      updatedAt: pastDate(9000),
+    })
+  );
+
+  // 2) Chat message creation is DENIED after work completion
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_lock_1").collection("messages").doc("msg_after_close").set({
+      enquiryId: "enq_lock_1",
+      senderId: CLIENT_UID,
+      senderName: "Aarav Patel",
+      senderRole: "CLIENT",
+      body: "Message after completion must fail",
+      attachmentType: "NONE",
+      readByRecipient: false,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(8500),
+    })
+  );
+
+  // 3) Case document upload is DENIED after work completion
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_lock_1").collection("documents").doc("doc_after_close").set({
+      enquiryId: "enq_lock_1",
+      uploaderId: CLIENT_UID,
+      uploaderName: "Aarav Patel",
+      uploaderRole: "CLIENT",
+      title: "Late Upload",
+      category: "OTHER",
+      fileName: "late.pdf",
+      mimeType: "application/pdf",
+      fileType: "PDF",
+      sizeBytes: 1024,
+      fileData: "JVBERi0xLjQK",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(8000),
+    })
+  );
+
+  // 4) Case document DELETE by uploader is DENIED after work completion (read-only archive!)
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_lock_1").collection("documents").doc("doc_before_close").delete()
+  );
+
+  // 5) Reading archived document STILL SUCCEEDS for participants
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_lock_1").collection("documents").doc("doc_before_close").get()
+  );
+
+  // 6) Advocate CANNOT propose a new milestone or issue a new invoice after work completion
+  await assertFails(
+    advDb.collection("enquiries").doc("enq_lock_1").collection("milestones").doc("ms_after_close").set({
+      enquiryId: "enq_lock_1",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      orderIndex: 1,
+      title: "Late Milestone",
+      scopeDescription: "Should not be allowed after matter completion",
+      amountInr: 5000,
+      status: "PROPOSED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(7500),
+      updatedAt: pastDate(7500),
+    })
+  );
+  await assertFails(
+    advDb.collection("payments").doc("pay_after_close").set({
+      enquiryId: "enq_lock_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-LATE-01",
+      amountInr: 5000,
+      description: "Invoice after completion must fail",
+      status: "PENDING",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(7000),
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // 7) Email Settings: Only Admin can write /email_settings/global; signed-in users can read
+  const emailCfg = {
+    masterEmailEnabled: true,
+    sandboxHoldMode: true,
+    senderName: "Hire Advocate Legal Escrow",
+    senderEmail: "no-reply@hireadvocate.in",
+    replyToEmail: "support@hireadvocate.in",
+    smtpProviderLabel: "Firebase Trigger Email Extension (SMTP Ready)",
+    footerLegalText: "Automated transactional alert. Zero privileged legal chat content included (BSA 2023 s.132).",
+    enabledEvents: ["PAYMENT_FUNDED", "PAYMENT_RELEASED", "WITHDRAWAL_SETTLED", "WITHDRAWAL_FAILED", "MATTER_COMPLETED_CLOSED"],
+    updatedBy: ADMIN_EMAIL,
+    updatedAt: pastDate(6000),
+  };
+  await assertFails(clientDb.collection("email_settings").doc("global").set(emailCfg));
+  await assertSucceeds(adminDb.collection("email_settings").doc("global").set(emailCfg));
+  await assertSucceeds(clientDb.collection("email_settings").doc("global").get());
+
+  // 8) Transactional Email Outbox (/mail/{mailId}): valid user queue succeeds, status spoof fails, cross-user read denied
+  const validMail = {
+    to: ["aarav.client@example.com"],
+    replyTo: "support@hireadvocate.in",
+    message: {
+      subject: "[Hire Advocate] Escrow Payment Confirmed — INV-2026-001",
+      text: "Your sandbox escrow payment of Rs. 11,800 is confirmed.",
+      html: "<html><body><p>Your sandbox escrow payment of Rs. 11,800 is confirmed.</p></body></html>",
+    },
+    eventType: "PAYMENT_FUNDED",
+    recipientUid: CLIENT_UID,
+    recipientName: "Aarav Patel",
+    recipientRole: "CLIENT",
+    recipientEmail: "aarav.client@example.com",
+    subjectPreview: "[Hire Advocate] Escrow Payment Confirmed — INV-2026-001",
+    summaryPreview: "Escrow payment of Rs. 11,800 funded in Sandbox Vault.",
+    status: "SANDBOX_QUEUED",
+    deliveryMode: "SANDBOX_OUTBOX",
+    referenceId: "pay_001",
+    triggeredByUid: CLIENT_UID,
+    sandboxMode: true,
+    createdAt: pastDate(5000),
+    updatedAt: pastDate(5000),
+  };
+  // Non-admin cannot forge status == SENT
+  await assertFails(clientDb.collection("mail").doc("mail_spoof").set({ ...validMail, status: "SENT" }));
+  // Valid queue succeeds
+  await assertSucceeds(clientDb.collection("mail").doc("mail_001").set(validMail));
+  // Recipient can read own email record; outsider DENIED; Admin can read & update status to SENT
+  await assertSucceeds(clientDb.collection("mail").doc("mail_001").get());
+  await assertFails(otherDb.collection("mail").doc("mail_001").get());
+  await assertSucceeds(adminDb.collection("mail").doc("mail_001").update({
+    ...validMail,
+    status: "SENT",
+    updatedAt: pastDate(4000),
+  }));
+});
+
 
 
 
