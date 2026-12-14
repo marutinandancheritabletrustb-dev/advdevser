@@ -642,7 +642,11 @@ fun AddPayoutMethodDialog(
     val ifscValid = Regex("^[A-Z]{4}0[A-Z0-9]{6}$").matches(cleanIfsc)
     val cleanAcc = accountNumber.filter { it.isDigit() }
     val accValid = cleanAcc.length in 9..18 && cleanAcc == confirmAccountNumber.filter { it.isDigit() }
-    val upiValid = Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$").matches(upiId.trim())
+    val cleanUpi = upiId.trim()
+    val upiValid = Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$").matches(cleanUpi) &&
+        !cleanUpi.contains("..") &&
+        !cleanUpi.endsWith(".") &&
+        !cleanUpi.endsWith("-")
 
     val formValid = holderName.trim().length >= 2 && when (selectedType) {
         PayoutMethodType.BANK_ACCOUNT -> bankName.trim().length >= 2 && accValid && ifscValid

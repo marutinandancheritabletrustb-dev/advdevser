@@ -2585,7 +2585,119 @@ test("Work completion locks chat/docs/milestones/invoices AND Email Management (
     status: "SENT",
     updatedAt: pastDate(4000),
   }));
+
+  // 9) Dispute Acceptance (DISPUTED -> RELEASED) & Withdrawal (DISPUTED -> ESCROW_FUNDED) Rules Parity
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("enquiries").doc("enq_disp_sync").set({
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      subject: "Dispute Sync Contract",
+      practiceArea: "Civil",
+      description: "Milestone escrow dispute recovery test",
+      state: "Gujarat",
+      district: "Surat",
+      preferredChannel: "IN_APP_CHAT",
+      status: "ACCEPTED",
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(50000),
+      updatedAt: pastDate(40000),
+    });
+    await db.collection("enquiries").doc("enq_disp_sync").collection("milestones").doc("ms_disp_1").set({
+      enquiryId: "enq_disp_sync",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      orderIndex: 1,
+      title: "Drafting Petition",
+      scopeDescription: "Draft and file",
+      amountInr: 10000,
+      status: "DISPUTED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(45000),
+      updatedAt: pastDate(35000),
+    });
+    await db.collection("payments").doc("pay_disp_withdraw").set({
+      enquiryId: "enq_disp_sync",
+      milestoneId: "ms_disp_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-DISP-WD",
+      amountInr: 10000,
+      baseAmountInr: 10000,
+      gstRatePercent: 0,
+      gstAmountInr: 0,
+      totalAmountInr: 10000,
+      refundedAmountInr: 0,
+      description: "Escrow Dispute Withdrawal Test",
+      status: "DISPUTED",
+      escrowFundedAt: pastDate(44000),
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(45000),
+      updatedAt: pastDate(35000),
+    });
+    await db.collection("payments").doc("pay_disp_release").set({
+      enquiryId: "enq_disp_sync",
+      milestoneId: "ms_disp_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-DISP-REL",
+      amountInr: 10000,
+      baseAmountInr: 10000,
+      gstRatePercent: 0,
+      gstAmountInr: 0,
+      totalAmountInr: 10000,
+      refundedAmountInr: 0,
+      description: "Escrow Dispute Mutual Release Test",
+      status: "DISPUTED",
+      escrowFundedAt: pastDate(44000),
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: pastDate(45000),
+      updatedAt: pastDate(35000),
+    });
+  });
+
+  // Client can restore DISPUTED payment back to ESCROW_FUNDED on dispute withdrawal
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_disp_withdraw").update({
+      status: "ESCROW_FUNDED",
+      issueNote: "Dispute withdrawn by client",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Client can release DISPUTED payment to RELEASED upon accepting full-release mutual settlement
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_disp_release").update({
+      status: "RELEASED",
+      releasedAt: pastDate(2500),
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Client can approve DISPUTED milestone upon release, and restore DISPUTED -> DELIVERED upon withdrawal
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_disp_sync").collection("milestones").doc("ms_disp_1").update({
+      status: "DELIVERED",
+      revisionFeedback: "Dispute withdrawn by client",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("enquiries").doc("enq_disp_sync").collection("milestones").doc("ms_disp_1").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1500),
+    })
+  );
 });
+
 
 
 

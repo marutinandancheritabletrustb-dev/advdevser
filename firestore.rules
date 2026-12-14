@@ -654,9 +654,9 @@ service cloud.firestore {
                               incoming().amountInr == existing().amountInr &&
                               incoming().revisionsUsed == existing().revisionsUsed &&
                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentId', 'updatedAt'])) ||
-                             // Client approves deliverable, requests bounded revision, or opens dispute
+                             // Client approves deliverable, requests bounded revision, opens dispute, or restores withdrawn dispute
                              (request.auth.uid == existing().clientId &&
-                              existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'DELIVERED', 'REVISION_REQUESTED'] &&
+                              existing().status in ['ESCROW_FUNDED', 'IN_PROGRESS', 'DELIVERED', 'REVISION_REQUESTED', 'DISPUTED'] &&
                               incoming().amountInr == existing().amountInr &&
                               (
                                 (incoming().status == 'REVISION_REQUESTED' &&
@@ -664,6 +664,10 @@ service cloud.firestore {
                                  incoming().revisionsUsed == existing().revisionsUsed + 1 &&
                                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionsUsed', 'revisionFeedback', 'updatedAt'])) ||
                                 (incoming().status in ['APPROVED', 'DISPUTED'] &&
+                                 incoming().revisionsUsed == existing().revisionsUsed &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionFeedback', 'updatedAt'])) ||
+                                (existing().status == 'DISPUTED' &&
+                                 incoming().status in ['ESCROW_FUNDED', 'DELIVERED'] &&
                                  incoming().revisionsUsed == existing().revisionsUsed &&
                                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revisionFeedback', 'updatedAt']))
                               ))
@@ -819,8 +823,15 @@ service cloud.firestore {
     function canClientUpdatePayment(d, old) {
       return (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
               d.diff(old).affectedKeys().hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-             (old.status == 'ESCROW_FUNDED' && d.status == 'RELEASED' &&
+             (old.status in ['ESCROW_FUNDED', 'DISPUTED', 'REFUND_REQUESTED'] && d.status == 'RELEASED' &&
+              d.get('refundedAmountInr', 0) == 0 &&
               d.diff(old).affectedKeys().hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+             (old.status in ['DISPUTED', 'REFUND_REQUESTED'] &&
+              d.get('refundedAmountInr', 0) == 0 &&
+              ((d.status == 'ESCROW_FUNDED' && old.get('escrowFundedAt', null) != null && old.get('releasedAt', null) == null) ||
+               (d.status == 'RELEASED' && old.get('releasedAt', null) != null) ||
+               (d.status == 'PAID' && old.get('escrowFundedAt', null) == null && old.get('releasedAt', null) == null)) &&
+              d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
              (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
                (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
               d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));

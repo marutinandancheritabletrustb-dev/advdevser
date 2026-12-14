@@ -60,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -192,7 +193,9 @@ fun DisputeCenterScreen(
             val st = PaymentStatus.fromWire(pay.status)
             st in listOf(
                 PaymentStatus.ESCROW_FUNDED,
+                PaymentStatus.RELEASED,
                 PaymentStatus.PAID,
+                PaymentStatus.PARTIALLY_REFUNDED,
                 PaymentStatus.DISPUTED,
                 PaymentStatus.REFUND_REQUESTED
             ) && pay.effectiveTotalInr > 0L && pay.id !in disputedPaymentIds
@@ -420,7 +423,7 @@ fun DisputeCenterScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = OnGoldContainer.copy(alpha = 0.85f)
                                 )
-                                eligiblePaymentsForNewDispute.take(4).forEach { pay ->
+                                eligiblePaymentsForNewDispute.take(15).forEach { pay ->
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surface,
@@ -1625,9 +1628,9 @@ private fun OpenEscrowDisputeDialog(
                             .clickable { selectedReason = cat }
                             .padding(vertical = 2.dp)
                     ) {
-                        Checkbox(
-                            checked = selectedReason == cat,
-                            onCheckedChange = { if (it) selectedReason = cat }
+                        RadioButton(
+                            selected = selectedReason == cat,
+                            onClick = { selectedReason = cat }
                         )
                         Text(cat.label, style = MaterialTheme.typography.bodySmall)
                     }
@@ -1875,7 +1878,7 @@ private fun SubmitRedactedEvidenceDialog(
                             .fillMaxWidth()
                             .clickable { category = cat }
                     ) {
-                        Checkbox(checked = category == cat, onCheckedChange = { if (it) category = cat })
+                        RadioButton(selected = category == cat, onClick = { category = cat })
                         Text(cat.label, style = MaterialTheme.typography.bodySmall)
                     }
                 }

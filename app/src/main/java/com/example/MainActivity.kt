@@ -682,6 +682,13 @@ private fun AuthenticatedHireAdvocateShell(
                 },
                 onPinVerifiedReset = {
                     scope.launch { preferencesManager.resetPinFailures() }
+                },
+                onForgotPinSignOut = {
+                    scope.launch {
+                        preferencesManager.clearAllPinSecurity()
+                        sessionUnlocked = true
+                        performSignOut()
+                    }
                 }
             )
         } else if (adminModeActive && isAdmin) {
@@ -1046,7 +1053,35 @@ private fun AuthenticatedHireAdvocateShell(
                                     .filter { it.enquiryId == active.enquiryId }
                                 if (liveEnquiry == null) {
                                     BackHandler { subScreen = ActiveSubScreen.None }
-                                    SplashLoadingScreen()
+                                    if (myEnquiriesState is UiState.Success) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(24.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Matter Unavailable or Archived",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "This matter could not be found or was removed.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Button(onClick = { subScreen = ActiveSubScreen.None }) {
+                                                    Text("Go Back")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        SplashLoadingScreen()
+                                    }
                                 } else {
                                     val matchedAdvocate = (nearbyAdvocatesState as? UiState.Success)
                                         ?.data

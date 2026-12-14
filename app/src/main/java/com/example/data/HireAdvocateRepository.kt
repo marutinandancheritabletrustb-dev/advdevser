@@ -2348,7 +2348,7 @@ class HireAdvocateRepository(
                     "Invoice Number" to payment.invoiceNumber,
                     "Client" to payment.clientName,
                     "Amount Credited" to "Rs. ${payment.effectiveTotalInr}",
-                    "Clearing Window" to "24-hour anti-fraud clearing before bank/UPI payout",
+                    "Clearing Window" to "3-day (72-hour) anti-fraud clearing window before Bank/UPI payout",
                     "Ledger Seal" to SecurityEngine.shortHash(nextHash)
                 ),
                 referenceId = payment.id
@@ -2500,7 +2500,8 @@ class HireAdvocateRepository(
         payment: PaymentRecord,
         newStatus: PaymentStatus,
         paymentReference: String? = null,
-        issueNote: String? = null
+        issueNote: String? = null,
+        sendDisputeEmail: Boolean = true
     ): Result<Unit> {
         val path = "payments/${payment.id}"
         return try {
@@ -2579,6 +2580,22 @@ class HireAdvocateRepository(
                     enquiryId = payment.enquiryId,
                     paymentId = payment.id
                 )
+                if (sendDisputeEmail) {
+                    queueTransactionalEmail(
+                        eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                        recipientUid = payment.advocateId,
+                        recipientName = payment.advocateName,
+                        recipientRole = "ADVOCATE",
+                        headline = "Escrow Flagged (${newStatus.label}): ${payment.invoiceNumber}",
+                        introLine = "${payment.clientName} flagged payment ${payment.invoiceNumber} (Rs. ${payment.effectiveTotalInr}) as ${newStatus.label}.",
+                        details = listOf(
+                            "Invoice Number" to payment.invoiceNumber,
+                            "Disputed Amount" to "Rs. ${payment.effectiveTotalInr}",
+                            "Reason" to (issueNote?.trim()?.take(200)?.ifBlank { "Pending client clarification" } ?: "Pending client clarification")
+                        ),
+                        referenceId = payment.id
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2632,6 +2649,22 @@ class HireAdvocateRepository(
                 senderNameOverride = payment.advocateName,
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_RELEASED,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Direct Chamber Payment Receipt: Rs. ${payment.effectiveTotalInr} (${payment.invoiceNumber})",
+                introLine = "${payment.advocateName} acknowledged receipt of your direct chamber fee payment for ${payment.invoiceNumber}.",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Advocate" to payment.advocateName,
+                    "Amount Paid" to "Rs. ${payment.effectiveTotalInr}",
+                    "Reference" to (paymentReference?.trim()?.take(80) ?: "Direct Chamber Receipt"),
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -3350,7 +3383,12 @@ class HireAdvocateRepository(
             val cleanUpi = upiId.trim().lowercase()
 
             require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
-            require(Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$").matches(cleanUpi)) {
+            require(
+                Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$").matches(cleanUpi) &&
+                    !cleanUpi.contains("..") &&
+                    !cleanUpi.endsWith(".") &&
+                    !cleanUpi.endsWith("-")
+            ) {
                 "Enter a valid UPI ID (e.g., name@okicici or advname@ybl)."
             }
 
@@ -3980,7 +4018,10 @@ class HireAdvocateRepository(
             require(cleanDesc.isNotEmpty()) { "Matter description is required." }
             val clientUid = client.id.ifBlank { client.userId }
             val advUid = advocate.id.ifBlank { advocate.userId }
-            val participants = listOf(clientUid, advUid).distinct()
+            require(clientUid.isNotBlank() && advUid.isNotBlank() && clientUid != advUid) {
+                "Client and Advocate must be two distinct user accounts."
+            }
+            val participants = listOf(clientUid, advUid)
             val payload = sanitizeMap(
                 mapOf(
                     "clientId" to clientUid,
@@ -4055,6 +4096,31 @@ class HireAdvocateRepository(
             updates["updatedAt"] = FieldValue.serverTimestamp()
 
             db.collection("enquiries").document(enquiry.id).update(updates).await()
+            val prevStatus = EnquiryStatus.fromWire(enquiry.status)
+            if ((status == EnquiryStatus.COMPLETED || status == EnquiryStatus.CLOSED) && status != prevStatus) {
+                val closeHeadline = "Matter ${status.label} by Admin: ${subject.trim().take(60)}"
+                val closeIntro = "Super Admin marked matter '${subject.trim()}' as ${status.label}. Chat and document uploads are now archived in read-only mode."
+                queueTransactionalEmail(
+                    eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                    recipientUid = enquiry.clientId,
+                    recipientName = enquiry.clientName,
+                    recipientRole = "CLIENT",
+                    headline = closeHeadline,
+                    introLine = closeIntro,
+                    details = listOf("Matter" to subject.trim(), "Status" to status.label),
+                    referenceId = enquiry.id
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.MATTER_COMPLETED_CLOSED,
+                    recipientUid = enquiry.advocateId,
+                    recipientName = enquiry.advocateName,
+                    recipientRole = "ADVOCATE",
+                    headline = closeHeadline,
+                    introLine = closeIntro,
+                    details = listOf("Matter" to subject.trim(), "Status" to status.label),
+                    referenceId = enquiry.id
+                )
+            }
             recordAuditLog(
                 actorRole = "ADMIN",
                 action = "ADMIN_UPDATE_ENQUIRY",
@@ -5161,7 +5227,8 @@ class HireAdvocateRepository(
                     clientUpdatePayment(
                         payment = payment,
                         newStatus = PaymentStatus.DISPUTED,
-                        issueNote = "4-Stage Escrow Dispute $caseNumber: ${reasonCategory.label} — ${cleanSummary.take(180)}"
+                        issueNote = "4-Stage Escrow Dispute $caseNumber: ${reasonCategory.label} — ${cleanSummary.take(180)}",
+                        sendDisputeEmail = false
                     )
                 }
             }
@@ -5291,6 +5358,21 @@ class HireAdvocateRepository(
                 senderNameOverride = actorName,
                 enquiryId = dispute.enquiryId,
                 paymentId = dispute.paymentId
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                recipientUid = otherUid,
+                recipientName = if (otherUid == dispute.advocateId) dispute.advocateName else dispute.clientName,
+                recipientRole = otherRole,
+                headline = "Counter-Offer Proposal on ${dispute.caseNumber}",
+                introLine = "$actorName submitted Settlement Proposal #${dispute.offerCount + 1L} on ${dispute.caseNumber}.",
+                details = listOf(
+                    "Case Number" to dispute.caseNumber,
+                    "Proposed Split" to "Client Rs. $clampedRefund / Advocate Rs. $clampedRelease",
+                    "Rationale" to cleanNote.take(200),
+                    "Fee" to "Rs. 0 (BCI Rule 36)"
+                ),
+                referenceId = dispute.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -5750,6 +5832,64 @@ class HireAdvocateRepository(
                 privilegeRedactionConfirmed = true
             )
 
+            // Restore mirrored payment & milestone status if Client filed/withdrew and payment is stuck in DISPUTED/REFUND_REQUESTED
+            if (uid == dispute.clientId) {
+                runCatching {
+                    val paySnap = db.collection("payments").document(dispute.paymentId).get().await()
+                    val pay = paySnap.toObject(PaymentRecord::class.java)
+                    if (pay != null && pay.effectiveRefundedInr == 0L &&
+                        PaymentStatus.fromWire(pay.status) in listOf(PaymentStatus.DISPUTED, PaymentStatus.REFUND_REQUESTED)
+                    ) {
+                        val restoredStatus = when {
+                            pay.releasedAt != null -> PaymentStatus.RELEASED
+                            pay.escrowFundedAt != null -> PaymentStatus.ESCROW_FUNDED
+                            else -> PaymentStatus.PAID
+                        }
+                        val payPrevHash = pay.ledgerHash ?: "GENESIS"
+                        val payNextHash = SecurityEngine.computePaymentLedgerHash(
+                            paymentId = pay.id,
+                            enquiryId = pay.enquiryId,
+                            milestoneId = pay.milestoneId,
+                            totalAmountInr = pay.effectiveTotalInr,
+                            refundedAmountInr = 0L,
+                            status = restoredStatus.wireValue,
+                            actorUid = uid,
+                            previousHash = payPrevHash
+                        )
+                        db.collection("payments").document(pay.id).update(
+                            mapOf(
+                                "status" to restoredStatus.wireValue,
+                                "issueNote" to "Dispute ${dispute.caseNumber} withdrawn: ${cleanReason.take(200)}",
+                                "previousLedgerHash" to payPrevHash,
+                                "ledgerHash" to payNextHash,
+                                "lastActorUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+
+                        pay.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                            val msRef = db.collection("enquiries").document(pay.enquiryId)
+                                .collection("milestones").document(msId)
+                            val msSnap = msRef.get().await()
+                            if (msSnap.exists() && msSnap.getString("status") == MilestoneStatus.DISPUTED.wireValue) {
+                                val nextMsStatus = when {
+                                    restoredStatus == PaymentStatus.RELEASED -> MilestoneStatus.APPROVED.wireValue
+                                    !msSnap.getString("deliverableNote").isNullOrBlank() -> MilestoneStatus.DELIVERED.wireValue
+                                    else -> MilestoneStatus.ESCROW_FUNDED.wireValue
+                                }
+                                msRef.update(
+                                    mapOf(
+                                        "status" to nextMsStatus,
+                                        "revisionFeedback" to "Dispute withdrawn by client",
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
+                    }
+                }
+            }
+
             val otherUid = if (uid == dispute.clientId) dispute.advocateId else dispute.clientId
             val otherRole = if (uid == dispute.clientId) "ADVOCATE" else "CLIENT"
             sendNotification(
@@ -5761,6 +5901,20 @@ class HireAdvocateRepository(
                 senderNameOverride = actorName,
                 enquiryId = dispute.enquiryId,
                 paymentId = dispute.paymentId
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_RESOLVED,
+                recipientUid = otherUid,
+                recipientName = if (otherUid == dispute.advocateId) dispute.advocateName else dispute.clientName,
+                recipientRole = otherRole,
+                headline = "Dispute Withdrawn: ${dispute.caseNumber}",
+                introLine = "$actorName voluntarily withdrew escrow dispute ${dispute.caseNumber}. Standard escrow terms have resumed.",
+                details = listOf(
+                    "Case Number" to dispute.caseNumber,
+                    "Matter" to dispute.matterTitle,
+                    "Reason" to cleanReason.take(200)
+                ),
+                referenceId = dispute.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -5874,6 +6028,25 @@ class HireAdvocateRepository(
                 payUpdates["lastActorUid"] = uid
                 payUpdates["updatedAt"] = FieldValue.serverTimestamp()
                 db.collection("payments").document(payment.id).update(payUpdates).await()
+
+                payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                    val targetMsStatus = if (targetPayStatus == PaymentStatus.REFUNDED) {
+                        MilestoneStatus.REFUNDED.wireValue
+                    } else {
+                        MilestoneStatus.APPROVED.wireValue
+                    }
+                    runCatching {
+                        db.collection("enquiries").document(payment.enquiryId)
+                            .collection("milestones").document(msId)
+                            .update(
+                                mapOf(
+                                    "status" to targetMsStatus,
+                                    "revisionFeedback" to "Stage 4 Escrow Order ${dispute.caseNumber}",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
+                }
             }
 
             val noticeBody = "Stage 4 Escrow Order issued on ${dispute.caseNumber}: Client Refund ₹$finalRefund / Advocate Release ₹$finalRelease.${creditNote?.let { " Credit Note: $it." } ?: ""} Statutory legal rights remain fully preserved."
@@ -6004,6 +6177,31 @@ class HireAdvocateRepository(
                 severity = "HIGH",
                 targetId = dispute.id,
                 details = "${dispute.caseNumber}: chargebackHold=$hold. ${cleanNote.take(160)}"
+            )
+            val holdHeadline = if (hold) {
+                "Chargeback Hold Activated: ${dispute.caseNumber}"
+            } else {
+                "Chargeback Hold Cleared: ${dispute.caseNumber}"
+            }
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                recipientUid = dispute.clientId,
+                recipientName = dispute.clientName,
+                recipientRole = "CLIENT",
+                headline = holdHeadline,
+                introLine = cleanNote,
+                details = listOf("Case Number" to dispute.caseNumber, "Hold Status" to if (hold) "Frozen" else "Lifted"),
+                referenceId = dispute.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
+                recipientUid = dispute.advocateId,
+                recipientName = dispute.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = holdHeadline,
+                introLine = cleanNote,
+                details = listOf("Case Number" to dispute.caseNumber, "Hold Status" to if (hold) "Frozen" else "Lifted"),
+                referenceId = dispute.id
             )
             Result.success(Unit)
         } catch (e: CancellationException) {

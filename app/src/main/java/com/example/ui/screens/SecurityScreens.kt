@@ -98,11 +98,13 @@ fun AppLockOverlayScreen(
     preferences: AppPreferences,
     onUnlocked: () -> Unit,
     onPinFailed: (Int) -> Unit,
-    onPinVerifiedReset: () -> Unit
+    onPinVerifiedReset: () -> Unit,
+    onForgotPinSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var showForgotDialog by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val remainingLockSec = ((preferences.pinLockoutUntilMs - nowMs) / 1000L).coerceAtLeast(0L)
@@ -244,7 +246,41 @@ fun AppLockOverlayScreen(
                     Text("Unlock with Fingerprint / Face")
                 }
             }
+
+            TextButton(
+                onClick = { showForgotDialog = true },
+                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFD6E2F5)),
+                modifier = Modifier.testTag("app_lock_forgot_pin_button")
+            ) {
+                Text("Forgot App PIN? Sign out & reset")
+            }
         }
+    }
+
+    if (showForgotDialog) {
+        AlertDialog(
+            onDismissRequest = { showForgotDialog = false },
+            title = { Text("Reset App Vault PIN?") },
+            text = {
+                Text(
+                    "To protect your legal records, resetting a forgotten App Vault PIN signs you out of Google Sign-In and clears local PIN lock settings. Your cloud matters and escrow ledger remain safely stored."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForgotDialog = false
+                        onForgotPinSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Sign Out & Reset PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgotDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -321,12 +357,22 @@ fun PinAuthModal(
                         color = MaterialTheme.colorScheme.error
                     )
                 } else if (errorText != null) {
-                    Text(
-                        text = errorText!!,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = errorText!!,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                        if (purpose == PinDialogPurpose.VERIFY_PAYMENT_PIN) {
+                            Text(
+                                text = "Forgot PIN? Reset it in Profile -> Security & Privacy Vault.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
 
                 NumericPinPad(

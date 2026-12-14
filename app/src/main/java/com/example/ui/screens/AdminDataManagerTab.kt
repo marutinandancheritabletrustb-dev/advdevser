@@ -1076,8 +1076,10 @@ private fun AdminEnquiryCrudDialog(
     var feeText by remember(existing) { mutableStateOf(existing?.feeEstimateInr?.toString() ?: "") }
     var status by remember(existing) { mutableStateOf(EnquiryStatus.fromWire(existing?.status)) }
 
+    val sameAccountSelected = existing == null && selectedClient != null && selectedAdvocate != null &&
+        (selectedClient!!.id == selectedAdvocate!!.id || selectedClient!!.id == selectedAdvocate!!.userId)
     val valid = subject.trim().length >= 3 && description.trim().isNotEmpty() &&
-        (existing != null || (selectedClient != null && selectedAdvocate != null))
+        (existing != null || (selectedClient != null && selectedAdvocate != null && !sameAccountSelected))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1090,15 +1092,22 @@ private fun AdminEnquiryCrudDialog(
                 if (existing == null) {
                     Text("Select Client", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        users.take(10).forEach { u ->
+                        users.take(30).forEach { u ->
                             FilterChip(selected = selectedClient?.id == u.id, onClick = { selectedClient = u }, label = { Text(u.displayName) })
                         }
                     }
                     Text("Select Advocate", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        advocates.take(10).forEach { a ->
+                        advocates.take(30).forEach { a ->
                             FilterChip(selected = selectedAdvocate?.id == a.id, onClick = { selectedAdvocate = a }, label = { Text(a.fullName) })
                         }
+                    }
+                    if (sameAccountSelected) {
+                        Text(
+                            "Client and Advocate cannot be the same user account.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 } else {
                     Text("Status", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -85,6 +86,7 @@ import com.example.core.SecurityEngine
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateWalletSummary
 import com.example.data.DisputeStage
+import com.example.data.EnquiryStatus
 import com.example.data.EscrowDispute
 import com.example.data.LegalEnquiry
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
@@ -580,7 +582,12 @@ fun EscrowPaymentHubScreen(
                                     },
                                     onAdvocateRefund = { refundTarget = pay },
                                     onAdvocateMarkPaid = {
-                                        onAdvocateAcknowledgePaid(pay, "DIRECT-RCV-${(1000..9999).random()}")
+                                        onRequirePaymentPin(
+                                            "Confirm Direct Payment Receipt",
+                                            "Mark invoice ${pay.invoiceNumber} (₹${pay.effectiveTotalInr}) as PAID in direct chamber ledger."
+                                        ) {
+                                            onAdvocateAcknowledgePaid(pay, "DIRECT-RCV-${(1000..9999).random()}")
+                                        }
                                     }
                                 )
                             }
@@ -1185,7 +1192,22 @@ private fun ProPaymentLedgerCard(
                     else -> Unit
                 }
             }
-            if (linkedDispute != null && (status.isTerminal() || (isClient && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)))) {
+            if (isClient && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)) {
+                OutlinedButton(
+                    onClick = onOpenDisputeCase,
+                    modifier = Modifier.fillMaxWidth().testTag("pay_view_dispute_${payment.id}")
+                ) {
+                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (linkedDispute != null) {
+                            "View Dispute ${linkedDispute.caseNumber} (${DisputeStage.fromWire(linkedDispute.stage).shortLabel})"
+                        } else {
+                            "Open 4-Stage Escrow Dispute (₹0 Fee)"
+                        }
+                    )
+                }
+            } else if (linkedDispute != null && status.isTerminal()) {
                 OutlinedButton(
                     onClick = onOpenDisputeCase,
                     modifier = Modifier.fillMaxWidth().testTag("pay_view_dispute_${payment.id}")
@@ -1205,7 +1227,10 @@ private fun CreateProGstInvoiceDialog(
     onDismiss: () -> Unit,
     onCreate: (enquiry: LegalEnquiry, baseAmountInr: Long, description: String, applyGst18: Boolean) -> Unit
 ) {
-    var selectedEnquiry by remember { mutableStateOf(enquiries.firstOrNull()) }
+    val prioritizedEnquiries = remember(enquiries) {
+        enquiries.sortedBy { EnquiryStatus.fromWire(it.status).terminal() }
+    }
+    var selectedEnquiry by remember(prioritizedEnquiries) { mutableStateOf(prioritizedEnquiries.firstOrNull()) }
     var baseAmountText by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var applyGst18 by remember { mutableStateOf(false) }
@@ -1217,19 +1242,29 @@ private fun CreateProGstInvoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text("Create Pro GST Fee Invoice") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Select Matter:", style = MaterialTheme.typography.labelMedium)
-                enquiries.take(4).forEach { enq ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { selectedEnquiry = enq },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selectedEnquiry?.id == enq.id, onClick = { selectedEnquiry = enq })
-                        Text(
-                            text = "${enq.subject} (${enq.clientName})",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1
-                        )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 170.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    prioritizedEnquiries.take(25).forEach { enq ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { selectedEnquiry = enq },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = selectedEnquiry?.id == enq.id, onClick = { selectedEnquiry = enq })
+                            Text(
+                                text = "${enq.subject} (${enq.clientName})",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(

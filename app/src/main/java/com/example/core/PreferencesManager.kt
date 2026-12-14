@@ -173,6 +173,19 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun clearAllPinSecurity() {
+        context.hireAdvocateDataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_ENABLED] = false
+            prefs[Keys.BIOMETRIC_ENABLED] = false
+            prefs[Keys.APP_PIN_SALT] = ""
+            prefs[Keys.APP_PIN_HASH] = ""
+            prefs[Keys.PAYMENT_PIN_SALT] = ""
+            prefs[Keys.PAYMENT_PIN_HASH] = ""
+            prefs[Keys.FAILED_PIN_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
     suspend fun recordLocalBackupMeta(timestampMs: Long, fileName: String) {
         context.hireAdvocateDataStore.edit { prefs ->
             prefs[Keys.LAST_LOCAL_BACKUP_MS] = timestampMs

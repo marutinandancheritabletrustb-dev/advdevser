@@ -185,7 +185,7 @@ fun AgentDashboardScreen(
                                 Text("Milestones")
                             }
                             OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
-                                Text("Chat")
+                                Text(if (st.terminal()) "Chat Archive" else "Chat")
                             }
                         }
                     }
