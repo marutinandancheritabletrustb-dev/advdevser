@@ -4,10 +4,8 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,13 +61,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -98,9 +92,6 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.max
 
 fun formatTimestamp(ts: Timestamp?): String {
     val date = ts?.toDate() ?: Date()
@@ -404,186 +395,6 @@ fun AdvocateDirectoryCard(
                     Text(strings.submitEnquiry, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun AdvocateInteractiveMapCanvas(
-    userLocation: ResolvedLocation,
-    advocates: List<AdvocateWithDistance>,
-    selectedRadiusKm: Int?,
-    onViewProfile: (AdvocateProfile) -> Unit,
-    onSubmitEnquiry: (AdvocateProfile) -> Unit,
-    modifier: Modifier = Modifier,
-    favoriteIds: Set<String> = emptySet(),
-    onToggleFavorite: ((AdvocateProfile) -> Unit)? = null,
-    reviewsByAdvocate: Map<String, List<AdvocateReview>> = emptyMap()
-) {
-    var selectedItem by remember(advocates) { mutableStateOf(advocates.firstOrNull()) }
-    val maxPlotKm = remember(advocates, selectedRadiusKm) {
-        selectedRadiusKm?.toDouble()
-            ?: max(25.0, (advocates.maxOfOrNull { it.distanceKm } ?: 50.0) * 1.15)
-    }
-
-    val pinCoordinates = remember(advocates, userLocation, maxPlotKm) {
-        advocates.map { item ->
-            val dLatKm = (item.advocate.latitude - userLocation.latitude) * 111.0
-            val dLonKm = (item.advocate.longitude - userLocation.longitude) * 111.0 *
-                cos(Math.toRadians(userLocation.latitude))
-            val normX = (dLonKm / maxPlotKm).toFloat().coerceIn(-0.88f, 0.88f)
-            val normY = (-dLatKm / maxPlotKm).toFloat().coerceIn(-0.88f, 0.88f)
-            Triple(item, normX, normY)
-        }
-    }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(310.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF173866), NavyDark)
-                    )
-                )
-                .pointerInput(pinCoordinates) {
-                    detectTapGestures { tap ->
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val radiusPx = minOf(size.width, size.height) * 0.44f
-                        val hit = pinCoordinates.minByOrNull { (_, nx, ny) ->
-                            val px = cx + nx * radiusPx
-                            val py = cy + ny * radiusPx
-                            hypot(tap.x - px, tap.y - py)
-                        }
-                        if (hit != null) {
-                            val px = cx + hit.second * radiusPx
-                            val py = cy + hit.third * radiusPx
-                            if (hypot(tap.x - px, tap.y - py) <= 68f) {
-                                selectedItem = hit.first
-                            }
-                        }
-                    }
-                }
-                .testTag("advocate_map_canvas")
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val maxR = minOf(size.width, size.height) * 0.44f
-                val gridColor = Color.White.copy(alpha = 0.10f)
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-
-                // Topographic compass grid lines
-                drawLine(gridColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
-                drawLine(gridColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1f)
-
-                // Concentric distance rings
-                listOf(0.33f, 0.66f, 1.0f).forEach { factor ->
-                    drawCircle(
-                        color = GoldAccent.copy(alpha = 0.28f),
-                        radius = maxR * factor,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.5f, pathEffect = dashEffect)
-                    )
-                }
-
-                // User current GPS / selected center marker
-                drawCircle(
-                    color = Color(0xFF42A5F5).copy(alpha = 0.25f),
-                    radius = 22f,
-                    center = Offset(cx, cy)
-                )
-                drawCircle(
-                    color = Color(0xFF42A5F5),
-                    radius = 9f,
-                    center = Offset(cx, cy)
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 9f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 2.5f)
-                )
-
-                // Advocate office pins from real geographic coordinates
-                pinCoordinates.forEach { (item, nx, ny) ->
-                    val px = cx + nx * maxR
-                    val py = cy + ny * maxR
-                    val isSelected = selectedItem?.advocate?.id == item.advocate.id
-                    val pinColor = if (item.advocate.verificationStatus == "VERIFIED") GoldAccent else Color(0xFF90CAF9)
-                    if (isSelected) {
-                        drawCircle(
-                            color = pinColor.copy(alpha = 0.35f),
-                            radius = 26f,
-                            center = Offset(px, py)
-                        )
-                    }
-                    drawCircle(
-                        color = pinColor,
-                        radius = if (isSelected) 13f else 9.5f,
-                        center = Offset(px, py)
-                    )
-                    drawCircle(
-                        color = NavyDark,
-                        radius = if (isSelected) 5f else 3.5f,
-                        center = Offset(px, py)
-                    )
-                }
-            }
-
-            // Map legend overlay
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp),
-                color = NavyDark.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f))
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text(
-                        text = "${userLocation.city}, ${userLocation.state}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Radius scale: ${maxPlotKm.toInt()} km • ${advocates.size} office pin(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GoldAccent
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp),
-                color = NavyDark.copy(alpha = 0.8f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text(
-                    text = "Tap any gold office pin",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        if (selectedItem != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            val selAdv = selectedItem!!.advocate
-            AdvocateDirectoryCard(
-                item = selectedItem!!,
-                onViewProfile = { onViewProfile(selAdv) },
-                onSubmitEnquiry = { onSubmitEnquiry(selAdv) },
-                isFavorite = selAdv.id in favoriteIds,
-                onToggleFavorite = onToggleFavorite?.let { cb -> { cb(selAdv) } },
-                reviews = reviewsByAdvocate[selAdv.id].orEmpty()
-            )
         }
     }
 }

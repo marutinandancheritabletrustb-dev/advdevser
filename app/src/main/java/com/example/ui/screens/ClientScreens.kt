@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
@@ -128,6 +129,7 @@ import com.example.ui.components.VerificationBadgeChip
 import com.example.ui.components.formatDistanceKm
 import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.openAdvocateDirectionsInMaps
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.ErrorCrimsonBg
 import com.example.ui.theme.EscrowEmerald
@@ -465,7 +467,8 @@ fun ClientHomeScreen(
                             onSubmitEnquiry = onSubmitEnquiry,
                             favoriteIds = favoriteAdvocateIds,
                             onToggleFavorite = onToggleFavorite,
-                            reviewsByAdvocate = reviewsByAdvocate
+                            reviewsByAdvocate = reviewsByAdvocate,
+                            onOpenLocationPicker = onOpenLocationPicker
                         )
                     }
                 } else {
@@ -699,7 +702,9 @@ fun DiscoverAdvocatesScreen(
                                 onSubmitEnquiry = onSubmitEnquiry,
                                 favoriteIds = favoriteAdvocateIds,
                                 onToggleFavorite = onToggleFavorite,
-                                reviewsByAdvocate = reviewsByAdvocate
+                                reviewsByAdvocate = reviewsByAdvocate,
+                                onRadiusChanged = { km -> onUpdateFilters { it.copy(radiusKm = km) } },
+                                onOpenLocationPicker = onOpenLocationPicker
                             )
                         }
                     }
@@ -1065,6 +1070,21 @@ fun AdvocateDetailScreen(
                 ProfileRow("City / District / State", "${advocate.city}, ${advocate.district}, ${advocate.state} - ${advocate.pinCode}")
                 ProfileRow("Verified Coordinates", String.format(Locale.US, "%.4f° N, %.4f° E", advocate.latitude, advocate.longitude))
                 ProfileRow("Profile Updated", formatTimestamp(advocate.updatedAt ?: advocate.createdAt))
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { openAdvocateDirectionsInMaps(context, advocate) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_open_maps_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Directions,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Chamber in Maps")
+                }
             }
 
             if (!advocate.bioSummary.isNullOrBlank()) {
