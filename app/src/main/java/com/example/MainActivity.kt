@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -120,6 +121,7 @@ import com.example.ui.screens.AgentDashboardScreen
 import com.example.ui.screens.AgentRegistrationScreen
 import com.example.ui.screens.AppLockOverlayScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CaseMarketHubScreen
 import com.example.ui.screens.ClientHomeScreen
 import com.example.ui.screens.ClientRegistrationScreen
 import com.example.ui.screens.ClientWorkHubScreen
@@ -171,6 +173,7 @@ class MainActivity : ComponentActivity() {
 private enum class MainTab(val icon: ImageVector) {
     HOME(Icons.Filled.Home),
     DISCOVER(Icons.Filled.Search),
+    MARKET(Icons.Filled.Storefront),
     WORK(Icons.Filled.WorkHistory),
     MESSAGES(Icons.Filled.Forum),
     PROFILE(Icons.Filled.Person)
@@ -187,6 +190,7 @@ private sealed interface ActiveSubScreen {
     data class AdvocateDetail(val advocate: AdvocateProfile) : ActiveSubScreen
     data class SubmitEnquiry(val advocate: AdvocateProfile) : ActiveSubScreen
     data class Chat(val enquiry: LegalEnquiry) : ActiveSubScreen
+    data object MessagesList : ActiveSubScreen
     data class MatterWorkspace(val enquiryId: String) : ActiveSubScreen
     data object Payments : ActiveSubScreen
     data class DisputeCenter(
@@ -547,6 +551,13 @@ private fun AuthenticatedHireAdvocateShell(
     val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
     val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
     val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
+    val selectedRequirementId by vm.selectedRequirementId.collectAsStateWithLifecycle()
+    val openCaseRequirementsState by vm.openCaseRequirementsState.collectAsStateWithLifecycle()
+    val myCaseRequirementsState by vm.myCaseRequirementsState.collectAsStateWithLifecycle()
+    val myCaseBidsState by vm.myCaseBidsState.collectAsStateWithLifecycle()
+    val selectedRequirementBidsState by vm.selectedRequirementBidsState.collectAsStateWithLifecycle()
+    val adminAllRequirementsState by vm.adminAllRequirementsState.collectAsStateWithLifecycle()
+    val adminAllBidsState by vm.adminAllBidsState.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
         if (isAdmin && adminModeActive && backupSchedule.enabled) {
@@ -843,6 +854,14 @@ private fun AuthenticatedHireAdvocateShell(
                             vm.adminUpdateEmailRecord(rec, st, email, mode, err)
                         },
                         onDeleteEmailRecord = { vm.adminDeleteEmailRecord(it) },
+                        caseRequirementsState = adminAllRequirementsState,
+                        caseBidsState = adminAllBidsState,
+                        onAdminModerateRequirement = { req, st, reason ->
+                            vm.adminModerateCaseRequirement(req, st, reason)
+                        },
+                        onAdminDeleteRequirement = { req ->
+                            vm.adminDeleteCaseRequirement(req)
+                        },
                         onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
@@ -1082,6 +1101,32 @@ private fun AuthenticatedHireAdvocateShell(
                                         subScreen = ActiveSubScreen.None
                                     }
                                 )
+                            }
+
+                            is ActiveSubScreen.MessagesList -> {
+                                BackHandler { subScreen = ActiveSubScreen.None }
+                                Scaffold(
+                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    topBar = {
+                                        PremiumSubScreenTopBar(
+                                            title = strings.navMessages,
+                                            subtitle = "Confidential Client–Advocate Chats",
+                                            onBack = { subScreen = ActiveSubScreen.None },
+                                            backTestTag = "messages_subscreen_back_btn"
+                                        )
+                                    }
+                                ) { msgPadding ->
+                                    Box(modifier = Modifier.fillMaxSize().padding(msgPadding)) {
+                                        MessagesListScreen(
+                                            enquiriesState = myEnquiriesState,
+                                            currentUserId = vm.currentUserId,
+                                            onOpenChat = { enq ->
+                                                vm.openChatForEnquiry(enq.id)
+                                                subScreen = ActiveSubScreen.Chat(enq)
+                                            }
+                                        )
+                                    }
+                                }
                             }
 
                             is ActiveSubScreen.MatterWorkspace -> {
@@ -1431,6 +1476,11 @@ private fun AuthenticatedHireAdvocateShell(
                                                     activeTab = if (profile.role == UserRole.CLIENT.wireValue) MainTab.WORK else MainTab.HOME
                                                 }
                                             }
+                                            NotificationCategory.CASE_MARKET -> {
+                                                notif.requirementId?.let { vm.selectCaseRequirement(it) }
+                                                subScreen = ActiveSubScreen.None
+                                                activeTab = MainTab.MARKET
+                                            }
                                             NotificationCategory.GRIEVANCE -> {
                                                 subScreen = ActiveSubScreen.GrievanceCenter
                                             }
@@ -1465,22 +1515,23 @@ private fun AuthenticatedHireAdvocateShell(
                                     UserRole.CLIENT -> listOf(
                                         Triple(MainTab.HOME, strings.navHome, Icons.Filled.Home),
                                         Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                                        Triple(MainTab.MARKET, strings.navMarket, Icons.Filled.Storefront),
                                         Triple(MainTab.WORK, strings.navMyWork, Icons.Filled.WorkHistory),
-                                        Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
                                         Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
                                     )
 
                                     UserRole.ADVOCATE -> listOf(
                                         Triple(MainTab.HOME, "Workspace", Icons.Filled.Gavel),
                                         Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                                        Triple(MainTab.MARKET, strings.navMarket, Icons.Filled.Storefront),
                                         Triple(MainTab.WORK, "Wallet", Icons.Filled.Payments),
-                                        Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
                                         Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
                                     )
 
                                     UserRole.AGENT -> listOf(
                                         Triple(MainTab.HOME, "Agent Hub", Icons.Filled.Badge),
                                         Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
+                                        Triple(MainTab.MARKET, strings.navMarket, Icons.Filled.Storefront),
                                         Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
                                         Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
                                     )
@@ -1519,6 +1570,16 @@ private fun AuthenticatedHireAdvocateShell(
                                                         }
                                                     },
                                                     actions = {
+                                                        IconButton(
+                                                            onClick = { subScreen = ActiveSubScreen.MessagesList },
+                                                            modifier = Modifier.testTag("topbar_messages_button")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Forum,
+                                                                contentDescription = "Open Messages",
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
                                                         IconButton(
                                                             onClick = { subScreen = ActiveSubScreen.Notifications },
                                                             modifier = Modifier.testTag("topbar_notifications_button")
@@ -1765,6 +1826,68 @@ private fun AuthenticatedHireAdvocateShell(
                             onToggleFavorite = { adv -> vm.toggleFavoriteAdvocate(adv.id, adv.fullName) },
                             onViewAdvocate = { subScreen = ActiveSubScreen.AdvocateDetail(it) },
                             onSubmitEnquiry = { openSubmitEnquirySafely(it) }
+                        )
+
+                        MainTab.MARKET -> CaseMarketHubScreen(
+                            userProfile = profile,
+                            activeLocation = activeLocation,
+                            complianceConfig = complianceConfig,
+                            myAdvocateProfile = (myAdvocateState as? UiState.Success)?.data,
+                            openRequirementsState = openCaseRequirementsState,
+                            myRequirementsState = myCaseRequirementsState,
+                            myBidsState = myCaseBidsState,
+                            myEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                            selectedRequirementId = selectedRequirementId,
+                            selectedRequirementBidsState = selectedRequirementBidsState,
+                            onSelectRequirement = { vm.selectCaseRequirement(it) },
+                            onPostOrUpdateRequirement = { editId, title, area, court, desc, urg, bt, minB, maxB, city, dist, st, lat, lon, sealed ->
+                                vm.postOrUpdateCaseRequirement(
+                                    editingRequirementId = editId,
+                                    title = title,
+                                    practiceArea = area,
+                                    courtType = court,
+                                    description = desc,
+                                    urgency = urg,
+                                    budgetType = bt,
+                                    budgetMinInr = minB,
+                                    budgetMaxInr = maxB,
+                                    city = city,
+                                    district = dist,
+                                    state = st,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    sealAllBids = sealed
+                                )
+                            },
+                            onUpdateRequirementStatus = { req, nextSt ->
+                                vm.updateCaseRequirementStatus(req, nextSt)
+                            },
+                            onSubmitOrUpdateBid = { req, fee, days, summary, milestones, sealed ->
+                                vm.submitOrUpdateCaseBid(req, fee, days, summary, milestones, sealed)
+                            },
+                            onWithdrawBid = { bid, req -> vm.withdrawCaseBid(bid, req) },
+                            onShortlistBid = { bid, req, shortlist -> vm.shortlistCaseBid(bid, req, shortlist) },
+                            onAwardBid = { req, bid, allBids ->
+                                vm.awardCaseBid(req, bid, allBids) { createdEnqId ->
+                                    vm.openMatterWorkspace(createdEnqId)
+                                    subScreen = ActiveSubScreen.MatterWorkspace(createdEnqId)
+                                }
+                            },
+                            onViewAdvocateProfile = { adv -> subScreen = ActiveSubScreen.AdvocateDetail(adv) },
+                            onOpenWorkspace = { enqId ->
+                                vm.openMatterWorkspace(enqId)
+                                subScreen = ActiveSubScreen.MatterWorkspace(enqId)
+                            },
+                            onOpenVerification = {
+                                val hasAdvProfile = (myAdvocateState as? UiState.Success)?.data != null
+                                if (!hasAdvProfile) {
+                                    subScreen = ActiveSubScreen.EditAdvocateProfile
+                                } else {
+                                    activeTab = MainTab.HOME
+                                    vm.showMessage("Upload your Bar Council Certificate & ID in the Verification section below.")
+                                }
+                            },
+                            onShowMessage = { vm.showMessage(it) }
                         )
 
                         MainTab.WORK -> ClientWorkHubScreen(

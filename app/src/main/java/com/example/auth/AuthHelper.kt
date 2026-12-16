@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
 const val BOOTSTRAPPED_ADMIN_EMAIL = "marutinandancheritabletrustb@gmail.com"
@@ -132,6 +133,10 @@ fun attemptAutoSignIn(
         onAuthSuccess(existing)
         return
     }
+    if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+        onUnauthenticated()
+        return
+    }
     val clientId = resolveDefaultWebClientId(context) ?: run {
         onUnauthenticated()
         return
@@ -147,7 +152,12 @@ fun attemptAutoSignIn(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val cred = credentialManager.getCredential(activityContext, request).credential
+            val cred = withTimeoutOrNull(2_500L) {
+                credentialManager.getCredential(activityContext, request).credential
+            } ?: run {
+                onUnauthenticated()
+                return@launch
+            }
             exchangeGoogleCredentialForFirebase(cred)
                 .onSuccess { onAuthSuccess(it) }
                 .onFailure { onUnauthenticated() }

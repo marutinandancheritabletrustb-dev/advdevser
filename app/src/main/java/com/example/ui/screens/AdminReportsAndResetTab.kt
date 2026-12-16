@@ -62,6 +62,8 @@ import com.example.data.AdminDatabaseTable
 import com.example.data.AdminReportType
 import com.example.data.AdvocateProfile
 import com.example.data.AuditLog
+import com.example.data.CaseBid
+import com.example.data.CaseRequirement
 import com.example.data.ComplaintRecord
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
@@ -106,6 +108,8 @@ fun AdminReportsTab(
     withdrawals: List<PayoutWithdrawal>,
     complaints: List<ComplaintRecord>,
     auditLogs: List<AuditLog>,
+    caseRequirements: List<CaseRequirement> = emptyList(),
+    caseBids: List<CaseBid> = emptyList(),
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -136,6 +140,18 @@ fun AdminReportsTab(
     val filteredLogs = remember(auditLogs, selectedRange, q) {
         auditLogs.filter { it.createdAt.inReportWindow(selectedRange.days) && (q.isEmpty() || it.action.lowercase().contains(q) || it.details.lowercase().contains(q)) }
     }
+    val filteredReqs = remember(caseRequirements, selectedRange, q) {
+        caseRequirements.filter {
+            it.createdAt.inReportWindow(selectedRange.days) &&
+                (q.isEmpty() || it.title.lowercase().contains(q) || it.clientDisplayName.lowercase().contains(q) || it.city.lowercase().contains(q))
+        }
+    }
+    val filteredBids = remember(caseBids, selectedRange, q) {
+        caseBids.filter {
+            it.createdAt.inReportWindow(selectedRange.days) &&
+                (q.isEmpty() || it.advocateName.lowercase().contains(q) || it.advocateCity.lowercase().contains(q))
+        }
+    }
 
     val totalVolumeInr = filteredPayments.sumOf { it.effectiveTotalInr }
     val totalGstInr = filteredPayments.sumOf { it.effectiveGstInr }
@@ -151,6 +167,8 @@ fun AdminReportsTab(
         filteredWithdrawals,
         filteredComplaints,
         filteredLogs,
+        filteredReqs,
+        filteredBids,
         totalVolumeInr,
         totalGstInr,
         totalRefundedInr,
@@ -165,6 +183,8 @@ fun AdminReportsTab(
             withdrawals = filteredWithdrawals,
             complaints = filteredComplaints,
             auditLogs = filteredLogs,
+            caseRequirements = filteredReqs,
+            caseBids = filteredBids,
             totalVolumeInr = totalVolumeInr,
             totalGstInr = totalGstInr,
             totalRefundedInr = totalRefundedInr,
@@ -372,6 +392,8 @@ private fun buildReportPayload(
     withdrawals: List<PayoutWithdrawal>,
     complaints: List<ComplaintRecord>,
     auditLogs: List<AuditLog>,
+    caseRequirements: List<CaseRequirement>,
+    caseBids: List<CaseBid>,
     totalVolumeInr: Long,
     totalGstInr: Long,
     totalRefundedInr: Long,
@@ -434,6 +456,19 @@ private fun buildReportPayload(
             headers = listOf("Subject", "Client", "Advocate", "Area", "Status"),
             rows = enquiries.map { e ->
                 listOf(e.subject, e.clientName, e.advocateName, e.practiceArea, e.status)
+            }
+        )
+
+        AdminReportType.CASE_MARKET -> BuiltReportPayload(
+            kpis = listOf(
+                "Requirements" to "${caseRequirements.size}",
+                "Open Briefs" to "${caseRequirements.count { it.status == "OPEN" }}",
+                "Awarded" to "${caseRequirements.count { it.status == "AWARDED" }}",
+                "Total Bids" to "${caseBids.size}"
+            ),
+            headers = listOf("Title", "Poster", "Area / City", "Bids", "Status"),
+            rows = caseRequirements.map { r ->
+                listOf(r.title, r.clientDisplayName, "${r.practiceArea} • ${r.city}", "${r.bidCount}", r.status)
             }
         )
 

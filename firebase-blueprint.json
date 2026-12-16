@@ -121,6 +121,8 @@
         "blockedByUids": { "type": "array" },
         "consentDeclared": { "type": "boolean" },
         "participantUids": { "type": "array" },
+        "sourceRequirementId": { "type": "string" },
+        "sourceBidId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -312,7 +314,7 @@
         "actorEmail": { "type": "string" },
         "actorRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
         "action": { "type": "string" },
-        "category": { "type": "string", "enum": ["AUTH", "USER", "VERIFICATION", "ENQUIRY", "PAYMENT", "COMPLIANCE", "SECURITY", "COMPLAINT"] },
+        "category": { "type": "string", "enum": ["AUTH", "USER", "VERIFICATION", "ENQUIRY", "CASE_MARKET", "PAYMENT", "COMPLIANCE", "SECURITY", "COMPLAINT"] },
         "severity": { "type": "string", "enum": ["INFO", "WARNING", "HIGH"] },
         "targetId": { "type": "string" },
         "details": { "type": "string" },
@@ -322,7 +324,7 @@
     },
     "PlatformComplianceConfig": {
       "title": "PlatformComplianceConfig",
-      "description": "Admin-controlled BCI Rule 36 and DPDP feature toggles.",
+      "description": "Admin-controlled BCI Rule 36, Case Market, and DPDP feature toggles.",
       "type": "object",
       "properties": {
         "marketplaceProposalsEnabled": { "type": "boolean" },
@@ -335,6 +337,12 @@
         "paymentGatewayProvider": { "type": "string", "enum": ["SANDBOX_SIMULATOR", "RAZORPAY", "CASHFREE", "PHONEPE_PG", "STRIPE_INDIA"] },
         "requirePaymentPinForAll": { "type": "boolean" },
         "complianceNotice": { "type": "string" },
+        "caseMarketEnabled": { "type": "boolean" },
+        "requireVerifiedAdvocateToBid": { "type": "boolean" },
+        "sealedBidsEnabled": { "type": "boolean" },
+        "revealBidderContactBeforeAward": { "type": "boolean" },
+        "maxOpenRequirementsPerClient": { "type": "integer" },
+        "maxActiveBidsPerAdvocate": { "type": "integer" },
         "updatedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -362,12 +370,14 @@
         "recipientRole": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
-        "category": { "type": "string", "enum": ["PAYMENT", "DISPUTE", "MILESTONE", "AGREEMENT", "ENQUIRY", "CHAT", "DOCUMENT", "VERIFICATION", "GRIEVANCE", "ACCOUNT"] },
+        "category": { "type": "string", "enum": ["PAYMENT", "DISPUTE", "MILESTONE", "AGREEMENT", "ENQUIRY", "CASE_MARKET", "CHAT", "DOCUMENT", "VERIFICATION", "GRIEVANCE", "ACCOUNT"] },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "enquiryId": { "type": "string" },
         "paymentId": { "type": "string" },
         "complaintId": { "type": "string" },
+        "requirementId": { "type": "string" },
+        "bidId": { "type": "string" },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "readAt": { "type": "string", "format": "date-time" }
@@ -592,6 +602,77 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["to", "message", "eventType", "recipientUid", "recipientName", "recipientRole", "subjectPreview", "status", "deliveryMode", "triggeredByUid", "sandboxMode", "createdAt", "updatedAt"]
+    },
+    "CaseRequirement": {
+      "title": "CaseRequirement",
+      "description": "Legal case requirement brief posted by Client or Agent for Advocate bidding.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientDisplayName": { "type": "string" },
+        "postedByRole": { "type": "string", "enum": ["CLIENT", "AGENT"] },
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "title": { "type": "string" },
+        "practiceArea": { "type": "string" },
+        "courtType": { "type": "string" },
+        "description": { "type": "string" },
+        "urgency": { "type": "string", "enum": ["STANDARD", "PRIORITY", "URGENT"] },
+        "budgetType": { "type": "string", "enum": ["FIXED", "RANGE"] },
+        "budgetMinInr": { "type": "integer" },
+        "budgetMaxInr": { "type": "integer" },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "sealAllBids": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["OPEN", "AWARDED", "CLOSED", "CANCELLED", "MODERATED_REMOVED"] },
+        "bidCount": { "type": "integer" },
+        "awardedBidId": { "type": "string" },
+        "awardedAdvocateId": { "type": "string" },
+        "linkedEnquiryId": { "type": "string" },
+        "closingAtMillis": { "type": "integer" },
+        "moderationReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "clientDisplayName", "postedByRole", "title", "practiceArea", "description", "urgency", "budgetType", "budgetMinInr", "budgetMaxInr", "city", "district", "state", "latitude", "longitude", "sealAllBids", "status", "bidCount", "createdAt", "updatedAt"]
+    },
+    "CaseBid": {
+      "title": "CaseBid",
+      "description": "Advocate proposal bid on a CaseRequirement with verified snapshot, chamber address, contact details, and milestone plan.",
+      "type": "object",
+      "properties": {
+        "requirementId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "advocateId": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "advocatePhotoUrl": { "type": "string" },
+        "advocateEnrollmentNumber": { "type": "string" },
+        "advocateRating": { "type": "number" },
+        "advocateTotalReviews": { "type": "integer" },
+        "advocateVerified": { "type": "boolean" },
+        "advocateChamberAddress": { "type": "string" },
+        "advocateCity": { "type": "string" },
+        "advocateDistrict": { "type": "string" },
+        "advocateState": { "type": "string" },
+        "advocateLatitude": { "type": "number" },
+        "advocateLongitude": { "type": "number" },
+        "advocateContactPhone": { "type": "string" },
+        "advocateContactEmail": { "type": "string" },
+        "distanceKmSnapshot": { "type": "number" },
+        "proposedFeeInr": { "type": "integer" },
+        "estimatedDays": { "type": "integer" },
+        "proposalSummary": { "type": "string" },
+        "proposedMilestones": { "type": "array" },
+        "isSealed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PENDING", "SHORTLISTED", "AWARDED", "NOT_SELECTED", "WITHDRAWN", "MODERATED_REMOVED"] },
+        "clientNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requirementId", "clientId", "advocateId", "advocateName", "advocateEnrollmentNumber", "advocateRating", "advocateTotalReviews", "advocateVerified", "advocateChamberAddress", "advocateCity", "advocateDistrict", "advocateState", "advocateLatitude", "advocateLongitude", "distanceKmSnapshot", "proposedFeeInr", "estimatedDays", "proposalSummary", "proposedMilestones", "isSealed", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -682,6 +763,14 @@
     "/mail/{mailId}": {
       "schema": { "$ref": "#/entities/EmailOutboxRecord" },
       "description": "Transactional email outbox & audit queue compatible with Firebase Trigger Email extension, scoped to recipientUid and Super Admin."
+    },
+    "/case_requirements/{reqId}": {
+      "schema": { "$ref": "#/entities/CaseRequirement" },
+      "description": "BCI Rule 36 compliant Case Market requirements posted by Clients and Authorized Agents."
+    },
+    "/case_bids/{bidId}": {
+      "schema": { "$ref": "#/entities/CaseBid" },
+      "description": "Advocate Case Market bids with merit-only ranking, free sealed privacy, and strict bidder/owner read isolation."
     }
   }
 }

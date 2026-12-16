@@ -2698,6 +2698,248 @@ test("Work completion locks chat/docs/milestones/invoices AND Email Management (
   );
 });
 
+// ==================== 13. CASE MARKET: REQUIREMENTS, SEALED BID ISOLATION, VERIFIED GATE & ATOMIC AWARD ====================
+test("13. Case Market enforces verified-advocate bidding gate, sealed-bid isolation, atomic workspace creation, and admin moderation", async () => {
+  const COMPETING_ADV_UID = "advocate_competitor_2";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(
+      makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "PENDING" })
+    );
+    await db.collection("advocates").doc(COMPETING_ADV_UID).set(
+      makeAdvocatePayload(COMPETING_ADV_UID, {
+        fullName: "Adv. Vikram Rathore",
+        verificationStatus: "VERIFIED",
+      })
+    );
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const competitorDb = testEnv.authenticatedContext(COMPETING_ADV_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const now = pastDate(8000);
+  const validReq = {
+    clientId: CLIENT_UID,
+    clientDisplayName: "Aarav Patel",
+    postedByRole: "CLIENT",
+    title: "Commercial Lease Breach & Eviction Suit — Surat",
+    practiceArea: "Property",
+    courtType: "Surat District & Sessions Court",
+    description: "Need representation for commercial shop lease termination notice and possession recovery suit.",
+    urgency: "PRIORITY",
+    budgetType: "RANGE",
+    budgetMinInr: 15000,
+    budgetMaxInr: 35000,
+    city: "Surat",
+    district: "Surat",
+    state: "Gujarat",
+    latitude: 21.1702,
+    longitude: 72.8311,
+    sealAllBids: false,
+    status: "OPEN",
+    bidCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Client cannot forge bidCount != 0 or pre-AWARDED status on create
+  await assertFails(
+    clientDb.collection("case_requirements").doc("req_bad").set({ ...validReq, bidCount: 3 })
+  );
+  await assertSucceeds(clientDb.collection("case_requirements").doc("req_001").set(validReq));
+
+  const validBidUnverified = {
+    requirementId: "req_001",
+    clientId: CLIENT_UID,
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    advocateEnrollmentNumber: "G/1234/2018",
+    advocateRating: 4.8,
+    advocateTotalReviews: 12,
+    advocateVerified: false,
+    advocateChamberAddress: "402, Nyay Mandir Chambers, Nanpura, Surat",
+    advocateCity: "Surat",
+    advocateDistrict: "Surat",
+    advocateState: "Gujarat",
+    advocateLatitude: 21.1862,
+    advocateLongitude: 72.8111,
+    advocateContactPhone: "+91 98250 11223",
+    advocateContactEmail: "meera.desai@example.com",
+    distanceKmSnapshot: 2.7,
+    proposedFeeInr: 22000,
+    estimatedDays: 14,
+    proposalSummary: "Complete title review, legal notice under Transfer of Property Act, and plaint drafting.",
+    proposedMilestones: [
+      {
+        orderIndex: 1,
+        title: "Notice & Lease Audit",
+        scopeDescription: "Audit registered lease deed and serve statutory quit notice.",
+        amountInr: 8000,
+        dueLabel: "5 days",
+      },
+      {
+        orderIndex: 2,
+        title: "Civil Suit Filing",
+        scopeDescription: "Draft and file civil recovery suit before Surat District Court.",
+        amountInr: 14000,
+        dueLabel: "14 days",
+      },
+    ],
+    isSealed: true,
+    status: "PENDING",
+    createdAt: pastDate(7000),
+    updatedAt: pastDate(7000),
+  };
+
+  // Unverified advocate BLOCKED while default requireVerifiedAdvocateToBid = true
+  await assertFails(advDb.collection("case_bids").doc("bid_unver").set(validBidUnverified));
+
+  // Verified competitor advocate CAN submit a sealed bid & increment bidCount
+  const validCompetitorBid = {
+    ...validBidUnverified,
+    advocateId: COMPETING_ADV_UID,
+    advocateName: "Adv. Vikram Rathore",
+    advocateVerified: true,
+    proposedFeeInr: 24000,
+  };
+  await assertSucceeds(competitorDb.collection("case_bids").doc("bid_comp_1").set(validCompetitorBid));
+  await assertSucceeds(
+    competitorDb.collection("case_requirements").doc("req_001").update({
+      bidCount: 1,
+      updatedAt: pastDate(6800),
+    })
+  );
+
+  // Strict Sealed-Bid Read Isolation: ADVOCATE_UID CANNOT read COMPETING_ADV_UID's bid!
+  await assertFails(advDb.collection("case_bids").doc("bid_comp_1").get());
+  // Owner Client and Admin CAN read the bid
+  await assertSucceeds(clientDb.collection("case_bids").doc("bid_comp_1").get());
+  await assertSucceeds(adminDb.collection("case_bids").doc("bid_comp_1").get());
+
+  // Super Admin toggles requireVerifiedAdvocateToBid = false -> now pending advocate CAN bid!
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: false,
+      caseMarketEnabled: true,
+      requireVerifiedAdvocateToBid: false,
+      sealedBidsEnabled: true,
+      revealBidderContactBeforeAward: true,
+      maxOpenRequirementsPerClient: 10,
+      maxActiveBidsPerAdvocate: 25,
+      updatedBy: ADMIN_EMAIL,
+      createdAt: pastDate(6500),
+      updatedAt: pastDate(6500),
+    })
+  );
+  await assertSucceeds(advDb.collection("case_bids").doc("bid_adv_1").set(validBidUnverified));
+
+  // Client CANNOT tamper with advocate's proposedFeeInr when shortlisting
+  await assertFails(
+    clientDb.collection("case_bids").doc("bid_comp_1").update({
+      proposedFeeInr: 1000,
+      status: "SHORTLISTED",
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // Client shortlists competitor bid
+  await assertSucceeds(
+    clientDb.collection("case_bids").doc("bid_comp_1").update({
+      status: "SHORTLISTED",
+      clientNote: "Nearest to Nanpura court & clear milestone split.",
+      updatedAt: pastDate(6000),
+    })
+  );
+
+  // Atomic Award Batch: marks req_001 AWARDED, bid_comp_1 AWARDED, creates CONFIRMED enquiry + milestone together
+  const batch = clientDb.batch();
+  const awardTime = pastDate(5000);
+  batch.set(clientDb.collection("enquiries").doc("enq_award_1"), {
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    advocateId: COMPETING_ADV_UID,
+    advocateName: "Adv. Vikram Rathore",
+    subject: "Commercial Lease Breach & Eviction Suit — Surat",
+    practiceArea: "Property",
+    description: "Awarded via Case Market bid",
+    state: "Gujarat",
+    district: "Surat",
+    courtName: "Surat District & Sessions Court",
+    preferredChannel: "IN_APP_CHAT",
+    status: "CONFIRMED",
+    feeEstimateInr: 24000,
+    milestoneSummary: "2 proposed milestone(s) auto-created from awarded Case Market bid.",
+    agreementStatus: "DRAFT",
+    consentDeclared: true,
+    participantUids: [CLIENT_UID, COMPETING_ADV_UID],
+    sourceRequirementId: "req_001",
+    sourceBidId: "bid_comp_1",
+    createdAt: awardTime,
+    updatedAt: awardTime,
+  });
+  batch.set(
+    clientDb.collection("enquiries").doc("enq_award_1").collection("milestones").doc("ms_award_1"),
+    {
+      enquiryId: "enq_award_1",
+      clientId: CLIENT_UID,
+      advocateId: COMPETING_ADV_UID,
+      orderIndex: 1,
+      title: "Notice & Lease Audit",
+      scopeDescription: "Audit registered lease deed and serve statutory quit notice.",
+      amountInr: 8000,
+      dueLabel: "5 days",
+      status: "PROPOSED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, COMPETING_ADV_UID],
+      createdAt: awardTime,
+      updatedAt: awardTime,
+    }
+  );
+  batch.update(clientDb.collection("case_bids").doc("bid_comp_1"), {
+    status: "AWARDED",
+    updatedAt: awardTime,
+  });
+  batch.update(clientDb.collection("case_bids").doc("bid_adv_1"), {
+    status: "NOT_SELECTED",
+    updatedAt: awardTime,
+  });
+  batch.update(clientDb.collection("case_requirements").doc("req_001"), {
+    status: "AWARDED",
+    awardedBidId: "bid_comp_1",
+    awardedAdvocateId: COMPETING_ADV_UID,
+    linkedEnquiryId: "enq_award_1",
+    updatedAt: awardTime,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Super Admin can moderate a requirement & non-admin cannot delete other's requirement
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_002").set({
+      ...validReq,
+      title: "Tax Appeal Petition — Gujarat High Court",
+    })
+  );
+  await assertFails(advDb.collection("case_requirements").doc("req_002").delete());
+  await assertSucceeds(
+    adminDb.collection("case_requirements").doc("req_002").update({
+      status: "MODERATED_REMOVED",
+      moderationReason: "Duplicate listing flagged by Admin review.",
+      updatedAt: pastDate(4000),
+    })
+  );
+});
+
+
 
 
 

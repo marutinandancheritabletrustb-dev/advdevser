@@ -234,6 +234,8 @@ data class LegalEnquiry(
     val blockedByUids: List<String> = emptyList(),
     val consentDeclared: Boolean = true,
     val participantUids: List<String> = emptyList(),
+    val sourceRequirementId: String? = null,
+    val sourceBidId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -497,6 +499,12 @@ data class PlatformComplianceConfig(
     val paymentGatewayProvider: String = "SANDBOX_SIMULATOR",
     val requirePaymentPinForAll: Boolean = true,
     val complianceNotice: String = "Operates strictly as a BCI Rule 36 compliant factual information, milestone collaboration, and sandbox fee tracking platform. No solicitation, advertising, paid ranking, or real money payment processing during testing.",
+    val caseMarketEnabled: Boolean = true,
+    val requireVerifiedAdvocateToBid: Boolean = true,
+    val sealedBidsEnabled: Boolean = true,
+    val revealBidderContactBeforeAward: Boolean = true,
+    val maxOpenRequirementsPerClient: Long = 10L,
+    val maxActiveBidsPerAdvocate: Long = 25L,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -507,6 +515,7 @@ enum class NotificationCategory(val wireValue: String, val label: String) {
     MILESTONE("MILESTONE", "Milestones"),
     AGREEMENT("AGREEMENT", "Digital Agreement"),
     ENQUIRY("ENQUIRY", "Legal Matters"),
+    CASE_MARKET("CASE_MARKET", "Case Market & Bids"),
     CHAT("CHAT", "Messages"),
     DOCUMENT("DOCUMENT", "Case Docs"),
     VERIFICATION("VERIFICATION", "Verification"),
@@ -535,6 +544,8 @@ data class AppNotification(
     val enquiryId: String? = null,
     val paymentId: String? = null,
     val complaintId: String? = null,
+    val requirementId: String? = null,
+    val bidId: String? = null,
     val read: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val readAt: Timestamp? = null
@@ -678,6 +689,8 @@ enum class AdminDatabaseTable(
     val description: String
 ) {
     ADVOCATES("advocates", "Advocates & Verification Docs", "Advocate directory profiles and Bar Council verification records"),
+    CASE_REQUIREMENTS("case_requirements", "Case Market Requirements", "Client and Agent open legal case requirement postings"),
+    CASE_BIDS("case_bids", "Case Market Advocate Bids", "Advocate fee proposals, milestone schedules, and award statuses"),
     ENQUIRIES("enquiries", "Legal Enquiries & Milestones", "Client matters, digital agreements, and milestones"),
     PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST invoices, and credit notes"),
     DISPUTES("disputes", "Escrow Disputes & Evidence Vault", "4-stage privilege-safe escrow disputes and settlement records"),
@@ -698,6 +711,7 @@ enum class AdminReportType(
     FINANCIAL_ESCROW("Financial & GST", "Escrow invoices, 18% GST breakdown, refunds & net settlements"),
     USERS_ADVOCATES("Users & Advocates", "User directory, active/inactive statuses & verified advocates"),
     MATTERS_CASES("Matters & Cases", "Legal engagements, jurisdictions & digital agreement statuses"),
+    CASE_MARKET("Case Market & Bids", "Open case requirements, advocate bids, award rates & moderations"),
     PAYOUTS_UTR("Payouts & UTR", "Advocate withdrawal queue & UTR disbursement register"),
     COMPLAINTS_GOVERNANCE("Grievances", "Statutory complaints, categories & SLA redressal tracker"),
     AUDIT_SECURITY("Audit & Security", "Immutable platform security, payment & operational audit trail")
@@ -779,6 +793,8 @@ enum class BackupTableOption(
 ) {
     USERS("users", "Users & Roles", "Registered clients, advocates, agents & account statuses"),
     ADVOCATES("advocates", "Advocates & Verification Docs", "Directory profiles, chamber logos & Bar Council verification docs"),
+    CASE_REQUIREMENTS("case_requirements", "Case Market Requirements", "Posted client & agent case briefs and bid tallies"),
+    CASE_BIDS("case_bids", "Case Market Advocate Bids", "Advocate bids, proposed fees, and sealed proposals"),
     ENQUIRIES("enquiries", "Legal Matters & Milestones", "Enquiries, digital agreements & milestone schedules (BSA s.132 chats excluded)"),
     PAYMENTS("payments", "Escrow Payments & GST Invoices", "Two-way escrow ledger, GST breakdowns & SHA-256 seals"),
     DISPUTES("disputes", "Escrow Disputes & Redacted Evidence", "4-stage privilege-safe escrow disputes & determination orders"),
@@ -1009,6 +1025,7 @@ enum class EmailEventCategory(val label: String) {
     PAYMENTS_AND_PAYOUTS("Payments, Escrow & Payouts"),
     DISPUTES("4-Stage Escrow Disputes"),
     WORK_AND_AGREEMENTS("Matter Lifecycle & Agreements"),
+    CASE_MARKET("Case Market & Bidding"),
     VERIFICATION_AND_COMPLIANCE("Verification, Grievances & Security")
 }
 
@@ -1110,6 +1127,41 @@ enum class EmailEventType(
         recipientSummary = "Account Holder",
         triggerDescription = "Sent on account suspension, reactivation, or critical administrative security notices.",
         category = EmailEventCategory.VERIFICATION_AND_COMPLIANCE
+    ),
+    CASE_REQUIREMENT_POSTED(
+        wireValue = "CASE_REQUIREMENT_POSTED",
+        label = "Case Requirement Published",
+        recipientSummary = "Client / Agent",
+        triggerDescription = "Confirmation sent when a new case requirement is published on Case Market.",
+        category = EmailEventCategory.CASE_MARKET
+    ),
+    CASE_BID_RECEIVED(
+        wireValue = "CASE_BID_RECEIVED",
+        label = "New Advocate Bid Received",
+        recipientSummary = "Client / Agent",
+        triggerDescription = "Sent when an Advocate submits a bid on an open case requirement.",
+        category = EmailEventCategory.CASE_MARKET
+    ),
+    CASE_BID_SHORTLISTED(
+        wireValue = "CASE_BID_SHORTLISTED",
+        label = "Bid Shortlisted by Client",
+        recipientSummary = "Advocate",
+        triggerDescription = "Sent when a Client or Agent shortlists an Advocate's bid for final consideration.",
+        category = EmailEventCategory.CASE_MARKET
+    ),
+    CASE_BID_AWARDED(
+        wireValue = "CASE_BID_AWARDED",
+        label = "Case Bid Awarded & Workspace Created",
+        recipientSummary = "Advocate & Client",
+        triggerDescription = "Sent when a bid is awarded and the Matter Workspace + Agreement + Milestones are initialized.",
+        category = EmailEventCategory.CASE_MARKET
+    ),
+    CASE_REQUIREMENT_MODERATED(
+        wireValue = "CASE_REQUIREMENT_MODERATED",
+        label = "Case Requirement Moderated / Closed",
+        recipientSummary = "Requirement Owner",
+        triggerDescription = "Sent when Super Admin closes or moderates a Case Market requirement.",
+        category = EmailEventCategory.CASE_MARKET
     );
 
     companion object {
@@ -1190,6 +1242,157 @@ data class EmailOutboxRecord(
     val messageText: String get() = message["text"].orEmpty()
     val messageHtml: String get() = message["html"].orEmpty()
 }
+
+// ==================== CASE MARKETPLACE: REQUIREMENT POSTING & ADVOCATE BIDDING ====================
+
+enum class RequirementUrgency(val wireValue: String, val label: String) {
+    STANDARD("STANDARD", "Standard"),
+    PRIORITY("PRIORITY", "Priority (1–2 Weeks)"),
+    URGENT("URGENT", "Urgent Hearing / Filing");
+
+    companion object {
+        fun fromWire(raw: String?): RequirementUrgency =
+            entries.firstOrNull { it.wireValue == raw } ?: STANDARD
+    }
+}
+
+enum class RequirementBudgetType(val wireValue: String, val label: String) {
+    FIXED("FIXED", "Fixed Fee Estimate"),
+    RANGE("RANGE", "Budget Range");
+
+    companion object {
+        fun fromWire(raw: String?): RequirementBudgetType =
+            entries.firstOrNull { it.wireValue == raw } ?: RANGE
+    }
+}
+
+enum class RequirementStatus(val wireValue: String, val label: String) {
+    OPEN("OPEN", "Open for Bids"),
+    AWARDED("AWARDED", "Awarded & Workspace Active"),
+    CLOSED("CLOSED", "Closed"),
+    CANCELLED("CANCELLED", "Cancelled"),
+    MODERATED_REMOVED("MODERATED_REMOVED", "Moderated / Removed");
+
+    fun isTerminal(): Boolean = this != OPEN
+
+    companion object {
+        fun fromWire(raw: String?): RequirementStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: OPEN
+    }
+}
+
+enum class BidStatus(val wireValue: String, val label: String) {
+    PENDING("PENDING", "Submitted"),
+    SHORTLISTED("SHORTLISTED", "Shortlisted"),
+    AWARDED("AWARDED", "Awarded"),
+    NOT_SELECTED("NOT_SELECTED", "Not Selected"),
+    WITHDRAWN("WITHDRAWN", "Withdrawn"),
+    MODERATED_REMOVED("MODERATED_REMOVED", "Moderated");
+
+    fun isActive(): Boolean = this == PENDING || this == SHORTLISTED
+
+    companion object {
+        fun fromWire(raw: String?): BidStatus =
+            entries.firstOrNull { it.wireValue == raw } ?: PENDING
+    }
+}
+
+enum class BidSortOrder(val label: String) {
+    NEAREST("Nearest Map Distance"),
+    HIGHEST_RATING("Highest Rating"),
+    LOWEST_FEE("Lowest Fee Estimate"),
+    FASTEST_DELIVERY("Fastest Delivery")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProposedBidMilestone(
+    val orderIndex: Long = 1L,
+    val title: String = "",
+    val scopeDescription: String = "",
+    val amountInr: Long = 0L,
+    val dueLabel: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CaseRequirement(
+    @DocumentId val id: String = "",
+    val clientId: String = "",
+    val clientDisplayName: String = "",
+    val postedByRole: String = "CLIENT",
+    val agentId: String? = null,
+    val agentName: String? = null,
+    val title: String = "",
+    val practiceArea: String = "Civil",
+    val courtType: String? = null,
+    val description: String = "",
+    val urgency: String = "STANDARD",
+    val budgetType: String = "RANGE",
+    val budgetMinInr: Long = 5000L,
+    val budgetMaxInr: Long = 25000L,
+    val city: String = "",
+    val district: String = "",
+    val state: String = "",
+    val latitude: Double = 21.1702,
+    val longitude: Double = 72.8311,
+    val sealAllBids: Boolean = false,
+    val status: String = "OPEN",
+    val bidCount: Long = 0L,
+    val awardedBidId: String? = null,
+    val awardedAdvocateId: String? = null,
+    val linkedEnquiryId: String? = null,
+    val closingAtMillis: Long? = null,
+    val moderationReason: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CaseBid(
+    @DocumentId val id: String = "",
+    val requirementId: String = "",
+    val clientId: String = "",
+    val advocateId: String = "",
+    val advocateName: String = "",
+    val advocatePhotoUrl: String? = null,
+    val advocateEnrollmentNumber: String = "",
+    val advocateRating: Double = 0.0,
+    val advocateTotalReviews: Long = 0L,
+    val advocateVerified: Boolean = false,
+    val advocateChamberAddress: String = "",
+    val advocateCity: String = "",
+    val advocateDistrict: String = "",
+    val advocateState: String = "",
+    val advocateLatitude: Double = 21.1702,
+    val advocateLongitude: Double = 72.8311,
+    val advocateContactPhone: String? = null,
+    val advocateContactEmail: String? = null,
+    val distanceKmSnapshot: Double = 0.0,
+    val proposedFeeInr: Long = 0L,
+    val estimatedDays: Long = 7L,
+    val proposalSummary: String = "",
+    val proposedMilestones: List<ProposedBidMilestone> = emptyList(),
+    val isSealed: Boolean = false,
+    val status: String = "PENDING",
+    val clientNote: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class EnrichedCaseBid(
+    val bid: CaseBid,
+    val advocateProfile: AdvocateProfile?,
+    val liveDistanceKm: Double,
+    val liveRating: Double,
+    val liveReviewCount: Int,
+    val liveVerified: Boolean,
+    val liveChamberAddress: String,
+    val liveContactPhone: String?,
+    val liveContactEmail: String?
+)
+
 
 
 

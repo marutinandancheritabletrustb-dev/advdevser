@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -98,6 +99,8 @@ import com.example.data.BackupScheduleConfig
 import com.example.data.BackupSnapshotRecord
 import com.example.data.BackupTableOption
 import com.example.data.BackupType
+import com.example.data.CaseBid
+import com.example.data.CaseRequirement
 import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.DisputeEntry
@@ -117,6 +120,7 @@ import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
+import com.example.data.RequirementStatus
 import com.example.data.UserProfile
 import com.example.data.VerificationStatus
 import com.example.data.WithdrawalStatus
@@ -147,6 +151,7 @@ private enum class AdminSection(val label: String, val icon: ImageVector) {
     VERIFICATIONS("Advocates", Icons.Filled.VerifiedUser),
     PAYMENTS("Payments & Security", Icons.Filled.Payments),
     DISPUTES("Disputes", Icons.Filled.Gavel),
+    CASE_MARKET("Case Market", Icons.Filled.Storefront),
     PAYOUTS("Payouts", Icons.Filled.AccountBalance),
     EMAIL("Email", Icons.Filled.Email),
     COMPLAINTS("Complaints", Icons.Filled.Report),
@@ -244,6 +249,11 @@ fun SuperAdminConsoleScreen(
     onSendTestEmail: (toEmail: String, recipientName: String, eventType: EmailEventType) -> Unit = { _, _, _ -> },
     onUpdateEmailRecord: (EmailOutboxRecord, EmailDeliveryStatus, String?, EmailDeliveryMode?, String?) -> Unit = { _, _, _, _, _ -> },
     onDeleteEmailRecord: (String) -> Unit = {},
+    // Case Market Governance & Moderation callbacks
+    caseRequirementsState: UiState<List<CaseRequirement>> = UiState.Success(emptyList()),
+    caseBidsState: UiState<List<CaseBid>> = UiState.Success(emptyList()),
+    onAdminModerateRequirement: (CaseRequirement, RequirementStatus, String) -> Unit = { _, _, _ -> },
+    onAdminDeleteRequirement: (CaseRequirement) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
@@ -439,6 +449,8 @@ fun SuperAdminConsoleScreen(
             val auditLogsList = (auditLogsState as? UiState.Success)?.data.orEmpty()
             val disputesList = (disputesState as? UiState.Success)?.data.orEmpty()
             val emailOutboxList = (emailOutboxState as? UiState.Success)?.data.orEmpty()
+            val caseReqsList = (caseRequirementsState as? UiState.Success)?.data.orEmpty()
+            val caseBidsList = (caseBidsState as? UiState.Success)?.data.orEmpty()
 
             Box(
                 modifier = Modifier
@@ -458,6 +470,8 @@ fun SuperAdminConsoleScreen(
                             complaintsState = complaintsState,
                             auditLogsState = auditLogsState,
                             disputes = disputesList,
+                            caseRequirements = caseReqsList,
+                            caseBids = caseBidsList,
                             onJumpTo = { selectedSection = it },
                             onOpenOnboard = { showOnboardForm = true }
                         )
@@ -517,6 +531,8 @@ fun SuperAdminConsoleScreen(
                             withdrawals = withdrawalsList,
                             complaints = complaintsList,
                             auditLogs = auditLogsList,
+                            caseRequirements = caseReqsList,
+                            caseBids = caseBidsList,
                             onShowMessage = onShowMessage
                         )
 
@@ -549,6 +565,18 @@ fun SuperAdminConsoleScreen(
                             onIssueDetermination = onAdminIssueDisputeDetermination,
                             onToggleChargebackHold = onAdminToggleDisputeChargebackHold,
                             onNotify = onShowMessage
+                        )
+
+                        AdminSection.CASE_MARKET -> AdminCaseMarketTab(
+                            requirements = caseReqsList,
+                            allBids = caseBidsList,
+                            advocates = advocatesList,
+                            reviews = reviews,
+                            complianceConfig = complianceConfig,
+                            onSaveCompliance = onSaveCompliance,
+                            onModerateRequirement = onAdminModerateRequirement,
+                            onDeleteRequirement = onAdminDeleteRequirement,
+                            onShowMessage = onShowMessage
                         )
 
                         AdminSection.PAYOUTS -> AdminPayoutsTab(
@@ -623,6 +651,8 @@ private fun AdminOverviewTab(
     complaintsState: UiState<List<ComplaintRecord>>,
     auditLogsState: UiState<List<AuditLog>>,
     disputes: List<EscrowDispute> = emptyList(),
+    caseRequirements: List<CaseRequirement> = emptyList(),
+    caseBids: List<CaseBid> = emptyList(),
     onJumpTo: (AdminSection) -> Unit,
     onOpenOnboard: () -> Unit
 ) {
@@ -768,7 +798,27 @@ private fun AdminOverviewTab(
             }
         }
 
-        // Pro Super Admin Operations Quick Shortcuts
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Case Market",
+                    value = "${caseRequirements.count { it.status == "OPEN" }} Open",
+                    subtitle = "${caseBids.size} bids • ${caseRequirements.count { it.status == "AWARDED" }} awarded",
+                    accentColor = semantic.escrow,
+                    onClick = { onJumpTo(AdminSection.CASE_MARKET) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Pro Reports",
+                    value = "8 PDFs",
+                    subtitle = "Print & Export Executive Reports",
+                    accentColor = semantic.success,
+                    onClick = { onJumpTo(AdminSection.REPORTS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminKpiCard(
@@ -780,25 +830,14 @@ private fun AdminOverviewTab(
                     modifier = Modifier.weight(1f)
                 )
                 AdminKpiCard(
-                    title = "Pro Reports",
-                    value = "7 PDFs",
-                    subtitle = "Print & Export Executive Reports",
-                    accentColor = semantic.success,
-                    onClick = { onJumpTo(AdminSection.REPORTS) },
+                    title = "DB Reset",
+                    value = "Safe Purge",
+                    subtitle = "Clear tables • Users kept intact",
+                    accentColor = semantic.error,
+                    onClick = { onJumpTo(AdminSection.DB_RESET) },
                     modifier = Modifier.weight(1f)
                 )
             }
-        }
-
-        item {
-            AdminKpiCard(
-                title = "Dynamic Database Reset & Truncate",
-                value = "Safe Purge",
-                subtitle = "Select collections to clear • Users table always preserved intact",
-                accentColor = semantic.error,
-                onClick = { onJumpTo(AdminSection.DB_RESET) },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
 
         item {
@@ -1799,7 +1838,7 @@ private fun AdminAuditLogsTab(
                 .padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("ALL", "SECURITY", "AUTH", "USER", "VERIFICATION", "ENQUIRY", "PAYMENT", "COMPLAINT", "COMPLIANCE").forEach { cat ->
+            listOf("ALL", "CASE_MARKET", "SECURITY", "AUTH", "USER", "VERIFICATION", "ENQUIRY", "PAYMENT", "COMPLAINT", "COMPLIANCE").forEach { cat ->
                 FilterChip(selected = categoryFilter == cat, onClick = { categoryFilter = cat }, label = { Text(cat) })
             }
         }

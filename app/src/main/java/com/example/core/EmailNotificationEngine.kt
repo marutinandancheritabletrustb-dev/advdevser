@@ -106,12 +106,15 @@ object EmailNotificationEngine {
             EmailEventType.PAYMENT_FUNDED,
             EmailEventType.PAYMENT_RELEASED,
             EmailEventType.WITHDRAWAL_SETTLED,
-            EmailEventType.AGREEMENT_DUAL_SIGNED -> "#1B5E20"
+            EmailEventType.AGREEMENT_DUAL_SIGNED,
+            EmailEventType.CASE_BID_AWARDED -> "#1B5E20"
             EmailEventType.WITHDRAWAL_FAILED,
             EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
-            EmailEventType.SECURITY_ALERT -> "#B71C1C"
+            EmailEventType.SECURITY_ALERT,
+            EmailEventType.CASE_REQUIREMENT_MODERATED -> "#B71C1C"
             EmailEventType.PAYMENT_REFUNDED,
-            EmailEventType.DISPUTE_RESOLVED -> "#B27A1E"
+            EmailEventType.DISPUTE_RESOLVED,
+            EmailEventType.CASE_BID_SHORTLISTED -> "#B27A1E"
             else -> "#102442"
         }
 

@@ -114,6 +114,7 @@ fun NotificationsCenterScreen(
             }
             "MATTERS" -> allItems.filter {
                 it.category in listOf(
+                    NotificationCategory.CASE_MARKET.wireValue,
                     NotificationCategory.ENQUIRY.wireValue,
                     NotificationCategory.MILESTONE.wireValue,
                     NotificationCategory.AGREEMENT.wireValue,
@@ -388,6 +389,7 @@ private fun notificationVisuals(
     NotificationCategory.ENQUIRY -> Triple(Icons.Filled.Gavel, semantic.info, semantic.infoBg)
     NotificationCategory.CHAT -> Triple(Icons.Filled.Forum, semantic.info, semantic.infoBg)
     NotificationCategory.DOCUMENT -> Triple(Icons.Filled.Description, semantic.onGoldBg, semantic.goldBg)
+    NotificationCategory.CASE_MARKET -> Triple(Icons.Filled.Gavel, semantic.onGoldBg, semantic.goldBg)
     NotificationCategory.VERIFICATION -> Triple(Icons.Filled.VerifiedUser, semantic.escrow, semantic.escrowBg)
     NotificationCategory.GRIEVANCE -> Triple(Icons.Filled.SupportAgent, semantic.error, semantic.errorBg)
     NotificationCategory.ACCOUNT -> Triple(Icons.Filled.Security, semantic.warning, semantic.warningBg)

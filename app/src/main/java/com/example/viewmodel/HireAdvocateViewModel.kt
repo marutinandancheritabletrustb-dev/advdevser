@@ -23,7 +23,10 @@ import com.example.data.BackupScheduleConfig
 import com.example.data.BackupSnapshotRecord
 import com.example.data.BackupTableOption
 import com.example.data.BackupType
+import com.example.data.BidStatus
+import com.example.data.CaseBid
 import com.example.data.CaseDocument
+import com.example.data.CaseRequirement
 import com.example.data.ChatMessage
 import com.example.data.ClearingPaymentItem
 import com.example.data.ComplaintRecord
@@ -41,6 +44,7 @@ import com.example.data.EmailOutboxRecord
 import com.example.data.EmailSettings
 import com.example.data.EngagementMilestone
 import com.example.data.EnquiryStatus
+import com.example.data.EnrichedCaseBid
 import com.example.data.EscrowDispute
 import com.example.data.GrievanceTrack
 import com.example.data.HireAdvocateRepository
@@ -53,6 +57,10 @@ import com.example.data.PaymentStatus
 import com.example.data.PayoutMethod
 import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
+import com.example.data.ProposedBidMilestone
+import com.example.data.RequirementBudgetType
+import com.example.data.RequirementStatus
+import com.example.data.RequirementUrgency
 import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserProfile
@@ -484,6 +492,133 @@ class HireAdvocateViewModel(
 
     val myEmailHistoryState: StateFlow<UiState<List<EmailOutboxRecord>>> =
         repository.observeMyEmailHistory(currentUserId).toSafeUiState("my email notifications")
+
+    // Case Market (Requirement Posting & Advocate Bidding) Streams
+    private val _selectedRequirementId = MutableStateFlow<String?>(null)
+    val selectedRequirementId: StateFlow<String?> = _selectedRequirementId.asStateFlow()
+
+    val openCaseRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
+        repository.observeOpenCaseRequirements().toSafeUiState("open case requirements")
+
+    val myCaseRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
+        repository.observeMyCaseRequirements(currentUserId).toSafeUiState("my case requirements")
+
+    val myCaseBidsState: StateFlow<UiState<List<CaseBid>>> =
+        repository.observeMyBids(currentUserId).toSafeUiState("my case bids")
+
+    val adminAllRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllCaseRequirementsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all case requirements")
+
+    val adminAllBidsState: StateFlow<UiState<List<CaseBid>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllBidsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all case bids")
+
+    private val rawSelectedRequirementBidsState: StateFlow<UiState<List<CaseBid>>> =
+        combine(
+            _selectedRequirementId,
+            myCaseRequirementsState,
+            adminAllRequirementsState,
+            _isAdmin
+        ) { reqId, myReqsState, adminReqsState, admin ->
+            if (reqId.isNullOrBlank()) {
+                null
+            } else {
+                val myReq = (myReqsState as? UiState.Success)?.data?.firstOrNull { it.id == reqId }
+                val admReq = (adminReqsState as? UiState.Success)?.data?.firstOrNull { it.id == reqId }
+                val ownerId = myReq?.clientId ?: admReq?.clientId ?: currentUserId
+                val authorized = admin || myReq != null || ownerId == currentUserId
+                if (authorized) Triple(reqId, ownerId, admin) else null
+            }
+        }.flatMapLatest { querySpec ->
+            if (querySpec == null) {
+                flowOf(emptyList())
+            } else {
+                repository.observeBidsForRequirement(
+                    requirementId = querySpec.first,
+                    ownerClientId = querySpec.second,
+                    isAdmin = querySpec.third
+                )
+            }
+        }.toSafeUiState("requirement bids")
+
+    val selectedRequirementBidsState: StateFlow<UiState<List<EnrichedCaseBid>>> =
+        combine(
+            rawSelectedRequirementBidsState,
+            _selectedRequirementId,
+            myCaseRequirementsState,
+            adminAllRequirementsState,
+            openCaseRequirementsState
+        ) { bidsState, reqId, myReqsState, adminReqsState, openReqsState ->
+            val req = (myReqsState as? UiState.Success)?.data?.firstOrNull { it.id == reqId }
+                ?: (adminReqsState as? UiState.Success)?.data?.firstOrNull { it.id == reqId }
+                ?: (openReqsState as? UiState.Success)?.data?.firstOrNull { it.id == reqId }
+            bidsState to req
+        }.combine(
+            combine(publicAdvocatesState, allReviewsState, complianceConfig, _isAdmin) { advState, revState, cfg, admin ->
+                QuadEnrichContext(
+                    advocates = (advState as? UiState.Success)?.data.orEmpty().associateBy { it.id },
+                    reviewsByAdvocate = (revState as? UiState.Success)?.data.orEmpty().groupBy { it.advocateId },
+                    config = cfg,
+                    isAdmin = admin
+                )
+            }
+        ) { (bidsState, req), ctx ->
+            when (bidsState) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> UiState.Error(bidsState.message)
+                is UiState.Success -> {
+                    val enriched = bidsState.data.map { bid ->
+                        val adv = ctx.advocates[bid.advocateId]
+                        val revs = ctx.reviewsByAdvocate[bid.advocateId].orEmpty()
+                        val liveRating = if (revs.isNotEmpty()) {
+                            revs.map { it.rating.toDouble() }.average()
+                        } else {
+                            bid.advocateRating
+                        }
+                        val liveReviews = if (revs.isNotEmpty()) revs.size else bid.advocateTotalReviews.toInt()
+                        val liveLat = adv?.latitude ?: bid.advocateLatitude
+                        val liveLon = adv?.longitude ?: bid.advocateLongitude
+                        val reqLat = req?.latitude ?: _activeLocation.value.latitude
+                        val reqLon = req?.longitude ?: _activeLocation.value.longitude
+                        val liveDistKm = IndiaLegalDirectoryData.calculateDistanceKm(reqLat, reqLon, liveLat, liveLon)
+                        val liveAddr = if (adv != null) {
+                            listOfNotNull(
+                                adv.chamberAddress?.trim()?.takeIf { it.isNotBlank() },
+                                adv.officeAddress.trim().takeIf { it.isNotBlank() },
+                                "${adv.city}, ${adv.district}, ${adv.state} ${adv.pinCode}".trim()
+                            ).distinct().joinToString(" • ").ifBlank { bid.advocateChamberAddress }
+                        } else {
+                            bid.advocateChamberAddress
+                        }
+                        val revealContact = ctx.config.revealBidderContactBeforeAward ||
+                            BidStatus.fromWire(bid.status) == BidStatus.AWARDED ||
+                            ctx.isAdmin
+                        EnrichedCaseBid(
+                            bid = bid,
+                            advocateProfile = adv,
+                            liveDistanceKm = liveDistKm,
+                            liveRating = liveRating,
+                            liveReviewCount = liveReviews,
+                            liveVerified = adv?.let { it.verificationStatus == VerificationStatus.VERIFIED.wireValue } ?: bid.advocateVerified,
+                            liveChamberAddress = liveAddr,
+                            liveContactPhone = if (revealContact) bid.advocateContactPhone else null,
+                            liveContactEmail = if (revealContact) bid.advocateContactEmail else null
+                        )
+                    }
+                    UiState.Success(enriched)
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    private data class QuadEnrichContext(
+        val advocates: Map<String, AdvocateProfile>,
+        val reviewsByAdvocate: Map<String, List<AdvocateReview>>,
+        val config: PlatformComplianceConfig,
+        val isAdmin: Boolean
+    )
 
     init {
         viewModelScope.launch {
@@ -2232,6 +2367,173 @@ class HireAdvocateViewModel(
             repository.adminDeleteEmailRecord(mailId)
                 .onSuccess { showMessage("Email record deleted from outbox.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to delete email record.") }
+        }
+    }
+
+    // ==================== CASE MARKETPLACE: REQUIREMENT POSTING & BIDDING ====================
+
+    fun selectCaseRequirement(requirementId: String?) {
+        _selectedRequirementId.value = requirementId
+    }
+
+    fun postOrUpdateCaseRequirement(
+        editingRequirementId: String? = null,
+        title: String,
+        practiceArea: String,
+        courtType: String?,
+        description: String,
+        urgency: RequirementUrgency,
+        budgetType: RequirementBudgetType,
+        budgetMinInr: Long,
+        budgetMaxInr: Long,
+        city: String,
+        district: String,
+        state: String,
+        latitude: Double,
+        longitude: Double,
+        sealAllBids: Boolean,
+        closingAtMillis: Long? = null,
+        onSaved: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            repository.postOrUpdateCaseRequirement(
+                editingRequirementId = editingRequirementId,
+                posterProfile = profile,
+                title = title,
+                practiceArea = practiceArea,
+                courtType = courtType,
+                description = description,
+                urgency = urgency,
+                budgetType = budgetType,
+                budgetMinInr = budgetMinInr,
+                budgetMaxInr = budgetMaxInr,
+                city = city,
+                district = district,
+                state = state,
+                latitude = latitude,
+                longitude = longitude,
+                sealAllBids = sealAllBids,
+                closingAtMillis = closingAtMillis,
+                complianceConfig = complianceConfig.value
+            ).onSuccess { newId ->
+                _selectedRequirementId.value = newId
+                showMessage(
+                    if (editingRequirementId.isNullOrBlank()) "Case Requirement published on Case Market (₹0 fee)."
+                    else "Case Requirement brief updated."
+                )
+                onSaved?.invoke(newId)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to publish case requirement.")
+            }
+        }
+    }
+
+    fun updateCaseRequirementStatus(requirement: CaseRequirement, nextStatus: RequirementStatus) {
+        viewModelScope.launch {
+            repository.updateCaseRequirementStatus(requirement, nextStatus)
+                .onSuccess { showMessage("Requirement updated to ${nextStatus.label}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update requirement.") }
+        }
+    }
+
+    fun submitOrUpdateCaseBid(
+        requirement: CaseRequirement,
+        proposedFeeInr: Long,
+        estimatedDays: Long,
+        proposalSummary: String,
+        proposedMilestones: List<ProposedBidMilestone>,
+        isSealed: Boolean,
+        onSubmitted: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val adv = (myAdvocateProfileState.value as? UiState.Success)?.data
+            val user = (userProfileState.value as? UiState.Success)?.data
+            val allRevs = (allReviewsState.value as? UiState.Success)?.data.orEmpty()
+                .filter { it.advocateId == currentUserId }
+            val avgRating = if (allRevs.isNotEmpty()) allRevs.map { it.rating.toDouble() }.average() else 0.0
+            repository.submitOrUpdateCaseBid(
+                requirement = requirement,
+                advocateProfile = adv,
+                userProfile = user,
+                advocateRating = avgRating,
+                advocateReviewCount = allRevs.size,
+                proposedFeeInr = proposedFeeInr,
+                estimatedDays = estimatedDays,
+                proposalSummary = proposalSummary,
+                proposedMilestones = proposedMilestones,
+                isSealed = isSealed,
+                complianceConfig = complianceConfig.value
+            ).onSuccess {
+                showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹0 bidding fee).")
+                onSubmitted?.invoke()
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Unable to submit bid.")
+            }
+        }
+    }
+
+    fun withdrawCaseBid(bid: CaseBid, requirement: CaseRequirement?) {
+        viewModelScope.launch {
+            repository.withdrawCaseBid(bid, requirement)
+                .onSuccess { showMessage("Bid withdrawn.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to withdraw bid.") }
+        }
+    }
+
+    fun shortlistCaseBid(bid: CaseBid, requirement: CaseRequirement, shortlist: Boolean, note: String? = null) {
+        viewModelScope.launch {
+            repository.shortlistCaseBid(bid, requirement, shortlist, note)
+                .onSuccess {
+                    showMessage(if (shortlist) "${bid.advocateName} shortlisted." else "${bid.advocateName} moved back to Submitted.")
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update shortlist status.") }
+        }
+    }
+
+    fun awardCaseBid(
+        requirement: CaseRequirement,
+        winningBid: CaseBid,
+        allRequirementBids: List<CaseBid>,
+        onWorkspaceCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val actor = (userProfileState.value as? UiState.Success)?.data
+            repository.awardCaseBidAndCreateWorkspace(
+                requirement = requirement,
+                winningBid = winningBid,
+                allRequirementBids = allRequirementBids,
+                actorProfile = actor
+            ).onSuccess { createdEnquiryId ->
+                showMessage("Bid awarded to ${winningBid.advocateName}! Matter Workspace & Milestones ready.")
+                onWorkspaceCreated(createdEnquiryId)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to award bid.")
+            }
+        }
+    }
+
+    fun adminModerateCaseRequirement(requirement: CaseRequirement, newStatus: RequirementStatus, reason: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminModerateCaseRequirement(requirement, newStatus, reason)
+                .onSuccess { showMessage("Requirement moderated -> ${newStatus.label}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Moderation failed.") }
+        }
+    }
+
+    fun adminDeleteCaseRequirement(requirement: CaseRequirement) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            repository.adminDeleteCaseRequirementAndBids(requirement)
+                .onSuccess {
+                    if (_selectedRequirementId.value == requirement.id) {
+                        _selectedRequirementId.value = null
+                    }
+                    showMessage("Requirement & linked bids removed.")
+                    refreshAdminTableCounts()
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to delete requirement.") }
         }
     }
 }

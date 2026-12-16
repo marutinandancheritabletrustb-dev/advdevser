@@ -12,6 +12,7 @@ import com.example.core.GatewayCaptureRequest
 import com.example.core.GatewayCaptureResult
 import com.example.core.GatewayOrderRequest
 import com.example.core.INDIA_LEGAL_POLICY_VERSION
+import com.example.core.IndiaLegalDirectoryData
 import com.example.core.OperationType
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.SecurityEngine
@@ -174,7 +175,9 @@ class HireAdvocateRepository(
         senderNameOverride: String? = null,
         enquiryId: String? = null,
         paymentId: String? = null,
-        complaintId: String? = null
+        complaintId: String? = null,
+        requirementId: String? = null,
+        bidId: String? = null
     ) {
         val cleanRecipient = recipientId.trim()
         if (cleanRecipient.isBlank()) return
@@ -199,6 +202,8 @@ class HireAdvocateRepository(
                     "enquiryId" to enquiryId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
                     "paymentId" to paymentId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
                     "complaintId" to complaintId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "requirementId" to requirementId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "bidId" to bidId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
                     "read" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -3191,6 +3196,12 @@ class HireAdvocateRepository(
                 "paymentGatewayProvider" to safeProvider,
                 "requirePaymentPinForAll" to config.requirePaymentPinForAll,
                 "complianceNotice" to config.complianceNotice.trim().take(600),
+                "caseMarketEnabled" to config.caseMarketEnabled,
+                "requireVerifiedAdvocateToBid" to config.requireVerifiedAdvocateToBid,
+                "sealedBidsEnabled" to config.sealedBidsEnabled,
+                "revealBidderContactBeforeAward" to config.revealBidderContactBeforeAward,
+                "maxOpenRequirementsPerClient" to config.maxOpenRequirementsPerClient.coerceIn(1L, 50L),
+                "maxActiveBidsPerAdvocate" to config.maxActiveBidsPerAdvocate.coerceIn(1L, 100L),
                 "updatedBy" to currentUserEmail().take(150),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3206,7 +3217,7 @@ class HireAdvocateRepository(
                 category = "COMPLIANCE",
                 severity = "HIGH",
                 targetId = "compliance",
-                details = "Updated BCI & Payment flags (payments=${config.paymentsModuleEnabled}, gateway=$safeProvider [$safeEnv], pinAll=${config.requirePaymentPinForAll})"
+                details = "Updated BCI & Case Market flags (market=${config.caseMarketEnabled}, verifiedBidOnly=${config.requireVerifiedAdvocateToBid}, payments=${config.paymentsModuleEnabled}, gateway=$safeProvider)"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -6539,6 +6550,944 @@ class HireAdvocateRepository(
                 category = "SECURITY",
                 targetId = mailId,
                 details = "Deleted email outbox record $mailId"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== CASE MARKETPLACE: REQUIREMENT POSTING & ADVOCATE BIDDING ====================
+
+    fun observeOpenCaseRequirements(): Flow<List<CaseRequirement>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_requirements"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("status", RequirementStatus.OPEN.wireValue)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMyCaseRequirements(userId: String): Flow<List<CaseRequirement>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_requirements"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("clientId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllCaseRequirementsForAdmin(): Flow<List<CaseRequirement>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_requirements"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeBidsForRequirement(
+        requirementId: String,
+        ownerClientId: String,
+        isAdmin: Boolean
+    ): Flow<List<CaseBid>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || requirementId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_bids"
+        val query = if (isAdmin) {
+            db.collection(path).whereEqualTo("requirementId", requirementId)
+        } else {
+            db.collection(path)
+                .whereEqualTo("requirementId", requirementId)
+                .whereEqualTo("clientId", ownerClientId)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseBid::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMyBids(advocateId: String): Flow<List<CaseBid>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || advocateId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_bids"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("advocateId", advocateId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseBid::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllBidsForAdmin(): Flow<List<CaseBid>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "case_bids"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseBid::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun postOrUpdateCaseRequirement(
+        editingRequirementId: String? = null,
+        posterProfile: UserProfile?,
+        title: String,
+        practiceArea: String,
+        courtType: String?,
+        description: String,
+        urgency: RequirementUrgency,
+        budgetType: RequirementBudgetType,
+        budgetMinInr: Long,
+        budgetMaxInr: Long,
+        city: String,
+        district: String,
+        state: String,
+        latitude: Double,
+        longitude: Double,
+        sealAllBids: Boolean,
+        closingAtMillis: Long? = null,
+        complianceConfig: PlatformComplianceConfig
+    ): Result<String> {
+        val cleanTitle = title.trim().take(160)
+        val cleanDesc = description.trim().take(3000)
+        if (cleanTitle.length < 4) return Result.failure(IllegalArgumentException("Title must be at least 4 characters."))
+        if (cleanDesc.length < 10) return Result.failure(IllegalArgumentException("Please describe your case requirement (min 10 characters)."))
+        if (!complianceConfig.caseMarketEnabled) {
+            return Result.failure(IllegalStateException("Case Market is currently paused by Super Admin."))
+        }
+        val safeMin = budgetMinInr.coerceIn(500L, 50_000_000L)
+        val safeMax = if (budgetType == RequirementBudgetType.FIXED) safeMin else budgetMaxInr.coerceIn(safeMin, 50_000_000L)
+        val reqId = editingRequirementId?.takeIf { it.isNotBlank() }
+            ?: "req_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val path = "case_requirements/$reqId"
+        return try {
+            val uid = requireUserId()
+            val roleStr = if (posterProfile?.role == UserRole.AGENT.wireValue) UserRole.AGENT.wireValue else UserRole.CLIENT.wireValue
+            val displayName = posterProfile?.displayName?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: "Verified Client"
+
+            if (editingRequirementId.isNullOrBlank()) {
+                val existingOpenCount = db.collection("case_requirements")
+                    .whereEqualTo("clientId", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .count { it.getString("status") == RequirementStatus.OPEN.wireValue }
+                val cap = complianceConfig.maxOpenRequirementsPerClient.coerceIn(1L, 50L)
+                if (existingOpenCount >= cap) {
+                    return Result.failure(IllegalStateException("Open requirement limit reached ($cap). Close or award an existing brief first."))
+                }
+
+                val payload = sanitizeMap(
+                    mapOf(
+                        "clientId" to uid,
+                        "clientDisplayName" to displayName.take(120),
+                        "postedByRole" to roleStr,
+                        "agentId" to if (roleStr == UserRole.AGENT.wireValue) uid else null,
+                        "agentName" to if (roleStr == UserRole.AGENT.wireValue) (posterProfile?.agencyName?.takeIf { it.isNotBlank() } ?: displayName).take(120) else null,
+                        "title" to cleanTitle,
+                        "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                        "courtType" to courtType?.trim()?.takeIf { it.isNotBlank() }?.take(140),
+                        "description" to cleanDesc,
+                        "urgency" to urgency.wireValue,
+                        "budgetType" to budgetType.wireValue,
+                        "budgetMinInr" to safeMin,
+                        "budgetMaxInr" to safeMax,
+                        "city" to city.trim().ifBlank { "Surat" }.take(80),
+                        "district" to district.trim().ifBlank { "Surat" }.take(80),
+                        "state" to state.trim().ifBlank { "Gujarat" }.take(80),
+                        "latitude" to latitude.coerceIn(-90.0, 90.0),
+                        "longitude" to longitude.coerceIn(-180.0, 180.0),
+                        "sealAllBids" to (sealAllBids && complianceConfig.sealedBidsEnabled),
+                        "status" to RequirementStatus.OPEN.wireValue,
+                        "bidCount" to 0L,
+                        "closingAtMillis" to closingAtMillis,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                db.collection("case_requirements").document(reqId).set(payload).await()
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.CASE_MARKET,
+                    title = "New Case Requirement Posted",
+                    body = "$cleanTitle (${practiceArea.trim()}) posted from ${city.trim()}, ${state.trim()}.",
+                    senderNameOverride = displayName,
+                    requirementId = reqId
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.CASE_REQUIREMENT_POSTED,
+                    recipientUid = uid,
+                    recipientName = displayName,
+                    recipientRole = roleStr,
+                    headline = "Case Requirement Published: $cleanTitle",
+                    introLine = "Your legal brief is now open on Case Market for verified Advocates to submit proposals. Platform posting fee: Rs. 0.",
+                    details = listOf(
+                        "Requirement Title" to cleanTitle,
+                        "Practice Area" to practiceArea,
+                        "Jurisdiction" to "${city.trim()}, ${state.trim()}",
+                        "Estimated Fee" to if (safeMin == safeMax) "Rs. $safeMin" else "Rs. $safeMin - Rs. $safeMax",
+                        "Bid Privacy" to if (sealAllBids) "Sealed Bids Enabled" else "Open Merit Proposals"
+                    ),
+                    referenceId = reqId
+                )
+                recordAuditLog(
+                    actorRole = roleStr,
+                    action = "CASE_REQUIREMENT_POSTED",
+                    category = "CASE_MARKET",
+                    targetId = reqId,
+                    details = "Published Case Market brief '$cleanTitle' ($practiceArea, $city)"
+                )
+            } else {
+                val updates = sanitizeMap(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                        "courtType" to courtType?.trim()?.takeIf { it.isNotBlank() }?.take(140),
+                        "description" to cleanDesc,
+                        "urgency" to urgency.wireValue,
+                        "budgetType" to budgetType.wireValue,
+                        "budgetMinInr" to safeMin,
+                        "budgetMaxInr" to safeMax,
+                        "city" to city.trim().ifBlank { "Surat" }.take(80),
+                        "district" to district.trim().ifBlank { "Surat" }.take(80),
+                        "state" to state.trim().ifBlank { "Gujarat" }.take(80),
+                        "latitude" to latitude.coerceIn(-90.0, 90.0),
+                        "longitude" to longitude.coerceIn(-180.0, 180.0),
+                        "sealAllBids" to (sealAllBids && complianceConfig.sealedBidsEnabled),
+                        "closingAtMillis" to closingAtMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                db.collection("case_requirements").document(reqId).update(updates).await()
+                recordAuditLog(
+                    actorRole = roleStr,
+                    action = "CASE_REQUIREMENT_UPDATED",
+                    category = "CASE_MARKET",
+                    targetId = reqId,
+                    details = "Updated open requirement '$cleanTitle'"
+                )
+            }
+            Result.success(reqId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCaseRequirementStatus(
+        requirement: CaseRequirement,
+        nextStatus: RequirementStatus
+    ): Result<Unit> {
+        val path = "case_requirements/${requirement.id}"
+        return try {
+            requireUserId()
+            db.collection("case_requirements").document(requirement.id).update(
+                mapOf(
+                    "status" to nextStatus.wireValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = requirement.postedByRole,
+                action = "CASE_REQUIREMENT_${nextStatus.wireValue}",
+                category = "CASE_MARKET",
+                targetId = requirement.id,
+                details = "Changed requirement '${requirement.title}' status to ${nextStatus.label}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitOrUpdateCaseBid(
+        requirement: CaseRequirement,
+        advocateProfile: AdvocateProfile?,
+        userProfile: UserProfile?,
+        advocateRating: Double,
+        advocateReviewCount: Int,
+        proposedFeeInr: Long,
+        estimatedDays: Long,
+        proposalSummary: String,
+        proposedMilestones: List<ProposedBidMilestone>,
+        isSealed: Boolean,
+        complianceConfig: PlatformComplianceConfig
+    ): Result<String> {
+        val cleanSummary = proposalSummary.trim().take(2500)
+        if (cleanSummary.length < 10) {
+            return Result.failure(IllegalArgumentException("Proposal strategy summary must be at least 10 characters."))
+        }
+        val safeFee = proposedFeeInr.coerceIn(500L, 50_000_000L)
+        val safeDays = estimatedDays.coerceIn(1L, 1825L)
+        val path = "case_bids"
+        return try {
+            val uid = requireUserId()
+            if (!complianceConfig.caseMarketEnabled) {
+                return Result.failure(IllegalStateException("Case Market bidding is currently paused by Super Admin."))
+            }
+            if (requirement.status != RequirementStatus.OPEN.wireValue) {
+                return Result.failure(IllegalStateException("This case requirement is no longer open for bidding."))
+            }
+            if (requirement.clientId == uid) {
+                return Result.failure(IllegalStateException("You cannot bid on your own case requirement."))
+            }
+            val adv = advocateProfile
+                ?: return Result.failure(IllegalStateException("Create your Advocate Directory Profile before placing bids."))
+            val isVerified = VerificationStatus.fromWire(adv.verificationStatus) == VerificationStatus.VERIFIED
+            if (complianceConfig.requireVerifiedAdvocateToBid && !isVerified) {
+                return Result.failure(
+                    IllegalStateException("Only Admin-verified Advocates can bid right now. Submit your Bar Council enrollment documents first.")
+                )
+            }
+
+            val existingSnap = db.collection("case_bids")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val activeBidsCount = existingSnap.documents.count { doc ->
+                val st = doc.getString("status")
+                st == BidStatus.PENDING.wireValue || st == BidStatus.SHORTLISTED.wireValue
+            }
+            val matchingDoc = existingSnap.documents.firstOrNull {
+                it.getString("requirementId") == requirement.id
+            }
+            val isNewCountedBid = matchingDoc == null ||
+                matchingDoc.getString("status") == BidStatus.WITHDRAWN.wireValue
+            val maxActive = complianceConfig.maxActiveBidsPerAdvocate.coerceIn(1L, 100L)
+            if (isNewCountedBid && activeBidsCount >= maxActive) {
+                return Result.failure(IllegalStateException("Active bid cap reached ($maxActive). Withdraw an older proposal first."))
+            }
+
+            val bidId = matchingDoc?.id
+                ?: "bid_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+
+            val distanceKm = IndiaLegalDirectoryData.calculateDistanceKm(
+                requirement.latitude,
+                requirement.longitude,
+                adv.latitude,
+                adv.longitude
+            )
+            val chamberAddress = listOfNotNull(
+                adv.chamberAddress?.trim()?.takeIf { it.isNotBlank() },
+                adv.officeAddress.trim().takeIf { it.isNotBlank() },
+                "${adv.city}, ${adv.district}, ${adv.state} ${adv.pinCode}".trim()
+            ).distinct().joinToString(" • ").take(320).ifBlank { "${adv.city}, ${adv.state}" }
+
+            val rawContact = adv.professionalContact?.trim()?.takeIf { it.isNotBlank() }
+            val contactPhone = userProfile?.phone?.trim()?.takeIf { it.isNotBlank() }
+                ?: rawContact?.takeUnless { it.contains("@") }
+            val contactEmail = rawContact?.takeIf { it.contains("@") }
+                ?: auth.currentUser?.email?.trim()?.takeIf { it.contains("@") }
+                ?: userProfile?.email?.trim()?.takeIf { it.contains("@") }
+
+            val normalizedMilestones = (if (proposedMilestones.isEmpty()) {
+                listOf(
+                    ProposedBidMilestone(
+                        orderIndex = 1L,
+                        title = "Complete Matter Engagement",
+                        scopeDescription = cleanSummary.take(400),
+                        amountInr = safeFee,
+                        dueLabel = "$safeDays days"
+                    )
+                )
+            } else {
+                proposedMilestones.take(8)
+            }).mapIndexed { index, m ->
+                sanitizeMap(
+                    mapOf(
+                        "orderIndex" to (index + 1L),
+                        "title" to m.title.trim().ifBlank { "Milestone ${index + 1}" }.take(120),
+                        "scopeDescription" to m.scopeDescription.trim().ifBlank { cleanSummary.take(300) }.take(500),
+                        "amountInr" to m.amountInr.coerceIn(500L, 50_000_000L),
+                        "dueLabel" to m.dueLabel?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+                    )
+                )
+            }
+
+            val sealedFinal = complianceConfig.sealedBidsEnabled && (isSealed || requirement.sealAllBids)
+            val reqRef = db.collection("case_requirements").document(requirement.id)
+            val bidRef = db.collection("case_bids").document(bidId)
+
+            db.runTransaction { tx ->
+                val reqSnap = tx.get(reqRef)
+                val currentStatus = reqSnap.getString("status") ?: RequirementStatus.CLOSED.wireValue
+                if (currentStatus != RequirementStatus.OPEN.wireValue) {
+                    throw IllegalStateException("This case requirement is no longer OPEN.")
+                }
+                val currentBidCount = reqSnap.getLong("bidCount") ?: 0L
+
+                if (matchingDoc == null) {
+                    val createPayload = sanitizeMap(
+                        mapOf(
+                            "requirementId" to requirement.id,
+                            "clientId" to requirement.clientId,
+                            "advocateId" to uid,
+                            "advocateName" to adv.fullName.trim().ifBlank { "Advocate" }.take(120),
+                            "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
+                            "advocateEnrollmentNumber" to adv.enrollmentNumber.trim().ifBlank { "PENDING" }.take(60),
+                            "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
+                            "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
+                            "advocateVerified" to isVerified,
+                            "advocateChamberAddress" to chamberAddress,
+                            "advocateCity" to adv.city.trim().ifBlank { "Surat" }.take(80),
+                            "advocateDistrict" to adv.district.trim().ifBlank { "Surat" }.take(80),
+                            "advocateState" to adv.state.trim().ifBlank { "Gujarat" }.take(80),
+                            "advocateLatitude" to adv.latitude.coerceIn(-90.0, 90.0),
+                            "advocateLongitude" to adv.longitude.coerceIn(-180.0, 180.0),
+                            "advocateContactPhone" to contactPhone?.take(40),
+                            "advocateContactEmail" to contactEmail?.take(150),
+                            "distanceKmSnapshot" to distanceKm.coerceIn(0.0, 10000.0),
+                            "proposedFeeInr" to safeFee,
+                            "estimatedDays" to safeDays,
+                            "proposalSummary" to cleanSummary,
+                            "proposedMilestones" to normalizedMilestones,
+                            "isSealed" to sealedFinal,
+                            "status" to BidStatus.PENDING.wireValue,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(bidRef, createPayload)
+                } else {
+                    val updatePayload = sanitizeMap(
+                        mapOf(
+                            "advocateName" to adv.fullName.trim().ifBlank { "Advocate" }.take(120),
+                            "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
+                            "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
+                            "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
+                            "advocateVerified" to isVerified,
+                            "advocateChamberAddress" to chamberAddress,
+                            "advocateCity" to adv.city.trim().ifBlank { "Surat" }.take(80),
+                            "advocateDistrict" to adv.district.trim().ifBlank { "Surat" }.take(80),
+                            "advocateState" to adv.state.trim().ifBlank { "Gujarat" }.take(80),
+                            "advocateLatitude" to adv.latitude.coerceIn(-90.0, 90.0),
+                            "advocateLongitude" to adv.longitude.coerceIn(-180.0, 180.0),
+                            "advocateContactPhone" to contactPhone?.take(40),
+                            "advocateContactEmail" to contactEmail?.take(150),
+                            "distanceKmSnapshot" to distanceKm.coerceIn(0.0, 10000.0),
+                            "proposedFeeInr" to safeFee,
+                            "estimatedDays" to safeDays,
+                            "proposalSummary" to cleanSummary,
+                            "proposedMilestones" to normalizedMilestones,
+                            "isSealed" to sealedFinal,
+                            "status" to BidStatus.PENDING.wireValue,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.update(bidRef, updatePayload)
+                }
+
+                if (isNewCountedBid) {
+                    tx.update(
+                        reqRef,
+                        mapOf(
+                            "bidCount" to (currentBidCount + 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+
+            sendNotification(
+                recipientId = requirement.clientId,
+                recipientRole = requirement.postedByRole,
+                category = NotificationCategory.CASE_MARKET,
+                title = if (matchingDoc == null) "New Bid on '${requirement.title.take(40)}'" else "Updated Bid Received",
+                body = "${adv.fullName} submitted a Rs. $safeFee proposal ($safeDays days • ${String.format("%.1f", distanceKm)} km away).",
+                senderNameOverride = adv.fullName,
+                requirementId = requirement.id,
+                bidId = bidId
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.CASE_BID_RECEIVED,
+                recipientUid = requirement.clientId,
+                recipientName = requirement.clientDisplayName,
+                recipientRole = requirement.postedByRole,
+                headline = "New Advocate Proposal: Rs. $safeFee (${adv.fullName})",
+                introLine = "${adv.fullName} submitted a bid for your Case Market requirement '${requirement.title}'.",
+                details = listOf(
+                    "Advocate" to adv.fullName,
+                    "Proposed Fee" to "Rs. $safeFee",
+                    "Estimated Timeline" to "$safeDays day(s)",
+                    "Map Distance" to "${String.format("%.1f", distanceKm)} km",
+                    "Chamber Location" to chamberAddress
+                ),
+                referenceId = bidId
+            )
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = if (matchingDoc == null) "CASE_BID_SUBMITTED" else "CASE_BID_UPDATED",
+                category = "CASE_MARKET",
+                targetId = bidId,
+                details = "Bid Rs. $safeFee on req=${requirement.id} (sealed=$sealedFinal)"
+            )
+            Result.success(bidId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun withdrawCaseBid(
+        bid: CaseBid,
+        requirement: CaseRequirement?
+    ): Result<Unit> {
+        val path = "case_bids/${bid.id}"
+        return try {
+            requireUserId()
+            val bidRef = db.collection("case_bids").document(bid.id)
+            val reqRef = db.collection("case_requirements").document(bid.requirementId)
+            db.runTransaction { tx ->
+                val reqSnap = tx.get(reqRef)
+                val currentCount = reqSnap.getLong("bidCount") ?: 0L
+                val reqStatus = reqSnap.getString("status") ?: RequirementStatus.OPEN.wireValue
+                tx.update(
+                    bidRef,
+                    mapOf(
+                        "status" to BidStatus.WITHDRAWN.wireValue,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (reqStatus == RequirementStatus.OPEN.wireValue && currentCount > 0L) {
+                    tx.update(
+                        reqRef,
+                        mapOf(
+                            "bidCount" to (currentCount - 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "CASE_BID_WITHDRAWN",
+                category = "CASE_MARKET",
+                targetId = bid.id,
+                details = "Withdrew bid on '${requirement?.title ?: bid.requirementId}'"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun shortlistCaseBid(
+        bid: CaseBid,
+        requirement: CaseRequirement,
+        shortlist: Boolean,
+        clientNote: String? = null
+    ): Result<Unit> {
+        val path = "case_bids/${bid.id}"
+        return try {
+            requireUserId()
+            val nextStatus = if (shortlist) BidStatus.SHORTLISTED.wireValue else BidStatus.PENDING.wireValue
+            val updates = sanitizeMap(
+                mapOf(
+                    "status" to nextStatus,
+                    "clientNote" to clientNote?.trim()?.takeIf { it.isNotBlank() }?.take(600),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("case_bids").document(bid.id).update(updates).await()
+            if (shortlist) {
+                sendNotification(
+                    recipientId = bid.advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.CASE_MARKET,
+                    title = "Bid Shortlisted!",
+                    body = "${requirement.clientDisplayName} shortlisted your proposal for '${requirement.title}'.",
+                    senderNameOverride = requirement.clientDisplayName,
+                    requirementId = requirement.id,
+                    bidId = bid.id
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.CASE_BID_SHORTLISTED,
+                    recipientUid = bid.advocateId,
+                    recipientName = bid.advocateName,
+                    recipientRole = "ADVOCATE",
+                    headline = "Your Bid Was Shortlisted: ${requirement.title}",
+                    introLine = "${requirement.clientDisplayName} has shortlisted your proposal for final evaluation.",
+                    details = listOf(
+                        "Case Brief" to requirement.title,
+                        "Your Proposed Fee" to "Rs. ${bid.proposedFeeInr}",
+                        "Jurisdiction" to "${requirement.city}, ${requirement.state}"
+                    ),
+                    referenceId = bid.id,
+                    explicitEmailOverride = bid.advocateContactEmail
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically awards a winning Advocate's bid on Case Market:
+     * 1. Creates a CONFIRMED LegalEnquiry with sourceRequirementId & sourceBidId.
+     * 2. Pre-populates PROPOSED EngagementMilestones from the bid's milestone plan.
+     * 3. Marks winning bid AWARDED & competing active bids NOT_SELECTED.
+     * 4. Marks CaseRequirement AWARDED with linkedEnquiryId.
+     */
+    suspend fun awardCaseBidAndCreateWorkspace(
+        requirement: CaseRequirement,
+        winningBid: CaseBid,
+        allRequirementBids: List<CaseBid>,
+        actorProfile: UserProfile?
+    ): Result<String> {
+        val enquiryId = "enq_mkt_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "case_requirements/${requirement.id}"
+        return try {
+            val uid = requireUserId()
+            if (requirement.status != RequirementStatus.OPEN.wireValue) {
+                return Result.failure(IllegalStateException("This case requirement is already closed or awarded."))
+            }
+            val participantList = listOfNotNull(
+                requirement.clientId.takeIf { it.isNotBlank() },
+                winningBid.advocateId.takeIf { it.isNotBlank() },
+                requirement.agentId?.takeIf { it.isNotBlank() }
+            ).distinct()
+
+            val effectiveMilestones = if (winningBid.proposedMilestones.isNotEmpty()) {
+                winningBid.proposedMilestones
+            } else {
+                listOf(
+                    ProposedBidMilestone(
+                        orderIndex = 1L,
+                        title = "Retainer & Legal Execution",
+                        scopeDescription = winningBid.proposalSummary.take(400),
+                        amountInr = winningBid.proposedFeeInr.coerceAtLeast(500L),
+                        dueLabel = "${winningBid.estimatedDays} days"
+                    )
+                )
+            }
+            val milestoneSummaryText = "${effectiveMilestones.size} milestone(s) scheduled • Est. ${winningBid.estimatedDays} days (Case Market Award)".take(800)
+
+            val batch = db.batch()
+            val enqPayload = sanitizeMap(
+                mapOf(
+                    "clientId" to requirement.clientId,
+                    "clientName" to requirement.clientDisplayName.ifBlank { actorProfile?.displayName ?: "Client" }.take(120),
+                    "clientPhotoUrl" to actorProfile?.photoUrl?.takeIf { it.isNotBlank() },
+                    "advocateId" to winningBid.advocateId,
+                    "advocateName" to winningBid.advocateName.take(120),
+                    "advocatePhotoUrl" to winningBid.advocatePhotoUrl?.takeIf { it.isNotBlank() },
+                    "agentId" to requirement.agentId?.takeIf { it.isNotBlank() },
+                    "agentName" to requirement.agentName?.takeIf { it.isNotBlank() },
+                    "subject" to requirement.title.take(180),
+                    "practiceArea" to requirement.practiceArea.take(80),
+                    "description" to "${requirement.description}\n\n[Awarded Proposal Summary]\n${winningBid.proposalSummary}".take(2500),
+                    "state" to requirement.state.take(80),
+                    "district" to requirement.district.take(80),
+                    "courtName" to requirement.courtType?.takeIf { it.isNotBlank() }?.take(150),
+                    "preferredChannel" to "IN_APP_CHAT",
+                    "status" to EnquiryStatus.CONFIRMED.wireValue,
+                    "advocateResponse" to winningBid.proposalSummary.take(1500),
+                    "milestoneSummary" to milestoneSummaryText,
+                    "feeEstimateInr" to winningBid.proposedFeeInr.coerceIn(500L, 50_000_000L),
+                    "agreementStatus" to AgreementStatus.DRAFT.wireValue,
+                    "agreementTerms" to "DIGITAL LEGAL ENGAGEMENT AGREEMENT (IT Act 2000 & BCI Rule 36)\nMatter: ${requirement.title}\nClient: ${requirement.clientDisplayName}\nAdvocate: ${winningBid.advocateName} (${winningBid.advocateEnrollmentNumber})\nAgreed Total Estimate: Rs. ${winningBid.proposedFeeInr} across ${effectiveMilestones.size} milestone(s).",
+                    "maxRevisions" to 2L,
+                    "consentDeclared" to true,
+                    "participantUids" to participantList,
+                    "sourceRequirementId" to requirement.id,
+                    "sourceBidId" to winningBid.id,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val enqRef = db.collection("enquiries").document(enquiryId)
+            batch.set(enqRef, enqPayload)
+
+            effectiveMilestones.take(8).forEachIndexed { idx, m ->
+                val msId = "ms_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+                val msRef = enqRef.collection("milestones").document(msId)
+                val msPayload = sanitizeMap(
+                    mapOf(
+                        "enquiryId" to enquiryId,
+                        "clientId" to requirement.clientId,
+                        "advocateId" to winningBid.advocateId,
+                        "orderIndex" to (idx + 1L),
+                        "title" to m.title.trim().ifBlank { "Milestone ${idx + 1}" }.take(140),
+                        "scopeDescription" to m.scopeDescription.trim().ifBlank { winningBid.proposalSummary.take(400) }.take(1500),
+                        "amountInr" to m.amountInr.coerceIn(500L, 50_000_000L),
+                        "dueLabel" to m.dueLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "status" to MilestoneStatus.PROPOSED.wireValue,
+                        "revisionsUsed" to 0L,
+                        "maxRevisions" to 2L,
+                        "participantUids" to participantList,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.set(msRef, msPayload)
+            }
+
+            batch.update(
+                db.collection("case_bids").document(winningBid.id),
+                mapOf(
+                    "status" to BidStatus.AWARDED.wireValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            allRequirementBids
+                .filter { it.id != winningBid.id && BidStatus.fromWire(it.status).isActive() }
+                .forEach { otherBid ->
+                    batch.update(
+                        db.collection("case_bids").document(otherBid.id),
+                        mapOf(
+                            "status" to BidStatus.NOT_SELECTED.wireValue,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+            batch.update(
+                db.collection("case_requirements").document(requirement.id),
+                mapOf(
+                    "status" to RequirementStatus.AWARDED.wireValue,
+                    "awardedBidId" to winningBid.id,
+                    "awardedAdvocateId" to winningBid.advocateId,
+                    "linkedEnquiryId" to enquiryId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            batch.commit().await()
+
+            sendNotification(
+                recipientId = winningBid.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.CASE_MARKET,
+                title = "Congratulations! Case Awarded",
+                body = "${requirement.clientDisplayName} awarded you '${requirement.title}' (Rs. ${winningBid.proposedFeeInr}). Matter Workspace is ready.",
+                senderNameOverride = requirement.clientDisplayName,
+                enquiryId = enquiryId,
+                requirementId = requirement.id,
+                bidId = winningBid.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.CASE_MARKET,
+                title = "Case Market Bid Awarded",
+                body = "${requirement.title} awarded to ${winningBid.advocateName} (Rs. ${winningBid.proposedFeeInr}).",
+                enquiryId = enquiryId,
+                requirementId = requirement.id,
+                bidId = winningBid.id
+            )
+            allRequirementBids
+                .filter { it.id != winningBid.id && BidStatus.fromWire(it.status).isActive() }
+                .forEach { loser ->
+                    sendNotification(
+                        recipientId = loser.advocateId,
+                        recipientRole = "ADVOCATE",
+                        category = NotificationCategory.CASE_MARKET,
+                        title = "Case Requirement Awarded",
+                        body = "'${requirement.title}' has been awarded to another Advocate. Your bid was not selected.",
+                        requirementId = requirement.id,
+                        bidId = loser.id
+                    )
+                }
+
+            queueTransactionalEmail(
+                eventType = EmailEventType.CASE_BID_AWARDED,
+                recipientUid = winningBid.advocateId,
+                recipientName = winningBid.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Bid Awarded & Workspace Created: ${requirement.title}",
+                introLine = "You have been awarded this legal matter. Please sign the Draft Digital Engagement Agreement and begin Milestone 1.",
+                details = listOf(
+                    "Matter Title" to requirement.title,
+                    "Client" to requirement.clientDisplayName,
+                    "Agreed Fee" to "Rs. ${winningBid.proposedFeeInr}",
+                    "Auto-Created Milestones" to "${effectiveMilestones.size}",
+                    "Workspace ID" to enquiryId
+                ),
+                referenceId = enquiryId,
+                explicitEmailOverride = winningBid.advocateContactEmail
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.CASE_BID_AWARDED,
+                recipientUid = uid,
+                recipientName = requirement.clientDisplayName,
+                recipientRole = requirement.postedByRole,
+                headline = "Advocate Selected & Workspace Ready: ${winningBid.advocateName}",
+                introLine = "Your Case Market brief has transitioned to an active Matter Workspace with pre-scheduled milestones.",
+                details = listOf(
+                    "Matter Title" to requirement.title,
+                    "Selected Advocate" to winningBid.advocateName,
+                    "Agreed Fee" to "Rs. ${winningBid.proposedFeeInr}",
+                    "Chamber Address" to winningBid.advocateChamberAddress
+                ),
+                referenceId = enquiryId
+            )
+            recordAuditLog(
+                actorRole = requirement.postedByRole,
+                action = "CASE_BID_AWARDED",
+                category = "CASE_MARKET",
+                severity = "INFO",
+                targetId = enquiryId,
+                details = "Awarded req=${requirement.id} bid=${winningBid.id} to ${winningBid.advocateName} (Rs. ${winningBid.proposedFeeInr}); created workspace=$enquiryId"
+            )
+            Result.success(enquiryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminModerateCaseRequirement(
+        requirement: CaseRequirement,
+        newStatus: RequirementStatus,
+        reason: String
+    ): Result<Unit> {
+        val path = "case_requirements/${requirement.id}"
+        return try {
+            requireUserId()
+            val cleanReason = reason.trim().ifBlank { "Moderated by Super Admin under Case Market policy." }.take(600)
+            db.collection("case_requirements").document(requirement.id).update(
+                mapOf(
+                    "status" to newStatus.wireValue,
+                    "moderationReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            sendNotification(
+                recipientId = requirement.clientId,
+                recipientRole = requirement.postedByRole,
+                category = NotificationCategory.CASE_MARKET,
+                title = "Case Market Brief ${newStatus.label}",
+                body = "Your brief '${requirement.title}' status was updated by Super Admin: $cleanReason",
+                senderNameOverride = "Super Admin Compliance Desk",
+                requirementId = requirement.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.CASE_REQUIREMENT_MODERATED,
+                recipientUid = requirement.clientId,
+                recipientName = requirement.clientDisplayName,
+                recipientRole = requirement.postedByRole,
+                headline = "Case Requirement Status Updated (${newStatus.label})",
+                introLine = "A Super Admin moderation action was applied to your Case Market brief '${requirement.title}'.",
+                details = listOf(
+                    "Requirement Title" to requirement.title,
+                    "New Status" to newStatus.label,
+                    "Admin Note / Reason" to cleanReason
+                ),
+                referenceId = requirement.id
+            )
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_MODERATED_CASE_REQUIREMENT",
+                category = "CASE_MARKET",
+                severity = "HIGH",
+                targetId = requirement.id,
+                details = "Set req=${requirement.id} -> ${newStatus.wireValue}: $cleanReason"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteCaseRequirementAndBids(requirement: CaseRequirement): Result<Unit> {
+        val path = "case_requirements/${requirement.id}"
+        return try {
+            requireUserId()
+            val bidDocs = db.collection("case_bids")
+                .whereEqualTo("requirementId", requirement.id)
+                .get()
+                .await()
+                .documents
+                .map { it.reference }
+            if (bidDocs.isNotEmpty()) {
+                deleteDocumentRefsInChunks(bidDocs)
+            }
+            db.collection("case_requirements").document(requirement.id).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_DELETED_CASE_REQUIREMENT",
+                category = "CASE_MARKET",
+                severity = "HIGH",
+                targetId = requirement.id,
+                details = "Deleted requirement '${requirement.title}' + ${bidDocs.size} linked bid(s)"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
