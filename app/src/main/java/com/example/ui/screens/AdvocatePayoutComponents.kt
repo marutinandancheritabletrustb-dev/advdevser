@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,11 +22,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
@@ -34,8 +35,6 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -55,9 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -73,27 +70,14 @@ import com.example.data.PayoutMethod
 import com.example.data.PayoutMethodType
 import com.example.data.PayoutWithdrawal
 import com.example.data.WithdrawalStatus
-import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,43 +108,32 @@ fun AdvocateWalletHeroCard(
     onClickWithdraw: () -> Unit,
     onClickManageAccounts: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var showClearingDetails by remember { mutableStateOf(false) }
     val pendingItems = wallet.clearingItems.filter { !it.cleared }
     val canWithdrawNow = wallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR && payoutMethods.isNotEmpty()
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-        border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(NavyElevated, NavyPrimary, NavyDark)))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldAccent)
+                    Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = semantic.goldBright)
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
                             text = "Advocate Payout Wallet",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = semantic.onHero,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "3-Day Clearing • Min ₹$PAYOUT_MIN_AMOUNT_INR • ₹0 Commission (BCI Safe)",
                             style = MaterialTheme.typography.labelSmall,
-                            color = GoldBright
+                            color = semantic.goldBright
                         )
                     }
                 }
@@ -168,9 +141,9 @@ fun AdvocateWalletHeroCard(
 
             // Primary Available to Withdraw Highlight
             Surface(
-                color = Color.White.copy(alpha = 0.11f),
+                color = semantic.onHero.copy(alpha = 0.11f),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, EscrowEmerald.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, semantic.escrow.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -184,7 +157,7 @@ fun AdvocateWalletHeroCard(
                     Text(
                         text = "₹${wallet.availableToWithdrawInr}",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White,
+                        color = semantic.onHero,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -195,11 +168,12 @@ fun AdvocateWalletHeroCard(
                         Button(
                             onClick = onClickWithdraw,
                             enabled = canWithdrawNow,
+                            shape = AppDesignTokens.InputShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = EscrowEmerald,
+                                containerColor = semantic.escrow,
                                 contentColor = Color.White,
-                                disabledContainerColor = Color.White.copy(alpha = 0.18f),
-                                disabledContentColor = Color.White.copy(alpha = 0.6f)
+                                disabledContainerColor = semantic.onHero.copy(alpha = 0.18f),
+                                disabledContentColor = semantic.onHero.copy(alpha = 0.6f)
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -212,14 +186,15 @@ fun AdvocateWalletHeroCard(
                         }
                         OutlinedButton(
                             onClick = onClickManageAccounts,
-                            border = BorderStroke(1.dp, GoldAccent),
+                            shape = AppDesignTokens.InputShape,
+                            border = BorderStroke(1.dp, semantic.goldBright),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("advocate_manage_bank_upi_button")
                         ) {
                             Text(
                                 text = if (payoutMethods.isEmpty()) "+ Bank/UPI" else "Bank/UPI (${payoutMethods.size})",
-                                color = GoldBright
+                                color = semantic.goldBright
                             )
                         }
                     }
@@ -232,7 +207,7 @@ fun AdvocateWalletHeroCard(
                                 else -> "Minimum cleared balance of ₹$PAYOUT_MIN_AMOUNT_INR is required to request payout."
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f)
+                            color = semantic.onHeroMuted
                         )
                     }
                 }
@@ -246,7 +221,7 @@ fun AdvocateWalletHeroCard(
                 WalletMiniBucket(
                     label = "3-Day Clearing",
                     value = "₹${wallet.pendingClearingInr}",
-                    accent = GoldBright,
+                    accent = semantic.goldBright,
                     modifier = Modifier.weight(1f)
                 )
                 WalletMiniBucket(
@@ -266,7 +241,7 @@ fun AdvocateWalletHeroCard(
             // Expandable 3-Day Clearing Countdown Schedule
             if (pendingItems.isNotEmpty()) {
                 Surface(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = semantic.onHero.copy(alpha = 0.08f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -280,24 +255,24 @@ fun AdvocateWalletHeroCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.HourglassBottom, contentDescription = null, tint = GoldBright, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.HourglassBottom, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "${pendingItems.size} Released Payment(s) in 3-Day Clearing",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
+                                    color = semantic.onHero,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Text(
                                 text = if (showClearingDetails) "Hide" else "Schedule",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GoldBright
+                                color = semantic.goldBright
                             )
                         }
                         AnimatedVisibility(visible = showClearingDetails) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
+                                HorizontalDivider(color = semantic.onHero.copy(alpha = 0.15f))
                                 pendingItems.forEach { item ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -308,22 +283,22 @@ fun AdvocateWalletHeroCard(
                                             Text(
                                                 text = "${item.payment.invoiceNumber} • ₹${item.netInr}",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White
+                                                color = semantic.onHero
                                             )
                                             Text(
                                                 text = "Unlocks ${formatUnlockDate(item.unlockAtMillis)}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.75f)
+                                                color = semantic.onHeroMuted
                                             )
                                         }
                                         Surface(
-                                            color = WarningAmber.copy(alpha = 0.25f),
+                                            color = semantic.gold.copy(alpha = 0.25f),
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
                                             Text(
                                                 text = formatClearingCountdown(item.remainingMillis),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = GoldBright,
+                                                color = semantic.goldBright,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
@@ -345,13 +320,14 @@ private fun WalletMiniBucket(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.appColors
     Surface(
-        color = Color.White.copy(alpha = 0.08f),
+        color = semantic.onHero.copy(alpha = 0.08f),
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
             Spacer(modifier = Modifier.height(2.dp))
             Text(value, style = MaterialTheme.typography.titleSmall, color = accent, fontWeight = FontWeight.Bold)
         }
@@ -364,17 +340,13 @@ fun PayoutMethodCard(
     onSetDefault: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val isUpi = PayoutMethodType.fromWire(method.methodType) == PayoutMethodType.UPI
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (method.defaultMethod) 1.5.dp else 1.dp,
-            color = if (method.defaultMethod) EscrowEmerald else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-        ),
-        modifier = Modifier.fillMaxWidth()
+    PremiumSurfaceCard(
+        accentBorder = if (method.defaultMethod) semantic.escrow else null,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -384,7 +356,7 @@ fun PayoutMethodCard(
                     Icon(
                         imageVector = if (isUpi) Icons.Filled.QrCode2 else Icons.Filled.AccountBalance,
                         contentDescription = null,
-                        tint = if (isUpi) IntegrityTeal else NavyPrimary
+                        tint = if (isUpi) semantic.teal else MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
@@ -401,16 +373,12 @@ fun PayoutMethodCard(
                     }
                 }
                 if (method.defaultMethod) {
-                    Surface(color = EscrowEmeraldBg, shape = RoundedCornerShape(8.dp)) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Star, contentDescription = null, tint = EscrowEmerald, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Default", style = MaterialTheme.typography.labelSmall, color = EscrowEmerald, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    PremiumStatusPill(
+                        label = "Default",
+                        foreground = semantic.escrow,
+                        background = semantic.escrowBg,
+                        icon = Icons.Filled.Star
+                    )
                 }
             }
 
@@ -430,7 +398,7 @@ fun PayoutMethodCard(
                 Text(
                     text = if (method.verifiedByAdmin) "Admin Verified" else "Format Verified • Private Vault",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (method.verifiedByAdmin) EscrowEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (method.verifiedByAdmin) semantic.escrow else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!method.defaultMethod) {
@@ -445,7 +413,7 @@ fun PayoutMethodCard(
                         onClick = onDelete,
                         modifier = Modifier.testTag("delete_payout_${method.id}")
                     ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove payout method", tint = ErrorCrimson)
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove payout method", tint = semantic.error)
                     }
                 }
             }
@@ -459,23 +427,22 @@ fun WithdrawalHistoryCard(
     onCancelRequest: () -> Unit,
     onViewReceipt: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val status = WithdrawalStatus.fromWire(withdrawal.status)
     val (bg, fg) = when (status) {
-        WithdrawalStatus.SETTLED -> EscrowEmeraldBg to EscrowEmerald
-        WithdrawalStatus.PROCESSING -> InfoBlueBg to InfoBlue
-        WithdrawalStatus.REQUESTED -> WarningAmberBg to WarningAmber
-        WithdrawalStatus.REJECTED -> ErrorCrimsonBg to ErrorCrimson
+        WithdrawalStatus.SETTLED -> semantic.escrowBg to semantic.escrow
+        WithdrawalStatus.PROCESSING -> semantic.infoBg to semantic.info
+        WithdrawalStatus.REQUESTED -> semantic.warningBg to semantic.warning
+        WithdrawalStatus.REJECTED -> semantic.errorBg to semantic.error
         WithdrawalStatus.CANCELLED -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     val hashValid = remember(withdrawal) { withdrawal.verifyLedgerIntegrity() }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth()
+    PremiumSurfaceCard(
+        accentBorder = fg.copy(alpha = 0.35f),
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -494,15 +461,11 @@ fun WithdrawalHistoryCard(
                         fontWeight = FontWeight.Medium
                     )
                 }
-                Surface(color = bg, shape = RoundedCornerShape(10.dp)) {
-                    Text(
-                        text = status.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = fg,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+                PremiumStatusPill(
+                    label = status.label,
+                    foreground = fg,
+                    background = bg
+                )
             }
 
             // 3-Step Visual Progress Tracker (for non-cancelled/non-rejected)
@@ -524,17 +487,17 @@ fun WithdrawalHistoryCard(
             }
 
             if (!withdrawal.utrNumber.isNullOrBlank()) {
-                Surface(color = EscrowEmeraldBg.copy(alpha = 0.7f), shape = RoundedCornerShape(8.dp)) {
+                Surface(color = semantic.escrowBg.copy(alpha = 0.8f), shape = RoundedCornerShape(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EscrowEmerald, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "UTR Ref: ${withdrawal.utrNumber}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            color = EscrowEmerald,
+                            color = semantic.escrow,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -542,11 +505,11 @@ fun WithdrawalHistoryCard(
             }
 
             if (!withdrawal.rejectionReason.isNullOrBlank()) {
-                Surface(color = ErrorCrimsonBg.copy(alpha = 0.7f), shape = RoundedCornerShape(8.dp)) {
+                Surface(color = semantic.errorBg, shape = RoundedCornerShape(8.dp)) {
                     Text(
                         text = "Rejected: ${withdrawal.rejectionReason} (Balance restored to Available Wallet)",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ErrorCrimson,
+                        color = semantic.error,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -563,13 +526,13 @@ fun WithdrawalHistoryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Surface(
-                    color = if (hashValid) IntegrityTealBg else GoldContainer,
+                    color = if (hashValid) semantic.tealBg else semantic.goldBg,
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
                         text = if (hashValid) "SHA-256 ✓" else "SEALED",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = if (hashValid) IntegrityTeal else OnGoldContainer,
+                        color = if (hashValid) semantic.teal else semantic.onGoldBg,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -581,6 +544,7 @@ fun WithdrawalHistoryCard(
             ) {
                 OutlinedButton(
                     onClick = onViewReceipt,
+                    shape = AppDesignTokens.InputShape,
                     modifier = Modifier.weight(1f).testTag("view_payout_receipt_${withdrawal.id}")
                 ) {
                     Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -590,12 +554,13 @@ fun WithdrawalHistoryCard(
                 if (status == WithdrawalStatus.REQUESTED) {
                     OutlinedButton(
                         onClick = onCancelRequest,
-                        border = BorderStroke(1.dp, ErrorCrimson),
+                        shape = AppDesignTokens.InputShape,
+                        border = BorderStroke(1.dp, semantic.error),
                         modifier = Modifier.testTag("cancel_payout_${withdrawal.id}")
                     ) {
-                        Icon(Icons.Filled.Cancel, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Cancel, contentDescription = null, tint = semantic.error, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Cancel", color = ErrorCrimson)
+                        Text("Cancel", color = semantic.error)
                     }
                 }
             }
@@ -605,15 +570,16 @@ fun WithdrawalHistoryCard(
 
 @Composable
 private fun PayoutStepPill(label: String, active: Boolean, modifier: Modifier = Modifier) {
+    val semantic = MaterialTheme.appColors
     Surface(
-        color = if (active) EscrowEmeraldBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = if (active) semantic.escrowBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         shape = RoundedCornerShape(8.dp),
         modifier = modifier
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (active) EscrowEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (active) semantic.escrow else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
         )
@@ -628,6 +594,7 @@ fun AddPayoutMethodDialog(
     onAddUpi: (holder: String, upiId: String, setDefault: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selectedType by remember { mutableStateOf(PayoutMethodType.BANK_ACCOUNT) }
     var holderName by remember { mutableStateOf(defaultHolderName) }
     var bankName by remember { mutableStateOf("") }
@@ -681,6 +648,8 @@ fun AddPayoutMethodDialog(
                     onValueChange = { holderName = it },
                     label = { Text("Account Holder Name *") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("payout_holder_name_input")
                 )
 
@@ -690,6 +659,8 @@ fun AddPayoutMethodDialog(
                         onValueChange = { bankName = it },
                         label = { Text("Bank Name (e.g., HDFC Bank, SBI) *") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("payout_bank_name_input")
                     )
                     OutlinedTextField(
@@ -698,6 +669,8 @@ fun AddPayoutMethodDialog(
                         label = { Text("Account Number (9–18 digits) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("payout_acc_number_input")
                     )
                     OutlinedTextField(
@@ -712,6 +685,8 @@ fun AddPayoutMethodDialog(
                             }
                         },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("payout_confirm_acc_input")
                     )
                     OutlinedTextField(
@@ -726,6 +701,8 @@ fun AddPayoutMethodDialog(
                             }
                         },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("payout_ifsc_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -752,6 +729,8 @@ fun AddPayoutMethodDialog(
                             }
                         },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("payout_upi_id_input")
                     )
                 }
@@ -797,6 +776,7 @@ fun RequestWithdrawalDialog(
     onConfirmWithdrawal: (method: PayoutMethod, amountInr: Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selectedMethodId by remember(payoutMethods) {
         mutableStateOf(payoutMethods.firstOrNull { it.defaultMethod }?.id ?: payoutMethods.firstOrNull()?.id.orEmpty())
     }
@@ -816,13 +796,13 @@ fun RequestWithdrawalDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(color = EscrowEmeraldBg, shape = RoundedCornerShape(10.dp)) {
+                Surface(color = semantic.escrowBg, shape = RoundedCornerShape(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Available to Withdraw", style = MaterialTheme.typography.labelMedium, color = EscrowEmerald)
-                        Text("₹$availableBalanceInr", style = MaterialTheme.typography.titleSmall, color = EscrowEmerald, fontWeight = FontWeight.Bold)
+                        Text("Available to Withdraw", style = MaterialTheme.typography.labelMedium, color = semantic.escrow)
+                        Text("₹$availableBalanceInr", style = MaterialTheme.typography.titleSmall, color = semantic.escrow, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -841,6 +821,8 @@ fun RequestWithdrawalDialog(
                         }
                     },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("withdrawal_amount_input")
                 )
 
@@ -915,7 +897,7 @@ fun RequestWithdrawalDialog(
                     }
                 },
                 enabled = selectedMethod != null && validAmount,
-                colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
                 modifier = Modifier.testTag("confirm_request_withdrawal_button")
             ) {
                 Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -942,12 +924,13 @@ fun PayoutReceiptDialog(
     withdrawal: PayoutWithdrawal,
     onDismiss: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val hashValid = remember(withdrawal) { withdrawal.verifyLedgerIntegrity() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Verified, contentDescription = null, tint = EscrowEmerald)
+                Icon(Icons.Filled.Verified, contentDescription = null, tint = semantic.escrow)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Payout Advice Receipt", fontWeight = FontWeight.Bold)
             }
@@ -957,11 +940,11 @@ fun PayoutReceiptDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(color = WarningAmberBg, shape = RoundedCornerShape(8.dp)) {
+                Surface(color = semantic.goldBg, shape = RoundedCornerShape(8.dp)) {
                     Text(
                         text = if (withdrawal.sandboxMode) "SANDBOX PAYOUT ADVICE — TEST MODE (₹0 REAL MONEY MOVED)" else "VERIFIED PAYOUT ADVICE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = WarningAmber,
+                        color = semantic.onGoldBg,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(8.dp)
                     )
@@ -985,10 +968,10 @@ fun PayoutReceiptDialog(
                     Text("Admin Note: ${withdrawal.adminNote}", style = MaterialTheme.typography.bodySmall)
                 }
                 if (!withdrawal.rejectionReason.isNullOrBlank()) {
-                    Text("Rejection Reason: ${withdrawal.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = ErrorCrimson)
+                    Text("Rejection Reason: ${withdrawal.rejectionReason}", style = MaterialTheme.typography.bodySmall, color = semantic.error)
                 }
                 Surface(
-                    color = if (hashValid) IntegrityTealBg else GoldContainer,
+                    color = if (hashValid) semantic.tealBg else semantic.goldBg,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -996,7 +979,7 @@ fun PayoutReceiptDialog(
                         Text(
                             text = if (hashValid) "SHA-256 Ledger Seal Verified ✓" else "SHA-256 Ledger Seal Recorded",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (hashValid) IntegrityTeal else OnGoldContainer,
+                            color = if (hashValid) semantic.teal else semantic.onGoldBg,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -1017,7 +1000,10 @@ fun PayoutReceiptDialog(
                         withdrawal = withdrawal
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier.testTag("payout_receipt_print_pdf_button")
             ) {
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))

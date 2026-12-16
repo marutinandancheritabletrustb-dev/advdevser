@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,36 +17,39 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -59,8 +63,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,22 +70,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.CurrencyRupee
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalContext
+import com.example.R
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
-import com.example.data.AdvocateProfile
 import com.example.data.AdvocateWalletSummary
 import com.example.data.DisputeStage
 import com.example.data.EnquiryStatus
@@ -98,25 +97,15 @@ import com.example.data.PayoutWithdrawal
 import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserRole
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
 private enum class EscrowFilter(val label: String) {
@@ -225,70 +214,68 @@ fun EscrowPaymentHubScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Pro Escrow & GST Vault", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = "Two-Way Client <-> Advocate Ledger",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("escrow_hub_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            PremiumSubScreenTopBar(
+                title = "Pro Escrow & GST Vault",
+                subtitle = "Two-Way Client <-> Advocate Ledger",
+                onBack = onBack,
+                backTestTag = "escrow_hub_back_button",
                 actions = {
                     if (currentRole == UserRole.ADVOCATE && enquiries.isNotEmpty()) {
                         IconButton(
                             onClick = { showCreateInvoiceDialog = true },
                             modifier = Modifier.testTag("escrow_create_invoice_action")
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Create Pro Invoice")
+                            Icon(Icons.Filled.Add, contentDescription = "Create Pro Invoice", tint = semantic.onHero)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                }
             )
         }
     ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .widthIn(max = AppDesignTokens.MaxContentWidth)
+                .imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Sandbox Mode Ribbon
             item {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = WarningAmberBg,
-                    border = BorderStroke(1.dp, GoldAccent)
+                    shape = AppDesignTokens.InputShape,
+                    color = semantic.goldBg,
+                    border = BorderStroke(1.dp, semantic.goldBorder)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Science, contentDescription = "Sandbox Test Mode", tint = WarningAmber)
+                        Icon(Icons.Filled.Science, contentDescription = "Sandbox Test Mode", tint = semantic.onGoldBg)
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "SANDBOX TESTING ONLY — ₹0 Real Money Charged",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = WarningAmber
+                                color = semantic.onGoldBg
                             )
                             Text(
                                 text = "Active Slot: ${activeGatewayProvider.displayName} • PBKDF2 PIN Gate • Idempotency Protection • SHA-256 Tamper-Evident Receipts. Ready for future live gateway keys.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = OnGoldContainer
+                                color = semantic.onGoldBg.copy(alpha = 0.88f)
                             )
                         }
                     }
@@ -342,92 +329,91 @@ fun EscrowPaymentHubScreen(
             if (currentRole != UserRole.ADVOCATE || advocateTab == AdvocateHubTab.LEDGER) {
                 // Executive Sovereign Navy Escrow Vault Summary Card
                 item {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
-                        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
-                                .padding(18.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldBright)
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_escrow_vault_seal_1797421711468),
+                                        contentDescription = "Escrow Vault Seal",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    Column {
                                         Text(
                                             text = "Escrow Vault Ledger",
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = Color(0xFFFFFDF8),
+                                            color = semantic.onHero,
                                             fontWeight = FontWeight.Bold
                                         )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = GoldAccent.copy(alpha = 0.2f),
-                                        border = BorderStroke(1.dp, GoldAccent)
-                                    ) {
                                         Text(
-                                            text = "SAC 998211 • SHA-256",
+                                            text = "SAC 998211 • SHA-256 Tamper-Sealed",
                                             fontFamily = MonoFontFamily,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = GoldBright,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            color = semantic.goldBright
                                         )
                                     }
                                 }
+                            }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    VaultKpiBox(
-                                        label = "In Escrow Vault",
-                                        amount = "₹$inEscrowTotal",
-                                        accent = GoldBright,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    VaultKpiBox(
-                                        label = if (currentRole == UserRole.ADVOCATE) "Net Released" else "Paid to Adv.",
-                                        amount = "₹$releasedTotal",
-                                        accent = Color(0xFF7BE3B5),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    VaultKpiBox(
-                                        label = "Adv -> Client Refunds",
-                                        amount = "₹$refundedTotal",
-                                        accent = Color(0xFF8ED8F8),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    VaultKpiBox(
-                                        label = "Pending / Disputed",
-                                        amount = "₹$disputedOrPendingTotal",
-                                        accent = Color(0xFFFFB4AB),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VaultKpiBox(
+                                    label = "In Escrow Vault",
+                                    amount = "₹$inEscrowTotal",
+                                    accent = semantic.goldBright,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VaultKpiBox(
+                                    label = if (currentRole == UserRole.ADVOCATE) "Net Released" else "Paid to Adv.",
+                                    amount = "₹$releasedTotal",
+                                    accent = Color(0xFF7BE3B5),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VaultKpiBox(
+                                    label = "Adv -> Client Refunds",
+                                    amount = "₹$refundedTotal",
+                                    accent = Color(0xFF8ED8F8),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VaultKpiBox(
+                                    label = "Pending / Disputed",
+                                    amount = "₹$disputedOrPendingTotal",
+                                    accent = Color(0xFFFFB4AB),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
 
-                                if (currentRole == UserRole.ADVOCATE && enquiries.isNotEmpty()) {
-                                    Button(
-                                        onClick = { showCreateInvoiceDialog = true },
-                                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
-                                        modifier = Modifier.fillMaxWidth().testTag("escrow_hub_new_invoice_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Create Pro GST Milestone Invoice", fontWeight = FontWeight.Bold)
-                                    }
+                            if (currentRole == UserRole.ADVOCATE && enquiries.isNotEmpty()) {
+                                Button(
+                                    onClick = { showCreateInvoiceDialog = true },
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = semantic.goldBright, contentColor = semantic.heroEnd),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(AppDesignTokens.ButtonHeight)
+                                        .testTag("escrow_hub_new_invoice_btn")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Create Pro GST Milestone Invoice", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -437,16 +423,13 @@ fun EscrowPaymentHubScreen(
                 // 4-Stage Privilege-Safe Escrow Dispute Center Banner
                 item {
                     val activeDisputesCount = disputes.count { !DisputeStage.fromWire(it.stage).isClosed }
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = GoldContainer.copy(alpha = 0.55f)),
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
-                        modifier = Modifier.fillMaxWidth()
+                    PremiumSurfaceCard(
+                        elevated = true,
+                        accentBorder = semantic.goldBorder,
+                        contentPadding = PaddingValues(14.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -455,7 +438,15 @@ fun EscrowPaymentHubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.Gavel, contentDescription = null, tint = OnGoldContainer)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = semantic.goldBg,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = semantic.onGoldBg, modifier = Modifier.size(20.dp))
+                                    }
+                                }
                                 Column {
                                     Text(
                                         text = if (activeDisputesCount > 0) {
@@ -464,22 +455,21 @@ fun EscrowPaymentHubScreen(
                                             "4-Stage Escrow Dispute Center"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = OnGoldContainer
+                                        fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = "₹0 Fee (BCI Rule 36) • BSA s.132 Privilege Safe • Exact Rupee Split",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = OnGoldContainer.copy(alpha = 0.85f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { onOpenDisputeCenter(null, null) },
-                                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("escrow_open_dispute_center_btn")
+                                shape = AppDesignTokens.InputShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.height(48.dp).testTag("escrow_open_dispute_center_btn")
                             ) {
                                 Text("Open", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
@@ -495,7 +485,8 @@ fun EscrowPaymentHubScreen(
                         placeholder = { Text("Search invoice #, order ID, advocate, client...") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search Ledger") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("escrow_ledger_search_input")
                     )
                 }
@@ -521,37 +512,22 @@ fun EscrowPaymentHubScreen(
 
                 when (paymentsState) {
                     is UiState.Loading -> item {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        PremiumShimmerLoadingList(itemCount = 3)
                     }
 
                     is UiState.Error -> item {
-                        Text(paymentsState.message, color = MaterialTheme.colorScheme.error)
+                        Text(paymentsState.message, color = semantic.error)
                     }
 
                     is UiState.Success -> {
                         if (filteredPayments.isEmpty()) {
                             item {
-                                Card(
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Filled.ReceiptLong, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-                                        Text("No Matching Payment Records", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = "Fund a milestone from any Matter Workspace or create a Pro GST Invoice to test Client <-> Advocate escrow and refund flows.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                EmptyStateCard(
+                                    icon = Icons.Filled.ReceiptLong,
+                                    illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                                    title = "No Matching Payment Records",
+                                    subtitle = "Fund a milestone from any Matter Workspace or create a Pro GST Invoice to test Client <-> Advocate escrow and refund flows."
+                                )
                             }
                         } else {
                             items(filteredPayments, key = { it.id }) { pay ->
@@ -607,8 +583,10 @@ fun EscrowPaymentHubScreen(
                             }
                         },
                         enabled = advocateWallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR,
+                        shape = AppDesignTokens.InputShape,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(AppDesignTokens.ButtonHeight)
                             .testTag("withdrawals_tab_request_btn")
                     ) {
                         Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -626,35 +604,20 @@ fun EscrowPaymentHubScreen(
 
                 when (withdrawalsState) {
                     is UiState.Loading -> item {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        PremiumShimmerLoadingList(itemCount = 3)
                     }
                     is UiState.Error -> item {
-                        Text(withdrawalsState.message, color = MaterialTheme.colorScheme.error)
+                        Text(withdrawalsState.message, color = semantic.error)
                     }
                     is UiState.Success -> {
                         if (withdrawals.isEmpty()) {
                             item {
-                                Card(
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-                                        Text("No Withdrawal Requests Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = "Once Client/Agent releases Escrow and the 3-day security clearing completes (or Admin unlocks early in Sandbox), withdraw to Bank Account (IFSC) or UPI with ₹0 platform commission.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                EmptyStateCard(
+                                    icon = Icons.Filled.AccountBalanceWallet,
+                                    illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                                    title = "No Withdrawal Requests Yet",
+                                    subtitle = "Once Client/Agent releases Escrow and the 3-day security clearing completes (or Admin unlocks early in Sandbox), withdraw to Bank Account (IFSC) or UPI with ₹0 platform commission."
+                                )
                             }
                         } else {
                             items(withdrawals, key = { it.id }) { wd ->
@@ -672,8 +635,10 @@ fun EscrowPaymentHubScreen(
                 item {
                     Button(
                         onClick = { showAddPayoutMethodDialog = true },
+                        shape = AppDesignTokens.InputShape,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(AppDesignTokens.ButtonHeight)
                             .testTag("bank_upi_tab_add_btn")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -684,35 +649,20 @@ fun EscrowPaymentHubScreen(
 
                 when (payoutMethodsState) {
                     is UiState.Loading -> item {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        PremiumShimmerLoadingList(itemCount = 2)
                     }
                     is UiState.Error -> item {
-                        Text(payoutMethodsState.message, color = MaterialTheme.colorScheme.error)
+                        Text(payoutMethodsState.message, color = semantic.error)
                     }
                     is UiState.Success -> {
                         if (payoutMethods.isEmpty()) {
                             item {
-                                Card(
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-                                        Text("No Payout Accounts Linked", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = "Add your Indian Bank Account (NEFT/IMPS with 11-char IFSC) or UPI ID (GPay / PhonePe / BHIM). Account numbers are masked and strictly private to you & Super Admin.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                EmptyStateCard(
+                                    icon = Icons.Filled.AccountBalance,
+                                    illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                                    title = "No Payout Accounts Linked",
+                                    subtitle = "Add your Indian Bank Account (NEFT/IMPS with 11-char IFSC) or UPI ID (GPay / PhonePe / BHIM). Account numbers are masked and strictly private to you & Super Admin."
+                                )
                             }
                         } else {
                             items(payoutMethods, key = { it.id }) { method ->
@@ -726,6 +676,7 @@ fun EscrowPaymentHubScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -840,14 +791,15 @@ private fun VaultKpiBox(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.appColors
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = Color.White.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+        color = semantic.onHero.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, semantic.onHero.copy(alpha = 0.14f))
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFD6E2F5), maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted, maxLines = 1)
             Text(
                 text = amount,
                 fontFamily = MonoFontFamily,
@@ -873,6 +825,7 @@ private fun ProPaymentLedgerCard(
     onAdvocateRefund: () -> Unit,
     onAdvocateMarkPaid: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val status = PaymentStatus.fromWire(payment.status)
     val isClient = currentUserId == payment.clientId
     val isAdvocate = currentUserId == payment.advocateId
@@ -881,19 +834,15 @@ private fun ProPaymentLedgerCard(
     val integrityOk = remember(payment) { payment.verifyLedgerIntegrity() }
 
     val (badgeBg, badgeFg) = when (status) {
-        PaymentStatus.PENDING -> GoldContainer to OnGoldContainer
-        PaymentStatus.ESCROW_FUNDED -> IntegrityTealBg to IntegrityTeal
-        PaymentStatus.RELEASED, PaymentStatus.PAID, PaymentStatus.RESOLVED -> EscrowEmeraldBg to EscrowEmerald
-        PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED -> InfoBlueBg to InfoBlue
-        PaymentStatus.DISPUTED, PaymentStatus.REFUND_REQUESTED -> ErrorCrimsonBg to ErrorCrimson
+        PaymentStatus.PENDING -> semantic.goldBg to semantic.onGoldBg
+        PaymentStatus.ESCROW_FUNDED -> semantic.tealBg to semantic.teal
+        PaymentStatus.RELEASED, PaymentStatus.PAID, PaymentStatus.RESOLVED -> semantic.escrowBg to semantic.escrow
+        PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED -> semantic.infoBg to semantic.info
+        PaymentStatus.DISPUTED, PaymentStatus.REFUND_REQUESTED -> semantic.errorBg to semantic.error
     }
 
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    PremiumSurfaceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Header: Direction + Invoice # + Status
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -904,25 +853,21 @@ private fun ProPaymentLedgerCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                         contentDescription = null,
-                        tint = if (isRefundFlow) InfoBlue else GoldAccent,
+                        tint = if (isRefundFlow) semantic.info else semantic.gold,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (isRefundFlow) "ADV -> CLIENT REFUND" else "CLIENT -> ADVOCATE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isRefundFlow) InfoBlue else GoldAccent
+                        color = if (isRefundFlow) semantic.info else semantic.gold
                     )
                 }
-                Surface(shape = RoundedCornerShape(8.dp), color = badgeBg) {
-                    Text(
-                        text = status.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = badgeFg,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                PremiumStatusPill(
+                    label = status.label,
+                    foreground = badgeFg,
+                    background = badgeBg
+                )
             }
 
             Row(
@@ -994,7 +939,7 @@ private fun ProPaymentLedgerCard(
             }
 
             if (payment.effectiveRefundedInr > 0L) {
-                Surface(shape = RoundedCornerShape(8.dp), color = InfoBlueBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.infoBg) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1004,11 +949,11 @@ private fun ProPaymentLedgerCard(
                                 text = "Refunded to Client: ₹${payment.effectiveRefundedInr} (${payment.creditNoteNumber ?: "Credit Note"})",
                                 fontFamily = MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = InfoBlue,
+                                color = semantic.info,
                                 fontWeight = FontWeight.Bold
                             )
                             if (!payment.refundReason.isNullOrBlank()) {
-                                Text(payment.refundReason, style = MaterialTheme.typography.bodySmall, color = InfoBlue)
+                                Text(payment.refundReason, style = MaterialTheme.typography.bodySmall, color = semantic.info)
                             }
                         }
                     }
@@ -1016,22 +961,22 @@ private fun ProPaymentLedgerCard(
             }
 
             if (!payment.issueNote.isNullOrBlank() && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)) {
-                Surface(shape = RoundedCornerShape(8.dp), color = ErrorCrimsonBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.errorBg) {
                     Text(
                         text = "Dispute / Refund Note: ${payment.issueNote}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ErrorCrimson,
+                        color = semantic.error,
                         modifier = Modifier.fillMaxWidth().padding(10.dp)
                     )
                 }
             }
 
             if (!payment.adminResolutionNote.isNullOrBlank()) {
-                Surface(shape = RoundedCornerShape(8.dp), color = EscrowEmeraldBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.escrowBg) {
                     Text(
                         text = "Super Admin Arbitration: ${payment.adminResolutionNote}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = EscrowEmerald,
+                        color = semantic.escrow,
                         modifier = Modifier.fillMaxWidth().padding(10.dp)
                     )
                 }
@@ -1052,14 +997,14 @@ private fun ProPaymentLedgerCard(
                     Icon(
                         imageVector = Icons.Filled.Verified,
                         contentDescription = "Ledger Integrity",
-                        tint = if (integrityOk) IntegrityTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (integrityOk) semantic.teal else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (integrityOk) "SHA-256 Sealed • ${SecurityEngine.shortHash(payment.ledgerHash)}" else "Pre-V2 Record",
                         fontFamily = MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (integrityOk) IntegrityTeal else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (integrityOk) semantic.teal else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1083,13 +1028,13 @@ private fun ProPaymentLedgerCard(
                         Icon(
                             imageVector = Icons.Filled.Print,
                             contentDescription = "Print or Save PDF Payment Receipt",
-                            tint = NavyPrimary
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            HorizontalDivider(color = semantic.cardBorder)
 
             // Role-Based Two-Way Payment Actions
             if (isClient && !status.isTerminal()) {
@@ -1097,11 +1042,12 @@ private fun ProPaymentLedgerCard(
                     PaymentStatus.PENDING -> {
                         Button(
                             onClick = onFundPendingEscrow,
-                            modifier = Modifier.fillMaxWidth().testTag("pay_fund_escrow_${payment.id}")
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_fund_escrow_${payment.id}")
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Fund Sandbox Escrow (₹${payment.effectiveTotalInr})")
+                            Text("Fund Sandbox Escrow (₹${payment.effectiveTotalInr})", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -1112,16 +1058,18 @@ private fun ProPaymentLedgerCard(
                         ) {
                             Button(
                                 onClick = onReleaseEscrow,
-                                colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
-                                modifier = Modifier.weight(1.2f).testTag("pay_release_escrow_${payment.id}")
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                                modifier = Modifier.weight(1.2f).height(48.dp).testTag("pay_release_escrow_${payment.id}")
                             ) {
                                 Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Release Escrow")
+                                Text("Release Escrow", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = onClientDispute,
-                                modifier = Modifier.weight(1f)
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
                                 Icon(Icons.Filled.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -1133,7 +1081,8 @@ private fun ProPaymentLedgerCard(
                     PaymentStatus.RELEASED, PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED -> {
                         OutlinedButton(
                             onClick = onClientDispute,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
                             Icon(Icons.Filled.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -1148,7 +1097,8 @@ private fun ProPaymentLedgerCard(
                     PaymentStatus.PENDING -> {
                         OutlinedButton(
                             onClick = onAdvocateMarkPaid,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -1165,16 +1115,18 @@ private fun ProPaymentLedgerCard(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onAdvocateRefund,
-                                colors = ButtonDefaults.buttonColors(containerColor = InfoBlue),
-                                modifier = Modifier.fillMaxWidth().testTag("pay_advocate_refund_${payment.id}")
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.info, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_advocate_refund_${payment.id}")
                             ) {
                                 Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Issue Full / Partial Refund to Client (Credit Note)")
+                                Text("Issue Full / Partial Refund to Client (Credit Note)", fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = onOpenDisputeCase,
-                                modifier = Modifier.fillMaxWidth().testTag("pay_advocate_dispute_${payment.id}")
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_advocate_dispute_${payment.id}")
                             ) {
                                 Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1195,7 +1147,8 @@ private fun ProPaymentLedgerCard(
             if (isClient && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)) {
                 OutlinedButton(
                     onClick = onOpenDisputeCase,
-                    modifier = Modifier.fillMaxWidth().testTag("pay_view_dispute_${payment.id}")
+                    shape = AppDesignTokens.InputShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_view_dispute_${payment.id}")
                 ) {
                     Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1210,7 +1163,8 @@ private fun ProPaymentLedgerCard(
             } else if (linkedDispute != null && status.isTerminal()) {
                 OutlinedButton(
                     onClick = onOpenDisputeCase,
-                    modifier = Modifier.fillMaxWidth().testTag("pay_view_dispute_${payment.id}")
+                    shape = AppDesignTokens.InputShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_view_dispute_${payment.id}")
                 ) {
                     Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1273,6 +1227,8 @@ private fun CreateProGstInvoiceDialog(
                     label = { Text("Base Professional Fee (INR) *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1281,6 +1237,8 @@ private fun CreateProGstInvoiceDialog(
                     label = { Text("Invoice / Milestone Description *") },
                     placeholder = { Text("e.g., Drafting & Filing Writ Petition — Stage 1") },
                     minLines = 2,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -1320,6 +1278,7 @@ private fun CreateProGstInvoiceDialog(
 
 @Composable
 private fun EscrowLifecycleStepper(status: PaymentStatus) {
+    val semantic = MaterialTheme.appColors
     val activeStep = when (status) {
         PaymentStatus.PENDING -> 1
         PaymentStatus.ESCROW_FUNDED -> 2
@@ -1342,8 +1301,8 @@ private fun EscrowLifecycleStepper(status: PaymentStatus) {
             val reached = stepNum <= activeStep
             val isAlert = stepNum == 3 && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)
             val tint = when {
-                isAlert -> ErrorCrimson
-                reached -> EscrowEmerald
+                isAlert -> semantic.error
+                reached -> semantic.escrow
                 else -> MaterialTheme.colorScheme.outline
             }
             Column(
@@ -1381,6 +1340,7 @@ private fun FundPendingEscrowDialog(
         idempotencyKey: String
     ) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selected by remember { mutableStateOf(SandboxPaymentMethod.SANDBOX_UPI) }
     var scenario by remember { mutableStateOf(SandboxCheckoutScenario.INSTANT_SUCCESS) }
     var payerHint by remember { mutableStateOf("client@okaxis") }
@@ -1394,14 +1354,14 @@ private fun FundPendingEscrowDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = GoldAccent) },
+        icon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.gold) },
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Pro Sandbox Escrow Checkout", fontWeight = FontWeight.Bold)
                 Text(
                     text = "${activeGatewayProvider.displayName} • ₹0 Real Charge",
                     style = MaterialTheme.typography.labelSmall,
-                    color = WarningAmber
+                    color = semantic.warning
                 )
             }
         },
@@ -1413,30 +1373,30 @@ private fun FundPendingEscrowDialog(
                 // Itemized Summary Card
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = NavyDark,
-                    border = BorderStroke(1.dp, GoldAccent)
+                    color = semantic.heroEnd,
+                    border = BorderStroke(1.dp, semantic.gold)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Invoice", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-                            Text(payment.invoiceNumber, fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                            Text("Invoice", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
+                            Text(payment.invoiceNumber, fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = semantic.goldBright)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Base Legal Fee", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-                            Text("₹${payment.effectiveBaseInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("Base Legal Fee", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
+                            Text("₹${payment.effectiveBaseInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = semantic.onHero)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("GST (${payment.gstRatePercent ?: 0}%)", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-                            Text("₹${payment.effectiveGstInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("GST (${payment.gstRatePercent ?: 0}%)", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
+                            Text("₹${payment.effectiveGstInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = semantic.onHero)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Platform Fee (BCI Rule 36)", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-                            Text("₹0", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                            Text("Platform Fee (BCI Rule 36)", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
+                            Text("₹0", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = semantic.goldBright)
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 2.dp))
+                        HorizontalDivider(color = semantic.onHero.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 2.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Escrow Lock Total", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("₹${payment.effectiveTotalInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = GoldBright)
+                            Text("Escrow Lock Total", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = semantic.onHero)
+                            Text("₹${payment.effectiveTotalInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = semantic.goldBright)
                         }
                     }
                 }
@@ -1468,6 +1428,8 @@ private fun FundPendingEscrowDialog(
                     onValueChange = { payerHint = it.take(32) },
                     label = { Text("Test Payer Handle / Card Last-4") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1485,12 +1447,12 @@ private fun FundPendingEscrowDialog(
                     }
                 }
 
-                Surface(shape = RoundedCornerShape(8.dp), color = IntegrityTealBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.tealBg) {
                     Text(
                         text = "Idempotency Key: $idempotencyKey\nProtected against double-charge • Mandatory PIN/Biometric step next.",
                         fontFamily = MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall,
-                        color = IntegrityTeal,
+                        color = semantic.teal,
                         modifier = Modifier.fillMaxWidth().padding(8.dp)
                     )
                 }
@@ -1499,7 +1461,10 @@ private fun FundPendingEscrowDialog(
         confirmButton = {
             Button(
                 onClick = { onProceed(selected, scenario, payerHint.trim(), idempotencyKey) },
-                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier.testTag("pro_checkout_authorize_pin_btn")
             ) {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1517,6 +1482,7 @@ private fun ClientRefundOrDisputeDialog(
     onDismiss: () -> Unit,
     onSubmit: (PaymentStatus, String) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selectedStatus by remember { mutableStateOf(PaymentStatus.REFUND_REQUESTED) }
     var reason by remember { mutableStateOf("") }
 
@@ -1542,6 +1508,8 @@ private fun ClientRefundOrDisputeDialog(
                     onValueChange = { reason = it },
                     label = { Text("Detailed Reason *") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1550,7 +1518,7 @@ private fun ClientRefundOrDisputeDialog(
             Button(
                 onClick = { onSubmit(selectedStatus, reason.trim()) },
                 enabled = reason.trim().length >= 5,
-                colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson)
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.error)
             ) {
                 Text("Submit")
             }
@@ -1596,6 +1564,8 @@ private fun AdvocateIssueRefundDialog(
                         label = { Text("Refund Amount (₹1 to ₹$maxRefund)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1604,6 +1574,8 @@ private fun AdvocateIssueRefundDialog(
                     onValueChange = { reason = it },
                     label = { Text("Credit Note Reason *") },
                     minLines = 2,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1625,12 +1597,13 @@ private fun ProGstInvoiceViewerDialog(
     payment: PaymentRecord,
     onDismiss: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val integrityOk = remember(payment) { payment.verifyLedgerIntegrity() }
     val status = PaymentStatus.fromWire(payment.status)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Gavel, contentDescription = null, tint = GoldAccent) },
+        icon = { Icon(Icons.Filled.Gavel, contentDescription = null, tint = semantic.gold) },
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -1647,11 +1620,11 @@ private fun ProGstInvoiceViewerDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(8.dp), color = WarningAmberBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.goldBg) {
                     Text(
                         text = "SANDBOX TEST RECEIPT — Non-Monetary Testing Record",
                         style = MaterialTheme.typography.labelSmall,
-                        color = WarningAmber,
+                        color = semantic.onGoldBg,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.fillMaxWidth().padding(8.dp)
                     )
@@ -1686,7 +1659,7 @@ private fun ProGstInvoiceViewerDialog(
                 HorizontalDivider()
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (integrityOk) EscrowEmeraldBg else MaterialTheme.colorScheme.surfaceVariant
+                    color = if (integrityOk) semantic.escrowBg else MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -1696,14 +1669,14 @@ private fun ProGstInvoiceViewerDialog(
                         Icon(
                             imageVector = if (integrityOk) Icons.Filled.Shield else Icons.Filled.ReportProblem,
                             contentDescription = "Integrity Seal",
-                            tint = if (integrityOk) EscrowEmerald else WarningAmber
+                            tint = if (integrityOk) semantic.escrow else semantic.warning
                         )
                         Column {
                             Text(
                                 text = if (integrityOk) "Cryptographic Ledger Verified" else "Legacy Unsealed Record",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (integrityOk) EscrowEmerald else WarningAmber
+                                color = if (integrityOk) semantic.escrow else semantic.warning
                             )
                             Text(
                                 text = "SHA-256: ${SecurityEngine.shortHash(payment.ledgerHash)}",
@@ -1724,7 +1697,10 @@ private fun ProGstInvoiceViewerDialog(
                         payment = payment
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier.testTag("invoice_dialog_print_pdf_button")
             ) {
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))

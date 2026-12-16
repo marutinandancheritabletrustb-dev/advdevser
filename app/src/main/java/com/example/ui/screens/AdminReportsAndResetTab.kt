@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,13 +11,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CleaningServices
@@ -29,12 +32,9 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.ReportKpiItem
 import com.example.data.AdminDatabaseTable
@@ -67,19 +68,17 @@ import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.UserProfile
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.formatShortDate
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import com.google.firebase.Timestamp
 
 private enum class ReportRangeOption(val label: String, val days: Int?) {
@@ -110,6 +109,7 @@ fun AdminReportsTab(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val semantic = MaterialTheme.appColors
     var selectedReport by remember { mutableStateOf(AdminReportType.EXECUTIVE_SUMMARY) }
     var selectedRange by remember { mutableStateOf(ReportRangeOption.ALL) }
     var searchTerm by remember { mutableStateOf("") }
@@ -172,179 +172,182 @@ fun AdminReportsTab(
         )
     }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Executive Report Banner + Export Print/PDF Button
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = NavyDark)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Assessment, contentDescription = null, tint = GoldAccent)
-                        Column {
-                            Text(
-                                text = "Executive Report Generator",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Generate real-time A4 formatted PDF / Print reports with KPIs & audit tables.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            ProDocumentPrintEngine.printAdminExecutiveReport(
-                                context = context,
-                                reportTitle = "Hire Advocate — ${selectedReport.label} Report",
-                                subtitle = selectedReport.subtitle,
-                                filterSummary = selectedRange.label + if (searchTerm.isNotBlank()) " • Filter: \"$searchTerm\"" else "",
-                                kpis = reportData.kpis.map { (k, v) -> ReportKpiItem(label = k, value = v) },
-                                columns = reportData.headers,
-                                rows = reportData.rows,
-                                generatedByEmail = adminDisplayName.ifBlank { "Super Admin" },
-                                onError = onShowMessage
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_export_pdf_report_btn")
-                    ) {
-                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Print / Save PDF — ${selectedReport.label}", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // Report Configuration Controls
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Report Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AdminReportType.entries.forEach { rt ->
-                            FilterChip(
-                                selected = selectedReport == rt,
-                                onClick = { selectedReport = rt },
-                                label = { Text(rt.label) },
-                                modifier = Modifier.testTag("admin_report_type_${rt.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    Text("Date Range Window", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ReportRangeOption.entries.forEach { rr ->
-                            FilterChip(
-                                selected = selectedRange == rr,
-                                onClick = { selectedRange = rr },
-                                label = { Text(rr.label) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = searchTerm,
-                        onValueChange = { searchTerm = it },
-                        label = { Text("Optional Keyword Filter (Name / Invoice / Action)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        // KPI Summary Cards Grid
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                reportData.kpis.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { (label, value) ->
-                            Card(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(value, fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
-                                }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth)
+                .padding(horizontal = AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            contentPadding = PaddingValues(top = AppSpacing.sm, bottom = AppSpacing.xl)
+        ) {
+            // Executive Report Banner + Export Print/PDF Button
+            item {
+                PremiumHeroCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Assessment, contentDescription = null, tint = semantic.goldBright)
+                            Column {
+                                Text(
+                                    text = "Executive Report Generator",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = semantic.onHero,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Generate real-time A4 formatted PDF / Print reports with KPIs & audit tables.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onHeroMuted
+                                )
                             }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        Button(
+                            onClick = {
+                                ProDocumentPrintEngine.printAdminExecutiveReport(
+                                    context = context,
+                                    reportTitle = "Hire Advocate — ${selectedReport.label} Report",
+                                    subtitle = selectedReport.subtitle,
+                                    filterSummary = selectedRange.label + if (searchTerm.isNotBlank()) " • Filter: \"$searchTerm\"" else "",
+                                    kpis = reportData.kpis.map { (k, v) -> ReportKpiItem(label = k, value = v) },
+                                    columns = reportData.headers,
+                                    rows = reportData.rows,
+                                    generatedByEmail = adminDisplayName.ifBlank { "Super Admin" },
+                                    onError = onShowMessage
+                                )
+                            },
+                            shape = AppDesignTokens.InputShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = semantic.gold,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(AppDesignTokens.ButtonHeight)
+                                .testTag("admin_export_pdf_report_btn")
+                        ) {
+                            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Print / Save PDF — ${selectedReport.label}", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
-        }
 
-        // Live Preview Rows
-        item {
-            Text(
-                text = "Live Report Preview (${reportData.rows.size} rows ready for PDF)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        if (reportData.rows.isEmpty()) {
+            // Report Configuration Controls
             item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "No records match the selected report type and date range.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                PremiumSurfaceCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Report Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AdminReportType.entries.forEach { rt ->
+                                FilterChip(
+                                    selected = selectedReport == rt,
+                                    onClick = { selectedReport = rt },
+                                    label = { Text(rt.label) },
+                                    modifier = Modifier.testTag("admin_report_type_${rt.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Text("Date Range Window", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ReportRangeOption.entries.forEach { rr ->
+                                FilterChip(
+                                    selected = selectedRange == rr,
+                                    onClick = { selectedRange = rr },
+                                    label = { Text(rr.label) }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = searchTerm,
+                            onValueChange = { searchTerm = it },
+                            label = { Text("Optional Keyword Filter (Name / Invoice / Action)") },
+                            singleLine = true,
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
-        } else {
-            items(reportData.rows.take(25)) { row ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        reportData.headers.zip(row).forEach { (h, v) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(h, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(8.dp))
-                                Text(v, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+
+            // KPI Summary Cards Grid
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    reportData.kpis.chunked(2).forEach { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { (label, value) ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = AppDesignTokens.CardShape,
+                                    color = semantic.cardSurface,
+                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    shadowElevation = if (semantic.isDark) 0.dp else 1.dp
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            value,
+                                            fontFamily = MonoFontFamily,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Live Preview Rows
+            item {
+                PremiumSectionHeader(
+                    title = "Live Report Preview (${reportData.rows.size} rows ready for PDF)"
+                )
+            }
+
+            if (reportData.rows.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Assessment,
+                        title = "No matching report rows",
+                        subtitle = "No records match the selected report type and date range.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                    )
+                }
+            } else {
+                items(reportData.rows.take(25)) { row ->
+                    PremiumSurfaceCard(contentPadding = PaddingValues(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            reportData.headers.zip(row).forEach { (h, v) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(h, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(v, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                }
                             }
                         }
                     }
@@ -488,6 +491,7 @@ fun AdminDatabaseResetTab(
     onRefreshCounts: () -> Unit,
     onTruncateSelectedTables: (Set<AdminDatabaseTable>) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selectedTables by remember { mutableStateOf(setOf<AdminDatabaseTable>()) }
     var showConfirmDialog by remember { mutableStateOf(false) }
 
@@ -497,244 +501,259 @@ fun AdminDatabaseResetTab(
 
     val totalSelectedDocs = selectedTables.sumOf { tableCounts[it] ?: 0 }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Protected Users Safety Banner
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = EscrowEmeraldBg),
-                border = BorderStroke(1.5.dp, EscrowEmerald)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Filled.Shield, contentDescription = null, tint = EscrowEmerald, modifier = Modifier.size(30.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "PROTECTED & PRESERVED: users ($usersCount records)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = EscrowEmerald
-                        )
-                        Text(
-                            text = "The users, admins, and platform_config tables are locked at the code level and will NEVER be truncated or erased.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NavyDark
-                        )
-                    }
-                    Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = EscrowEmerald)
-                }
-            }
-        }
-
-        // Pre-Reset Safety Backup Guard Card
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = WarningAmberBg),
-                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.7f))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (autoBackupBeforeReset) "Auto-Backup Before Reset: ENABLED" else "Safety Snapshot Recommended",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = WarningAmber
-                        )
-                        Text(
-                            text = if (autoBackupBeforeReset) {
-                                "A full SHA-256 safety backup is automatically saved before any table truncate."
-                            } else {
-                                "Take a 1-tap safety backup before clearing tables so you can restore anytime."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NavyDark
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = !isBackupBusy && !isTruncating,
-                        onClick = onTakePreResetBackup,
-                        border = BorderStroke(1.dp, WarningAmber),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber),
-                        modifier = Modifier.testTag("admin_db_pre_reset_backup_btn")
-                    ) {
-                        Text(if (isBackupBusy) "Backing up..." else "Backup Now")
-                    }
-                }
-            }
-        }
-
-        // Dynamic Selection Toolbar
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = NavyDark)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Dynamic Database Reset / Truncate",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Select specific operational collections to clear without touching user accounts.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onRefreshCounts,
-                            enabled = !isLoadingCounts && !isTruncating,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldBright),
-                            border = BorderStroke(1.dp, GoldAccent),
-                            modifier = Modifier.testTag("admin_db_refresh_counts_btn")
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sync")
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { selectedTables = AdminDatabaseTable.entries.toSet() },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
-                            modifier = Modifier.weight(1f).testTag("admin_db_select_all_btn")
-                        ) {
-                            Text("Select All (${AdminDatabaseTable.entries.size})")
-                        }
-                        OutlinedButton(
-                            onClick = { selectedTables = emptySet() },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Clear Selection")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (isLoadingCounts) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth)
+                .padding(horizontal = AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            contentPadding = PaddingValues(top = AppSpacing.sm, bottom = AppSpacing.xl)
+        ) {
+            // Protected Users Safety Banner
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = AppDesignTokens.CardShape,
+                    color = semantic.escrowBg,
+                    border = BorderStroke(1.5.dp, semantic.escrow),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Fetching live Firestore table counts...", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
-        // Dynamic Table Checkboxes
-        items(AdminDatabaseTable.entries, key = { it.collectionName }) { table ->
-            val checked = table in selectedTables
-            val count = tableCounts[table] ?: 0
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (checked) ErrorCrimsonBg.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, if (checked) ErrorCrimson else MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        enabled = !isTruncating,
-                        onCheckedChange = { isChecked ->
-                            selectedTables = if (isChecked) selectedTables + table else selectedTables - table
-                        },
-                        modifier = Modifier.testTag("admin_db_table_cb_${table.collectionName}")
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(table.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(table.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Collection: /${table.collectionName}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (count > 0) WarningAmberBg else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = "$count docs",
-                            fontFamily = MonoFontFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (count > 0) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Execute Truncate Action Card
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.5.dp, ErrorCrimson.copy(alpha = 0.65f))
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, tint = ErrorCrimson)
-                        Text(
-                            text = "Selected: ${selectedTables.size} table(s) • ~$totalSelectedDocs document(s)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = ErrorCrimson
-                        )
-                    }
-                    Button(
-                        enabled = selectedTables.isNotEmpty() && !isTruncating,
-                        onClick = { showConfirmDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson, contentColor = Color.White),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("admin_db_execute_truncate_btn")
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (isTruncating) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(30.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "PROTECTED & PRESERVED: users ($usersCount records)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = semantic.escrow
+                            )
+                            Text(
+                                text = "The users, admins, and platform_config tables are locked at the code level and will NEVER be truncated or erased.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = semantic.escrow)
+                    }
+                }
+            }
+
+            // Pre-Reset Safety Backup Guard Card
+            item {
+                Surface(
+                    shape = AppDesignTokens.CardShape,
+                    color = semantic.warningBg,
+                    border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (autoBackupBeforeReset) "Auto-Backup Before Reset: ENABLED" else "Safety Snapshot Recommended",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.warning
+                            )
+                            Text(
+                                text = if (autoBackupBeforeReset) {
+                                    "A full SHA-256 safety backup is automatically saved before any table truncate."
+                                } else {
+                                    "Take a 1-tap safety backup before clearing tables so you can restore anytime."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = !isBackupBusy && !isTruncating,
+                            onClick = onTakePreResetBackup,
+                            shape = AppDesignTokens.InputShape,
+                            border = BorderStroke(1.dp, semantic.warning),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.warning),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_db_pre_reset_backup_btn")
+                        ) {
+                            Text(if (isBackupBusy) "Backing up..." else "Backup Now", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Dynamic Selection Toolbar
+            item {
+                PremiumHeroCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dynamic Database Reset / Truncate",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = semantic.onHero,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Select specific operational collections to clear without touching user accounts.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onHeroMuted
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
-                            Text("Truncating Selected Tables...")
-                        } else {
-                            Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Truncate Selected Tables (Preserve Users)", fontWeight = FontWeight.Bold)
+                            OutlinedButton(
+                                onClick = onRefreshCounts,
+                                enabled = !isLoadingCounts && !isTruncating,
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.goldBright),
+                                border = BorderStroke(1.dp, semantic.gold),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_db_refresh_counts_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sync")
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { selectedTables = AdminDatabaseTable.entries.toSet() },
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onHero),
+                                border = BorderStroke(1.dp, semantic.onHero.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_db_select_all_btn")
+                            ) {
+                                Text("Select All (${AdminDatabaseTable.entries.size})")
+                            }
+                            OutlinedButton(
+                                onClick = { selectedTables = emptySet() },
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onHero),
+                                border = BorderStroke(1.dp, semantic.onHero.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Clear Selection")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isLoadingCounts) {
+                item {
+                    PremiumShimmerLoadingList(itemCount = 2)
+                }
+            }
+
+            // Dynamic Table Checkboxes
+            items(AdminDatabaseTable.entries, key = { it.collectionName }) { table ->
+                val checked = table in selectedTables
+                val count = tableCounts[table] ?: 0
+                Surface(
+                    shape = AppDesignTokens.CardShape,
+                    color = if (checked) semantic.errorBg else semantic.cardSurface,
+                    border = BorderStroke(1.dp, if (checked) semantic.error else semantic.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !isTruncating,
+                            onCheckedChange = { isChecked ->
+                                selectedTables = if (isChecked) selectedTables + table else selectedTables - table
+                            },
+                            modifier = Modifier.testTag("admin_db_table_cb_${table.collectionName}")
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                table.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                table.description,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Collection: /${table.collectionName}",
+                                fontFamily = MonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        PremiumStatusPill(
+                            label = "$count docs",
+                            foreground = if (count > 0) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            background = if (count > 0) semantic.warningBg else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Execute Truncate Action Card
+            item {
+                PremiumSurfaceCard(accentBorder = semantic.error.copy(alpha = 0.65f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = semantic.error)
+                            Text(
+                                text = "Selected: ${selectedTables.size} table(s) • ~$totalSelectedDocs document(s)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.error
+                            )
+                        }
+                        Button(
+                            enabled = selectedTables.isNotEmpty() && !isTruncating,
+                            onClick = { showConfirmDialog = true },
+                            shape = AppDesignTokens.InputShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(AppDesignTokens.ButtonHeight)
+                                .testTag("admin_db_execute_truncate_btn")
+                        ) {
+                            if (isTruncating) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Truncating Selected Tables...")
+                            } else {
+                                Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Truncate Selected Tables (Preserve Users)", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -748,8 +767,9 @@ fun AdminDatabaseResetTab(
 
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            icon = { Icon(Icons.Filled.CleaningServices, contentDescription = null, tint = ErrorCrimson) },
-            title = { Text("Confirm Dynamic Database Truncate") },
+            shape = AppDesignTokens.CardShape,
+            icon = { Icon(Icons.Filled.CleaningServices, contentDescription = null, tint = semantic.error) },
+            title = { Text("Confirm Dynamic Database Truncate", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -757,13 +777,17 @@ fun AdminDatabaseResetTab(
                             selectedTables.joinToString("\n") { "• ${it.displayName} (/${it.collectionName})" },
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Surface(shape = RoundedCornerShape(8.dp), color = EscrowEmeraldBg) {
+                    Surface(
+                        shape = AppDesignTokens.InputShape,
+                        color = semantic.escrowBg,
+                        border = BorderStroke(0.8.dp, semantic.escrow.copy(alpha = 0.28f))
+                    ) {
                         Text(
                             text = "User accounts (/users) and Super Admin configuration will remain 100% intact.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = EscrowEmerald,
+                            color = semantic.escrow,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(8.dp)
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                     OutlinedTextField(
@@ -771,6 +795,8 @@ fun AdminDatabaseResetTab(
                         onValueChange = { confirmPhrase = it },
                         label = { Text("Type TRUNCATE to confirm *") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_db_confirm_phrase_input")
@@ -780,20 +806,26 @@ fun AdminDatabaseResetTab(
             confirmButton = {
                 Button(
                     enabled = phraseMatches,
-                    colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson, contentColor = Color.White),
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
                     onClick = {
                         val targets = selectedTables
                         showConfirmDialog = false
                         selectedTables = emptySet()
                         onTruncateSelectedTables(targets)
                     },
-                    modifier = Modifier.testTag("admin_db_confirm_truncate_btn")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("admin_db_confirm_truncate_btn")
                 ) {
-                    Text("Truncate Now")
+                    Text("Truncate Now", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showConfirmDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }

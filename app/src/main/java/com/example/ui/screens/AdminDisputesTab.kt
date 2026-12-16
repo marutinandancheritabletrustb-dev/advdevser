@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,21 +12,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -33,8 +34,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -64,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.DisputeEngine
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
@@ -72,22 +72,14 @@ import com.example.data.DisputeReasonCategory
 import com.example.data.DisputeStage
 import com.example.data.EscrowDispute
 import com.example.data.PaymentRecord
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 
 @Composable
 fun AdminDisputesTab(
@@ -100,6 +92,7 @@ fun AdminDisputesTab(
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val semantic = MaterialTheme.appColors
     var filter by remember { mutableStateOf("ALL") }
     var inspectingDisputeId by remember { mutableStateOf<String?>(null) }
 
@@ -154,175 +147,165 @@ fun AdminDisputesTab(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // BSA s.132 Privacy Shield Banner
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = IntegrityTealBg,
-                border = BorderStroke(1.dp, IntegrityTeal.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth),
+            contentPadding = PaddingValues(AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+        ) {
+            // BSA s.132 Privacy Shield Hero Banner
+            item {
+                PremiumHeroCard {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Stage 4 Escrow Review Desk • BSA 2023 s.132 Privilege Safe",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onHero
+                            )
+                            Text(
+                                "Admin inspects ONLY the party-redacted Dispute Evidence Vault. Private attorney-client chats & case files are strictly isolated. Arbitration Fee: ₹0 (BCI Rule 36).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.onHeroMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            // KPI Row
+            item {
                 Row(
-                    modifier = Modifier.padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Shield, contentDescription = null, tint = IntegrityTeal)
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            "Stage 4 Escrow Review Desk • BSA 2023 s.132 Privilege Safe",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = IntegrityTeal
-                        )
-                        Text(
-                            "Admin inspects ONLY the party-redacted Dispute Evidence Vault. Private attorney-client chats & case files are strictly isolated. Arbitration Fee: ₹0 (BCI Rule 36).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                    AdminDisputeMiniKpi("Stage 4 Queue", "$stage4Count", semantic.error, semantic.errorBg, Modifier.weight(1f))
+                    AdminDisputeMiniKpi("Active", "$activeCount", semantic.warning, semantic.warningBg, Modifier.weight(1f))
+                    AdminDisputeMiniKpi("Chargebacks", "$chargebackCount", semantic.info, semantic.infoBg, Modifier.weight(1f))
+                    AdminDisputeMiniKpi("Resolved", "$resolvedCount", semantic.success, semantic.successBg, Modifier.weight(1f))
+                }
+            }
+
+            // Filter Chips
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val options = listOf(
+                        "ALL" to "All (${disputes.size})",
+                        "STAGE4" to "Stage 4 Queue ($stage4Count)",
+                        "ACTIVE" to "Active ($activeCount)",
+                        "CHARGEBACK" to "Chargeback Hold ($chargebackCount)",
+                        "RESOLVED" to "Resolved ($resolvedCount)"
+                    )
+                    items(options) { (key, label) ->
+                        FilterChip(
+                            selected = filter == key,
+                            onClick = { filter = key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("admin_dispute_filter_$key")
                         )
                     }
                 }
             }
-        }
 
-        // KPI Row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AdminDisputeMiniKpi("Stage 4 Queue", "$stage4Count", ErrorCrimson, ErrorCrimsonBg, Modifier.weight(1f))
-                AdminDisputeMiniKpi("Active", "$activeCount", WarningAmber, WarningAmberBg, Modifier.weight(1f))
-                AdminDisputeMiniKpi("Chargebacks", "$chargebackCount", NavyPrimary, InfoBlueBg, Modifier.weight(1f))
-                AdminDisputeMiniKpi("Resolved", "$resolvedCount", VerifiedGreen, VerifiedGreenBg, Modifier.weight(1f))
-            }
-        }
-
-        // Filter Chips
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val options = listOf(
-                    "ALL" to "All (${disputes.size})",
-                    "STAGE4" to "Stage 4 Queue ($stage4Count)",
-                    "ACTIVE" to "Active ($activeCount)",
-                    "CHARGEBACK" to "Chargeback Hold ($chargebackCount)",
-                    "RESOLVED" to "Resolved ($resolvedCount)"
-                )
-                items(options) { (key, label) ->
-                    FilterChip(
-                        selected = filter == key,
-                        onClick = { filter = key },
-                        label = { Text(label) },
-                        modifier = Modifier.testTag("admin_dispute_filter_$key")
+            if (filtered.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Filled.VerifiedUser,
+                        title = "No Disputes Matching Filter",
+                        subtitle = "Stage 4 escalated disputes and chargeback holds will appear here for Escrow Desk review.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
                     )
                 }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
+            } else {
+                items(filtered, key = { it.id }) { dispute ->
+                    val stage = DisputeStage.fromWire(dispute.stage)
+                    val borderColor = when {
+                        dispute.chargebackHold -> semantic.error
+                        stage == DisputeStage.STAGE_4_ESCROW_REVIEW -> semantic.goldBorder
+                        else -> semantic.cardBorder
+                    }
+                    Surface(
+                        shape = AppDesignTokens.CardShape,
+                        color = semantic.cardSurface,
+                        border = BorderStroke(
+                            width = if (stage == DisputeStage.STAGE_4_ESCROW_REVIEW || dispute.chargebackHold) 1.5.dp else 1.dp,
+                            color = borderColor
+                        ),
+                        shadowElevation = if (semantic.isDark) 0.dp else 1.5.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .clickable { inspectingDisputeId = dispute.id }
+                            .testTag("admin_dispute_card_${dispute.id}")
                     ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VerifiedGreen, modifier = Modifier.size(36.dp))
-                        Text("No Disputes Matching Filter", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(
-                            "Stage 4 escalated disputes and chargeback holds will appear here for Escrow Desk review.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            items(filtered, key = { it.id }) { dispute ->
-                val stage = DisputeStage.fromWire(dispute.stage)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(
-                        width = if (stage == DisputeStage.STAGE_4_ESCROW_REVIEW || dispute.chargebackHold) 1.5.dp else 1.dp,
-                        color = when {
-                            dispute.chargebackHold -> ErrorCrimson
-                            stage == DisputeStage.STAGE_4_ESCROW_REVIEW -> GoldAccent
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { inspectingDisputeId = dispute.id }
-                        .testTag("admin_dispute_card_${dispute.id}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(AppSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                dispute.caseNumber,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
-                            )
-                            StageBadgeChip(stage)
-                        }
-                        Text(
-                            dispute.matterTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "Client: ${dispute.clientName} • Adv: ${dispute.advocateName} • ₹${dispute.disputedTotalInr}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (dispute.chargebackHold) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    "CHARGEBACK HOLD ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    dispute.caseNumber,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    color = ErrorCrimson
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                            } else {
-                                Text(
-                                    "Proposed: Client ₹${dispute.proposedClientRefundInr} / Adv ₹${dispute.proposedAdvocateReleaseInr}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EscrowEmerald,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                StageBadgeChip(stage)
                             }
                             Text(
-                                "Inspect Vault ->",
-                                style = MaterialTheme.typography.labelMedium,
+                                dispute.matterTitle,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                "Client: ${dispute.clientName} • Adv: ${dispute.advocateName} • ₹${dispute.disputedTotalInr}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (dispute.chargebackHold) {
+                                    PremiumStatusPill(
+                                        label = "CHARGEBACK HOLD",
+                                        foreground = semantic.error,
+                                        background = semantic.errorBg
+                                    )
+                                } else {
+                                    Text(
+                                        "Proposed: Client ₹${dispute.proposedClientRefundInr} / Adv ₹${dispute.proposedAdvocateReleaseInr}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.escrow,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    "Inspect Vault ->",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -340,8 +323,9 @@ private fun AdminDisputeMiniKpi(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = AppDesignTokens.InputShape,
         color = bg,
+        border = BorderStroke(0.8.dp, fg.copy(alpha = 0.28f)),
         modifier = modifier
     ) {
         Column(
@@ -364,137 +348,165 @@ private fun AdminDisputeCaseInspector(
     onToggleChargebackHold: (EscrowDispute, Boolean, String) -> Unit,
     onPrintOrder: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val stage = DisputeStage.fromWire(dispute.stage)
     val reason = DisputeReasonCategory.fromWire(dispute.reasonCategory)
     var showDeterminationDialog by remember { mutableStateOf(false) }
     var showChargebackDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("admin_dispute_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Disputes")
-                    }
-                    Column {
-                        Text(dispute.caseNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(reason.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                StageBadgeChip(stage)
-            }
-        }
-
-        // Case Summary & Admin Controls
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth),
+            contentPadding = PaddingValues(AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(dispute.matterTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Client: ${dispute.clientName} • Advocate: ${dispute.advocateName}\n" +
-                            "Payment ID: ${dispute.paymentId} • Disputed Escrow: ₹${dispute.disputedTotalInr} (Base ₹${dispute.disputedBaseFeeInr} + GST ₹${dispute.disputedGstInr})\n" +
-                            "Filed by ${dispute.filedByName} (${dispute.filedByRole}) • Arbitration Fee: ₹0",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "Ledger Seal: ${SecurityEngine.shortHash(dispute.ledgerHash)} • ${if (dispute.evidenceLocked) "Evidence Locked" else "Evidence Open"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = IntegrityTeal
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("admin_dispute_back_button")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Disputes")
+                        }
+                        Column {
+                            Text(
+                                dispute.caseNumber,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(reason.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    StageBadgeChip(stage)
+                }
+            }
 
-                    if (dispute.chargebackHold) {
-                        Surface(shape = RoundedCornerShape(10.dp), color = ErrorCrimsonBg, modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.Warning, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(18.dp))
-                                Text(
-                                    "CHARGEBACK HOLD ACTIVE — Advocate withdrawal clearing is frozen on this payment.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ErrorCrimson
-                                )
+            // Case Summary & Admin Controls
+            item {
+                PremiumSurfaceCard(accentBorder = semantic.goldBorder) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            dispute.matterTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Client: ${dispute.clientName} • Advocate: ${dispute.advocateName}\n" +
+                                "Payment ID: ${dispute.paymentId} • Disputed Escrow: ₹${dispute.disputedTotalInr} (Base ₹${dispute.disputedBaseFeeInr} + GST ₹${dispute.disputedGstInr})\n" +
+                                "Filed by ${dispute.filedByName} (${dispute.filedByRole}) • Arbitration Fee: ₹0",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Ledger Seal: ${SecurityEngine.shortHash(dispute.ledgerHash)} • ${if (dispute.evidenceLocked) "Evidence Locked" else "Evidence Open"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = semantic.teal
+                        )
+
+                        if (dispute.chargebackHold) {
+                            Surface(
+                                shape = AppDesignTokens.InputShape,
+                                color = semantic.errorBg,
+                                border = BorderStroke(0.8.dp, semantic.error.copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = semantic.error, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        "CHARGEBACK HOLD ACTIVE — Advocate withdrawal clearing is frozen on this payment.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.error
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { showDeterminationDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_issue_determination_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (stage.isClosed) "Amend Order" else "Issue Stage 4 Order", maxLines = 1)
+                            Button(
+                                onClick = { showDeterminationDialog = true },
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_issue_determination_button")
+                            ) {
+                                Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (stage.isClosed) "Amend Order" else "Issue Stage 4 Order", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { showChargebackDialog = true },
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (dispute.chargebackHold) semantic.success else semantic.error
+                                ),
+                                border = BorderStroke(1.dp, if (dispute.chargebackHold) semantic.success else semantic.error),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("admin_toggle_chargeback_button")
+                            ) {
+                                Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (dispute.chargebackHold) "Lift Hold" else "Chargeback")
+                            }
                         }
+
                         OutlinedButton(
-                            onClick = { showChargebackDialog = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = if (dispute.chargebackHold) VerifiedGreen else ErrorCrimson
-                            ),
-                            border = BorderStroke(1.dp, if (dispute.chargebackHold) VerifiedGreen else ErrorCrimson),
-                            modifier = Modifier.testTag("admin_toggle_chargeback_button")
+                            onClick = onPrintOrder,
+                            shape = AppDesignTokens.InputShape,
+                            border = BorderStroke(1.dp, semantic.goldBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_dispute_print_pdf_button")
                         ) {
-                            Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (dispute.chargebackHold) "Lift Hold" else "Chargeback")
+                            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Print / Save Official Determination Order (PDF)")
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onPrintOrder,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_dispute_print_pdf_button")
-                    ) {
-                        Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Print / Save Official Determination Order (PDF)")
                     }
                 }
             }
-        }
 
-        item {
-            Text(
-                "Redacted Evidence Vault & Timeline (${entries.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        if (entries.isEmpty()) {
             item {
-                Text(
-                    "No redacted evidence entries submitted yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                PremiumSectionHeader(
+                    title = "Redacted Evidence Vault & Timeline (${entries.size})"
                 )
             }
-        } else {
-            items(entries, key = { it.id }) { entry ->
-                DisputeTimelineEntryCard(entry = entry)
+
+            if (entries.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Gavel,
+                        title = "No redacted evidence entries yet",
+                        subtitle = "Party submissions & audit milestones appear here chronologically.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                    )
+                }
+            } else {
+                items(entries, key = { it.id }) { entry ->
+                    DisputeTimelineEntryCard(entry = entry)
+                }
             }
         }
     }
@@ -512,7 +524,8 @@ private fun AdminDisputeCaseInspector(
 
         AlertDialog(
             onDismissRequest = { showDeterminationDialog = false },
-            title = { Text("Issue Stage 4 Contractual Escrow Order") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("Issue Stage 4 Contractual Escrow Order", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -533,6 +546,8 @@ private fun AdminDisputeCaseInspector(
                         label = { Text("Client Refund Allocation (₹0 – ₹$total)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Slider(
@@ -543,15 +558,29 @@ private fun AdminDisputeCaseInspector(
                         },
                         valueRange = 0f..total.toFloat()
                     )
-                    Surface(shape = RoundedCornerShape(10.dp), color = GoldContainer) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text("Client Refund: ₹$clampedRefund (Pro-rata GST Credit: ₹${gstPreview.second})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = OnGoldContainer)
-                            Text("Advocate Escrow Release: ₹$clampedRelease", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = EscrowEmerald)
+                    Surface(
+                        shape = AppDesignTokens.InputShape,
+                        color = semantic.goldBg,
+                        border = BorderStroke(0.8.dp, semantic.goldBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Client Refund: ₹$clampedRefund (Pro-rata GST Credit: ₹${gstPreview.second})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onGoldBg
+                            )
+                            Text(
+                                "Advocate Escrow Release: ₹$clampedRelease",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.escrow
+                            )
                             Text(
                                 if (holdChargeback) "Payment ledger sync PAUSED while Chargeback Hold is active."
                                 else "Updates /payments ledger automatically with auto GST Credit Note & 24h cooling-off.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = OnGoldContainer
+                                color = semantic.onGoldBg
                             )
                         }
                     }
@@ -561,6 +590,8 @@ private fun AdminDisputeCaseInspector(
                         label = { Text("Reasoned Determination Summary (Min 15 chars)") },
                         placeholder = { Text("State objective milestone/delivery findings based strictly on the redacted Evidence Vault...") },
                         minLines = 3,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -583,14 +614,23 @@ private fun AdminDisputeCaseInspector(
                         onIssueDetermination(dispute, linkedPayment, clampedRefund, orderNote, holdChargeback)
                     },
                     enabled = orderNote.trim().length >= 15 && nonWaiverAck,
-                    colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                    modifier = Modifier.testTag("admin_confirm_stage4_order_button")
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("admin_confirm_stage4_order_button")
                 ) {
-                    Text("Issue Order")
+                    Text("Issue Order", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeterminationDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showDeterminationDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -601,7 +641,8 @@ private fun AdminDisputeCaseInspector(
         val targetHold = !dispute.chargebackHold
         AlertDialog(
             onDismissRequest = { showChargebackDialog = false },
-            title = { Text(if (targetHold) "Activate Bank Chargeback Hold?" else "Lift Chargeback Hold?") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text(if (targetHold) "Activate Bank Chargeback Hold?" else "Lift Chargeback Hold?", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -614,6 +655,8 @@ private fun AdminDisputeCaseInspector(
                         onValueChange = { note = it },
                         label = { Text("Bank Reference / Admin Note") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -624,14 +667,23 @@ private fun AdminDisputeCaseInspector(
                         showChargebackDialog = false
                         onToggleChargebackHold(dispute, targetHold, note)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (targetHold) ErrorCrimson else VerifiedGreen),
-                    modifier = Modifier.testTag("admin_confirm_chargeback_button")
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (targetHold) semantic.error else semantic.success,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("admin_confirm_chargeback_button")
                 ) {
-                    Text(if (targetHold) "Freeze Payout" else "Lift Hold")
+                    Text(if (targetHold) "Freeze Payout" else "Lift Hold", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showChargebackDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showChargebackDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }

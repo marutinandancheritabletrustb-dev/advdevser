@@ -1562,19 +1562,19 @@ private fun ProMapViewportBox(
         Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(10.dp),
+                .padding(8.dp),
             color = mapTheme.hudBg,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, mapTheme.borderColor)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(vertical = 4.dp, horizontal = 2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+                modifier = Modifier.padding(vertical = 2.dp)
             ) {
                 IconButton(
                     onClick = onToggleExpand,
-                    modifier = Modifier.size(38.dp).testTag("map_expand_button")
+                    modifier = Modifier.testTag("map_expand_button")
                 ) {
                     Icon(
                         imageVector = if (isExpandedDialog) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
@@ -1585,7 +1585,7 @@ private fun ProMapViewportBox(
                 }
                 IconButton(
                     onClick = onCycleTheme,
-                    modifier = Modifier.size(38.dp).testTag("map_theme_button")
+                    modifier = Modifier.testTag("map_theme_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Layers,
@@ -1596,7 +1596,7 @@ private fun ProMapViewportBox(
                 }
                 IconButton(
                     onClick = onToggleLabels,
-                    modifier = Modifier.size(38.dp).testTag("map_labels_button")
+                    modifier = Modifier.testTag("map_labels_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Label,
@@ -1608,19 +1608,19 @@ private fun ProMapViewportBox(
                 HorizontalDivider(modifier = Modifier.width(24.dp), color = mapTheme.borderColor)
                 IconButton(
                     onClick = { onZoomAndPan(1.45f, Offset.Zero, min(widthPx, heightPx)) },
-                    modifier = Modifier.size(38.dp).testTag("map_zoom_in_button")
+                    modifier = Modifier.testTag("map_zoom_in_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Zoom In", tint = mapTheme.hudText, modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = { onZoomAndPan(1f / 1.45f, Offset.Zero, min(widthPx, heightPx)) },
-                    modifier = Modifier.size(38.dp).testTag("map_zoom_out_button")
+                    modifier = Modifier.testTag("map_zoom_out_button")
                 ) {
                     Icon(Icons.Filled.Remove, contentDescription = "Zoom Out", tint = mapTheme.hudText, modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onRecenter,
-                    modifier = Modifier.size(38.dp).testTag("map_recenter_button")
+                    modifier = Modifier.testTag("map_recenter_button")
                 ) {
                     Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Recenter Map", tint = GoldAccent, modifier = Modifier.size(18.dp))
                 }
@@ -1640,18 +1640,16 @@ private fun ProMapViewportBox(
                 shadowElevation = 6.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
-                        onClick = { onStepAdvocate(-1) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = { onStepAdvocate(-1) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDescription = "Previous Advocate Pin",
-                            tint = mapTheme.hudText
+                            tint = mapTheme.hudText,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(
@@ -1680,10 +1678,7 @@ private fun ProMapViewportBox(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = { onDirections(selAdv) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = { onDirections(selAdv) }) {
                         Icon(
                             Icons.Filled.Directions,
                             contentDescription = "Directions",
@@ -1691,14 +1686,12 @@ private fun ProMapViewportBox(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(
-                        onClick = { onStepAdvocate(1) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = { onStepAdvocate(1) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "Next Advocate Pin",
-                            tint = mapTheme.hudText
+                            tint = mapTheme.hudText,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1752,8 +1745,8 @@ private fun ClusterAdvocatesPickerCard(
                         Spacer(Modifier.width(4.dp))
                         Text("Separate")
                     }
-                    IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close cluster list", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close cluster list", modifier = Modifier.size(18.dp))
                     }
                 }
             }

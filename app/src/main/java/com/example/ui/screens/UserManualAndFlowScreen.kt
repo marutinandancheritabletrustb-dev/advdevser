@@ -57,18 +57,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 
 private enum class ManualTab(val en: String, val hi: String, val gu: String) {
     ROLES("User Manual", "यूज़र मैनुअल", "યુઝર મેન્યુઅલ"),
@@ -110,161 +106,154 @@ fun UserManualAndFlowScreen(
         else -> "Hire Advocate — Complete Workflow & Payment Guide"
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(screenTitle, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(screenSubtitle, style = MaterialTheme.typography.labelSmall, color = GoldAccent)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("user_manual_back_btn")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+            PremiumSubScreenTopBar(
+                title = screenTitle,
+                subtitle = screenSubtitle,
+                onBack = onBack,
+                backTestTag = "user_manual_back_btn"
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Instant Language Switcher Bar (EN / HI / GU)
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("EN" to "English", "HI" to "हिन्दी", "GU" to "ગુજરાતી").forEach { (code, label) ->
-                            FilterChip(
-                                selected = lang == code,
-                                onClick = { lang = code },
-                                label = { Text(label, fontWeight = FontWeight.SemiBold) },
-                                modifier = Modifier.testTag("manual_lang_$code")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ManualTab.entries.forEach { tab ->
-                            FilterChip(
-                                selected = selectedTab == tab,
-                                onClick = { selectedTab = tab },
-                                label = { Text(tab.label(lang)) },
-                                modifier = Modifier.testTag("manual_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            val itemsList = when (selectedTab) {
-                ManualTab.ROLES -> roleManualSteps(lang)
-                ManualTab.APP_FLOW -> appFlowSteps(lang)
-                ManualTab.PAYMENT_FLOW -> paymentFlowSteps(lang)
-                ManualTab.NOTIFICATIONS -> notificationsAndSafetySteps(lang)
-            }
-
-            val isFlowView = selectedTab == ManualTab.APP_FLOW || selectedTab == ManualTab.PAYMENT_FLOW
-
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
+                    .widthIn(max = AppDesignTokens.MaxContentWidth)
             ) {
-                item {
-                    ManualHeroCard(lang = lang, tab = selectedTab)
-                }
-
-                itemsIndexed(itemsList) { index, step ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(NavyPrimary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "${index + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = GoldAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = step.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Surface(
-                                            color = when (selectedTab) {
-                                                ManualTab.PAYMENT_FLOW -> EscrowEmeraldBg
-                                                ManualTab.NOTIFICATIONS -> WarningAmberBg
-                                                else -> InfoBlueBg
-                                            },
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = step.badge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = when (selectedTab) {
-                                                    ManualTab.PAYMENT_FLOW -> EscrowEmerald
-                                                    ManualTab.NOTIFICATIONS -> WarningAmber
-                                                    else -> InfoBlue
-                                                },
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = step.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                // Instant Language Switcher Bar (EN / HI / GU)
+                Surface(
+                    color = semantic.cardSurface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("EN" to "English", "HI" to "हिन्दी", "GU" to "ગુજરાતી").forEach { (code, label) ->
+                                FilterChip(
+                                    selected = lang == code,
+                                    onClick = { lang = code },
+                                    label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                                    modifier = Modifier.testTag("manual_lang_$code")
+                                )
                             }
                         }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ManualTab.entries.forEach { tab ->
+                                FilterChip(
+                                    selected = selectedTab == tab,
+                                    onClick = { selectedTab = tab },
+                                    label = { Text(tab.label(lang)) },
+                                    modifier = Modifier.testTag("manual_tab_${tab.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
 
-                        if (isFlowView && index < itemsList.lastIndex) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowDownward,
-                                contentDescription = null,
-                                tint = GoldAccent,
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .size(20.dp)
-                            )
+                val itemsList = when (selectedTab) {
+                    ManualTab.ROLES -> roleManualSteps(lang)
+                    ManualTab.APP_FLOW -> appFlowSteps(lang)
+                    ManualTab.PAYMENT_FLOW -> paymentFlowSteps(lang)
+                    ManualTab.NOTIFICATIONS -> notificationsAndSafetySteps(lang)
+                }
+
+                val isFlowView = selectedTab == ManualTab.APP_FLOW || selectedTab == ManualTab.PAYMENT_FLOW
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = AppSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
+                ) {
+                    item {
+                        ManualHeroCard(lang = lang, tab = selectedTab)
+                    }
+
+                    itemsIndexed(itemsList) { index, step ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.heroMid),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${index + 1}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = semantic.goldBright,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = step.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            val (pillFg, pillBg) = when (selectedTab) {
+                                                ManualTab.PAYMENT_FLOW -> semantic.escrow to semantic.escrowBg
+                                                ManualTab.NOTIFICATIONS -> semantic.warning to semantic.warningBg
+                                                else -> semantic.info to semantic.infoBg
+                                            }
+                                            PremiumStatusPill(
+                                                label = step.badge,
+                                                foreground = pillFg,
+                                                background = pillBg
+                                            )
+                                        }
+                                        Text(
+                                            text = step.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isFlowView && index < itemsList.lastIndex) {
+                                Icon(
+                                    imageVector = Icons.Filled.ArrowDownward,
+                                    contentDescription = null,
+                                    tint = semantic.gold,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -275,6 +264,7 @@ fun UserManualAndFlowScreen(
 
 @Composable
 private fun ManualHeroCard(lang: String, tab: ManualTab) {
+    val semantic = MaterialTheme.appColors
     val icon = when (tab) {
         ManualTab.ROLES -> Icons.Filled.Group
         ManualTab.APP_FLOW -> Icons.Filled.Route
@@ -316,25 +306,14 @@ private fun ManualHeroCard(lang: String, tab: ManualTab) {
         }
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(NavyElevated, NavyPrimary, NavyDark)))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+    PremiumHeroCard(contentPadding = PaddingValues(AppSpacing.md)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = GoldAccent)
+                Icon(icon, contentDescription = null, tint = semantic.goldBright)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(heading, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(heading, style = MaterialTheme.typography.titleSmall, color = semantic.onHero, fontWeight = FontWeight.Bold)
             }
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.88f))
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = semantic.onHeroMuted)
         }
     }
 }

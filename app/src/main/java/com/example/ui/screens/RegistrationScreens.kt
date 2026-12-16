@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -30,21 +31,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,8 +49,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -63,7 +58,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -75,12 +69,11 @@ import com.example.auth.GoogleSignInButton
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.LocationHelper
 import com.example.data.AdvocateProfile
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.BciComplianceBanner
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.theme.appColors
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.launch
 
@@ -902,7 +895,6 @@ fun AgentRegistrationScreen(
 
 // ==================== SHARED REGISTRATION UI SHELL ====================
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RegistrationPageShell(
     title: String,
@@ -913,56 +905,47 @@ private fun RegistrationPageShell(
     onBack: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("registration_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+            PremiumSubScreenTopBar(
+                title = title,
+                subtitle = "BCI Rule 36 & DPDP Verified Onboarding",
+                onBack = onBack,
+                backTestTag = "registration_back_button"
             )
         }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = 620.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = NavyPrimary)
-                ) {
+                PremiumHeroCard {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.linearGradient(listOf(NavyPrimary, NavyDark)))
-                            .padding(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             color = Color.White.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.45f))
                         ) {
                             Icon(
                                 imageVector = headerIcon,
                                 contentDescription = null,
-                                tint = GoldAccent,
+                                tint = semantic.goldBright,
                                 modifier = Modifier
                                     .padding(12.dp)
                                     .size(28.dp)
@@ -973,14 +956,14 @@ private fun RegistrationPageShell(
                             Text(
                                 text = headerTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
+                                color = semantic.onHero,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = headerSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f)
+                                color = semantic.onHeroMuted
                             )
                         }
                     }
@@ -988,26 +971,27 @@ private fun RegistrationPageShell(
 
                 if (!authenticatedEmail.isNullOrBlank()) {
                     Surface(
-                        color = VerifiedGreenBg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, VerifiedGreen.copy(alpha = 0.35f)),
+                        color = semantic.successBg,
+                        shape = AppDesignTokens.InputShape,
+                        border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = null,
-                                tint = VerifiedGreen,
+                                tint = semantic.success,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = "Google account verified: $authenticatedEmail",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = VerifiedGreen
+                                fontWeight = FontWeight.SemiBold,
+                                color = semantic.success
                             )
                         }
                     }
@@ -1085,6 +1069,7 @@ private fun RegistrationSubmitFooter(
         Button(
             onClick = onAuthenticatedClick,
             enabled = isFormValid && !isSubmitting,
+            shape = AppDesignTokens.InputShape,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
@@ -1097,20 +1082,21 @@ private fun RegistrationSubmitFooter(
                     strokeWidth = 2.dp
                 )
             } else {
-                Text(authenticatedLabel, style = MaterialTheme.typography.labelLarge)
+                Text(authenticatedLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         }
     } else {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.appColors.cardElevated,
+            shape = AppDesignTokens.InputShape,
+            border = BorderStroke(1.dp, MaterialTheme.appColors.cardBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
                 text = "Final step: Tap below to verify your identity with Google Sign-In. Your manually filled details above will be saved to your account automatically.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp)
+                modifier = Modifier.padding(14.dp)
             )
         }
         GoogleSignInButton(
@@ -1125,13 +1111,14 @@ private fun RegistrationSubmitFooter(
     AnimatedVisibility(visible = authError != null, enter = fadeIn()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.errorContainer,
-            shape = RoundedCornerShape(10.dp)
+            color = MaterialTheme.appColors.errorBg,
+            shape = AppDesignTokens.InputShape,
+            border = BorderStroke(1.dp, MaterialTheme.appColors.error.copy(alpha = 0.35f))
         ) {
             Text(
                 text = authError.orEmpty(),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = MaterialTheme.appColors.error,
                 modifier = Modifier.padding(12.dp)
             )
         }

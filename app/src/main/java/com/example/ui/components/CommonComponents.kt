@@ -3,7 +3,9 @@ package com.example.ui.components
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +38,6 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationCity
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -46,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,9 +66,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.IndiaLegalDirectoryData
@@ -77,15 +82,11 @@ import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.EnquiryStatus
 import com.example.data.VerificationStatus
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.NavyDark
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import com.example.viewmodel.AdvocateWithDistance
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.launch
@@ -114,23 +115,31 @@ fun BrandCrestBadge(
     modifier: Modifier = Modifier,
     sizeDp: Int = 56
 ) {
-    Box(
-        modifier = modifier
-            .size(sizeDp.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(NavyPrimary, NavyDark)
-                )
-            ),
-        contentAlignment = Alignment.Center
+    val semantic = MaterialTheme.appColors
+    Surface(
+        modifier = modifier.size(sizeDp.dp),
+        shape = RoundedCornerShape((sizeDp * 0.28f).dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.2.dp, semantic.gold.copy(alpha = 0.6f)),
+        shadowElevation = 3.dp
     ) {
-        Icon(
-            imageVector = Icons.Filled.Balance,
-            contentDescription = "Hire Advocate Emblem",
-            tint = GoldAccent,
-            modifier = Modifier.size((sizeDp * 0.56f).dp)
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(semantic.heroStart, semantic.heroEnd)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Balance,
+                contentDescription = "Hire Advocate Emblem",
+                tint = semantic.goldBright,
+                modifier = Modifier.size((sizeDp * 0.56f).dp)
+            )
+        }
     }
 }
 
@@ -140,27 +149,28 @@ fun BciComplianceBanner(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val semantic = MaterialTheme.appColors
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+        color = semantic.goldBg.copy(alpha = if (semantic.isDark) 0.55f else 0.72f),
+        shape = AppDesignTokens.InputShape,
+        border = BorderStroke(1.dp, semantic.goldBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
                 contentDescription = "Compliance information",
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                tint = semantic.onGoldBg,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = notice ?: strings.bciNoticeShort,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
+                color = semantic.onGoldBg
             )
         }
     }
@@ -169,34 +179,18 @@ fun BciComplianceBanner(
 @Composable
 fun VerificationBadgeChip(statusWire: String) {
     val status = VerificationStatus.fromWire(statusWire)
+    val semantic = MaterialTheme.appColors
     val (bg, fg, icon) = when (status) {
-        VerificationStatus.VERIFIED -> Triple(VerifiedGreenBg, VerifiedGreen, Icons.Filled.VerifiedUser)
-        VerificationStatus.PENDING -> Triple(WarningAmberBg, WarningAmber, Icons.Filled.Pending)
-        VerificationStatus.REJECTED -> Triple(ErrorCrimsonBg, ErrorCrimson, Icons.Filled.ReportProblem)
+        VerificationStatus.VERIFIED -> Triple(semantic.successBg, semantic.success, Icons.Filled.VerifiedUser)
+        VerificationStatus.PENDING -> Triple(semantic.warningBg, semantic.warning, Icons.Filled.Pending)
+        VerificationStatus.REJECTED -> Triple(semantic.errorBg, semantic.error, Icons.Filled.ReportProblem)
     }
-    Surface(
-        color = bg,
-        shape = RoundedCornerShape(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = status.label,
-                tint = fg,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = status.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = fg,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
+    PremiumStatusPill(
+        label = status.label,
+        foreground = fg,
+        background = bg,
+        icon = icon
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -211,20 +205,22 @@ fun AdvocateDirectoryCard(
     reviews: List<AdvocateReview> = emptyList()
 ) {
     val strings = LocalAppStrings.current
+    val semantic = MaterialTheme.appColors
     val adv = item.advocate
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onViewProfile)
             .testTag("advocate_card_${adv.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = AppDesignTokens.CardShape,
+        colors = CardDefaults.cardColors(containerColor = semantic.cardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (semantic.isDark) 0.dp else 2.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (adv.verificationStatus == "VERIFIED") {
-                GoldAccent.copy(alpha = 0.45f)
+                semantic.gold.copy(alpha = 0.55f)
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                semantic.cardBorder
             }
         )
     ) {
@@ -232,7 +228,7 @@ fun AdvocateDirectoryCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     UserAvatar(
@@ -276,7 +272,7 @@ fun AdvocateDirectoryCard(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = formatDistanceKm(item.distanceKm),
                                 style = MaterialTheme.typography.labelSmall,
@@ -288,14 +284,13 @@ fun AdvocateDirectoryCard(
                     if (onToggleFavorite != null) {
                         IconButton(
                             onClick = onToggleFavorite,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("bookmark_advocate_${adv.id}")
+                            modifier = Modifier.testTag("bookmark_advocate_${adv.id}")
                         ) {
                             Icon(
                                 imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                 contentDescription = if (isFavorite) "Remove from favorite advocates" else "Save to favorite advocates",
-                                tint = if (isFavorite) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isFavorite) semantic.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -314,25 +309,25 @@ fun AdvocateDirectoryCard(
                 }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = AppDesignTokens.PillShape
                 ) {
                     Text(
                         text = adv.availabilityStatus.replace("_", " "),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
                 if (adv.yearsOfPractice > 0L) {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(8.dp)
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        shape = AppDesignTokens.PillShape
                     ) {
                         Text(
                             text = "${adv.yearsOfPractice} yrs exp.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -356,22 +351,22 @@ fun AdvocateDirectoryCard(
             ) {
                 adv.practiceAreas.take(4).forEach { area ->
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(6.dp)
+                        color = semantic.goldBg.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = area,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            color = semantic.onGoldBg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = semantic.cardBorder)
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -379,20 +374,29 @@ fun AdvocateDirectoryCard(
             ) {
                 OutlinedButton(
                     onClick = onViewProfile,
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.goldBorder),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                 ) {
-                    Text(strings.viewProfile, style = MaterialTheme.typography.labelMedium)
+                    Text(strings.viewProfile, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Button(
                     onClick = onSubmitEnquiry,
+                    shape = AppDesignTokens.InputShape,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text(strings.submitEnquiry, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        strings.submitEnquiry,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -402,6 +406,7 @@ fun AdvocateDirectoryCard(
 @Composable
 fun EnquiryStatusStepper(statusWire: String, modifier: Modifier = Modifier) {
     val current = EnquiryStatus.fromWire(statusWire)
+    val semantic = MaterialTheme.appColors
     val stages = listOf(
         EnquiryStatus.SUBMITTED,
         EnquiryStatus.UNDER_REVIEW,
@@ -412,7 +417,7 @@ fun EnquiryStatusStepper(statusWire: String, modifier: Modifier = Modifier) {
         EnquiryStatus.IN_PROGRESS,
         if (current == EnquiryStatus.CLOSED) EnquiryStatus.CLOSED else EnquiryStatus.COMPLETED
     )
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         stages.forEachIndexed { idx, stage ->
             val reached = idx <= current.stepIndex
             val active = idx == current.stepIndex
@@ -422,12 +427,12 @@ fun EnquiryStatusStepper(statusWire: String, modifier: Modifier = Modifier) {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(
                             when {
-                                active -> MaterialTheme.colorScheme.secondary
-                                reached -> VerifiedGreen
+                                active -> semantic.gold
+                                reached -> semantic.success
                                 else -> MaterialTheme.colorScheme.surfaceVariant
                             }
                         ),
@@ -702,12 +707,15 @@ fun EmptyStateCard(
     subtitle: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    @DrawableRes illustrationRes: Int? = null
 ) {
+    val semantic = MaterialTheme.appColors
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        shape = AppDesignTokens.CardShape,
+        colors = CardDefaults.cardColors(containerColor = semantic.cardSurface),
+        border = BorderStroke(1.dp, semantic.cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -715,37 +723,52 @@ fun EmptyStateCard(
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
+            if (illustrationRes != null) {
+                Image(
+                    painter = painterResource(id = illustrationRes),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 160.dp, height = 116.dp)
+                        .clip(RoundedCornerShape(16.dp))
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(semantic.goldBg.copy(alpha = 0.7f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = semantic.gold,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
             if (actionLabel != null && onAction != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Button(onClick = onAction) {
-                    Text(actionLabel)
-                }
+                Spacer(modifier = Modifier.height(16.dp))
+                PremiumPrimaryButton(
+                    text = actionLabel,
+                    onClick = onAction
+                )
             }
         }
     }

@@ -68,22 +68,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import com.example.R
 import com.example.data.AppNotification
 import com.example.data.NotificationCategory
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.formatTimestamp
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.AppSemanticColors
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,152 +132,144 @@ fun NotificationsCenterScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (unreadIds.isNotEmpty()) "${unreadIds.size} unread • $subtitle" else subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent,
-                            maxLines = 1
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("notifications_back_btn")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                },
+            PremiumSubScreenTopBar(
+                title = title,
+                subtitle = if (unreadIds.isNotEmpty()) "${unreadIds.size} unread • $subtitle" else subtitle,
+                onBack = onBack,
+                backTestTag = "notifications_back_btn",
                 actions = {
                     if (unreadIds.isNotEmpty()) {
                         TextButton(
                             onClick = { onMarkAllRead(unreadIds) },
-                            modifier = Modifier.testTag("notifications_mark_all_read_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("notifications_mark_all_read_btn")
                         ) {
-                            Icon(Icons.Filled.DoneAll, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.DoneAll, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Mark All", color = GoldAccent)
+                            Text("Mark All", color = semantic.goldBright, fontWeight = FontWeight.Bold)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+                }
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            if (!hasSystemPermission) {
-                Surface(
-                    color = WarningAmberBg,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Filled.NotificationsOff, contentDescription = null, tint = WarningAmber)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Enable Android Push Alerts",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningAmber
-                            )
-                            Text(
-                                text = "Allow device notifications so payment demands, Escrow updates, and messages alert you immediately.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        OutlinedButton(onClick = onRequestSystemPermission) {
-                            Text("Allow")
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = AppDesignTokens.MaxContentWidth)
+            ) {
+                if (!hasSystemPermission) {
+                    Box(modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs)) {
+                        PremiumSurfaceCard(
+                            accentBorder = semantic.warning.copy(alpha = 0.45f),
+                            contentPadding = PaddingValues(AppSpacing.sm)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Filled.NotificationsOff, contentDescription = null, tint = semantic.warning)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Enable Android Push Alerts",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.warning
+                                    )
+                                    Text(
+                                        text = "Allow device notifications so payment demands, Escrow updates, and messages alert you immediately.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onRequestSystemPermission,
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Allow")
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    "ALL" to "All (${allItems.size})",
-                    "UNREAD" to "Unread (${unreadIds.size})",
-                    "PAYMENT" to "Payments",
-                    "MATTERS" to "Cases & Chat",
-                    "GOVERNANCE" to "Admin & Legal"
-                ).forEach { (key, lbl) ->
-                    FilterChip(
-                        selected = selectedFilter == key,
-                        onClick = { selectedFilter = key },
-                        label = { Text(lbl) },
-                        modifier = Modifier.testTag("notif_filter_${key.lowercase()}")
-                    )
-                }
-            }
-
-            when (notificationsState) {
-                is UiState.Loading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)
                 ) {
-                    CircularProgressIndicator()
+                    listOf(
+                        "ALL" to "All (${allItems.size})",
+                        "UNREAD" to "Unread (${unreadIds.size})",
+                        "PAYMENT" to "Payments",
+                        "MATTERS" to "Cases & Chat",
+                        "GOVERNANCE" to "Admin & Legal"
+                    ).forEach { (key, lbl) ->
+                        FilterChip(
+                            selected = selectedFilter == key,
+                            onClick = { selectedFilter = key },
+                            label = { Text(lbl) },
+                            modifier = Modifier.testTag("notif_filter_${key.lowercase()}")
+                        )
+                    }
                 }
 
-                is UiState.Error -> Box(modifier = Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Filled.Notifications,
-                        title = "Notifications unavailable",
-                        subtitle = notificationsState.message
-                    )
-                }
+                when (notificationsState) {
+                    is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 4)
 
-                is UiState.Success -> {
-                    if (filteredItems.isEmpty()) {
-                        Box(modifier = Modifier.padding(16.dp)) {
-                            EmptyStateCard(
-                                icon = Icons.Filled.NotificationsActive,
-                                title = if (selectedFilter == "UNREAD") "All caught up!" else "No notifications yet",
-                                subtitle = "Payment requests, Escrow updates, digital agreement signatures, milestones, messages, verification & grievance alerts appear here in real time."
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
-                        ) {
-                            items(filteredItems, key = { it.id }) { item ->
-                                NotificationItemCard(
-                                    item = item,
-                                    onClick = {
-                                        if (!item.read) onMarkRead(item.id)
-                                        onOpenNotificationTarget(item)
-                                    },
-                                    onDelete = { onDeleteNotification(item.id) }
+                    is UiState.Error -> Box(modifier = Modifier.padding(AppSpacing.md)) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Notifications,
+                            title = "Notifications unavailable",
+                            subtitle = notificationsState.message,
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                        )
+                    }
+
+                    is UiState.Success -> {
+                        if (filteredItems.isEmpty()) {
+                            Box(modifier = Modifier.padding(AppSpacing.md)) {
+                                EmptyStateCard(
+                                    icon = Icons.Filled.NotificationsActive,
+                                    title = if (selectedFilter == "UNREAD") "All caught up!" else "No notifications yet",
+                                    subtitle = "Payment requests, Escrow updates, digital agreement signatures, milestones, messages, verification & grievance alerts appear here in real time.",
+                                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
                                 )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = AppSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+                            ) {
+                                items(filteredItems, key = { it.id }) { item ->
+                                    NotificationItemCard(
+                                        item = item,
+                                        onClick = {
+                                            if (!item.read) onMarkRead(item.id)
+                                            onOpenNotificationTarget(item)
+                                        },
+                                        onDelete = { onDeleteNotification(item.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -294,25 +285,21 @@ private fun NotificationItemCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val category = NotificationCategory.fromWire(item.category)
-    val (icon, tint, badgeBg) = notificationVisuals(category)
-    val borderColor = if (!item.read) GoldAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-    val cardBg = if (!item.read) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-    else MaterialTheme.colorScheme.surface
+    val (icon, tint, badgeBg) = notificationVisuals(category, semantic)
+    val borderColor = if (!item.read) semantic.gold else semantic.cardBorder
 
-    Card(
+    PremiumSurfaceCard(
+        elevated = !item.read,
+        accentBorder = borderColor,
+        contentPadding = PaddingValues(14.dp),
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(onClick = onClick)
-            .testTag("notification_card_${item.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(if (!item.read) 1.5.dp else 1.dp, borderColor)
+            .testTag("notification_card_${item.id}")
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
             Surface(
@@ -341,7 +328,7 @@ private fun NotificationItemCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(ErrorCrimson)
+                                .background(semantic.error)
                         )
                     }
                     Text(
@@ -363,14 +350,11 @@ private fun NotificationItemCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(color = badgeBg, shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            text = category.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tint,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    PremiumStatusPill(
+                        label = category.label,
+                        foreground = tint,
+                        background = badgeBg
+                    )
                     Text(
                         text = formatTimestamp(item.createdAt),
                         style = MaterialTheme.typography.labelSmall,
@@ -380,29 +364,31 @@ private fun NotificationItemCard(
             }
 
             IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                onClick = onDelete
             ) {
                 Icon(
                     imageVector = Icons.Filled.DeleteOutline,
                     contentDescription = "Delete notification",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
     }
 }
 
-private fun notificationVisuals(category: NotificationCategory): Triple<ImageVector, Color, Color> = when (category) {
-    NotificationCategory.PAYMENT -> Triple(Icons.Filled.AccountBalanceWallet, EscrowEmerald, EscrowEmeraldBg)
-    NotificationCategory.DISPUTE -> Triple(Icons.Filled.Gavel, ErrorCrimson, ErrorCrimsonBg)
-    NotificationCategory.MILESTONE -> Triple(Icons.Filled.Assignment, OnGoldContainer, GoldContainer)
-    NotificationCategory.AGREEMENT -> Triple(Icons.Filled.Draw, NavyPrimary, InfoBlueBg)
-    NotificationCategory.ENQUIRY -> Triple(Icons.Filled.Gavel, InfoBlue, InfoBlueBg)
-    NotificationCategory.CHAT -> Triple(Icons.Filled.Forum, InfoBlue, InfoBlueBg)
-    NotificationCategory.DOCUMENT -> Triple(Icons.Filled.Description, NavyPrimary, GoldContainer)
-    NotificationCategory.VERIFICATION -> Triple(Icons.Filled.VerifiedUser, EscrowEmerald, EscrowEmeraldBg)
-    NotificationCategory.GRIEVANCE -> Triple(Icons.Filled.SupportAgent, ErrorCrimson, ErrorCrimsonBg)
-    NotificationCategory.ACCOUNT -> Triple(Icons.Filled.Security, WarningAmber, WarningAmberBg)
+private fun notificationVisuals(
+    category: NotificationCategory,
+    semantic: AppSemanticColors
+): Triple<ImageVector, Color, Color> = when (category) {
+    NotificationCategory.PAYMENT -> Triple(Icons.Filled.AccountBalanceWallet, semantic.escrow, semantic.escrowBg)
+    NotificationCategory.DISPUTE -> Triple(Icons.Filled.Gavel, semantic.error, semantic.errorBg)
+    NotificationCategory.MILESTONE -> Triple(Icons.Filled.Assignment, semantic.onGoldBg, semantic.goldBg)
+    NotificationCategory.AGREEMENT -> Triple(Icons.Filled.Draw, semantic.info, semantic.infoBg)
+    NotificationCategory.ENQUIRY -> Triple(Icons.Filled.Gavel, semantic.info, semantic.infoBg)
+    NotificationCategory.CHAT -> Triple(Icons.Filled.Forum, semantic.info, semantic.infoBg)
+    NotificationCategory.DOCUMENT -> Triple(Icons.Filled.Description, semantic.onGoldBg, semantic.goldBg)
+    NotificationCategory.VERIFICATION -> Triple(Icons.Filled.VerifiedUser, semantic.escrow, semantic.escrowBg)
+    NotificationCategory.GRIEVANCE -> Triple(Icons.Filled.SupportAgent, semantic.error, semantic.errorBg)
+    NotificationCategory.ACCOUNT -> Triple(Icons.Filled.Security, semantic.warning, semantic.warningBg)
 }

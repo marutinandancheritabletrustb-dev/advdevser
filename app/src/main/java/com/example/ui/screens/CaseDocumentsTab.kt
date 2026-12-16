@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,8 +37,6 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -65,18 +64,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.DocumentAttachmentHelper
 import com.example.core.EncodedAttachment
 import com.example.data.CaseDocument
 import com.example.data.DocumentCategory
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.DocumentPreviewDialog
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatShortDate
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.launch
 
@@ -123,37 +124,43 @@ fun CaseDocumentsTabContent(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> handlePickedUri(uri) }
 
-    LazyColumn(
+    val semantic = MaterialTheme.appColors
+
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = AppDesignTokens.MaxContentWidth),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Upload Case Document Action Card OR Read-Only Archive Banner when work is completed/closed
         item {
             if (isMatterClosed && !isAdmin) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
-                    modifier = Modifier.testTag("case_vault_archived_banner")
+                PremiumSurfaceCard(
+                    elevated = true,
+                    accentBorder = semantic.goldBorder,
+                    modifier = Modifier.testTag("case_vault_archived_banner"),
+                    contentPadding = PaddingValues(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = semantic.goldBg,
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = "Case Vault Archived",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = semantic.onGoldBg,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -173,20 +180,16 @@ fun CaseDocumentsTabContent(
                     }
                 }
             } else {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
+                PremiumSurfaceCard(
+                    accentBorder = semantic.goldBorder,
+                    contentPadding = PaddingValues(14.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.UploadFile,
                                 contentDescription = null,
-                                tint = GoldAccent,
+                                tint = semantic.gold,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -219,9 +222,14 @@ fun CaseDocumentsTabContent(
                             ) {
                                 Button(
                                     onClick = { documentPicker.launch(arrayOf("application/pdf")) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
                                         .testTag("case_doc_upload_pdf_button")
                                 ) {
                                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -232,8 +240,11 @@ fun CaseDocumentsTabContent(
                                     onClick = {
                                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     },
+                                    shape = AppDesignTokens.InputShape,
+                                    border = BorderStroke(1.dp, semantic.goldBorder),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
                                         .testTag("case_doc_upload_image_button")
                                 ) {
                                     Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -242,8 +253,11 @@ fun CaseDocumentsTabContent(
                                 }
                                 OutlinedButton(
                                     onClick = { documentPicker.launch(arrayOf("*/*")) },
+                                    shape = AppDesignTokens.InputShape,
+                                    border = BorderStroke(1.dp, semantic.goldBorder),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
                                         .testTag("case_doc_upload_other_button")
                                 ) {
                                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -259,54 +273,23 @@ fun CaseDocumentsTabContent(
 
         when (documentsState) {
             is UiState.Loading -> item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
+                PremiumShimmerLoadingList(itemCount = 3)
             }
 
             is UiState.Error -> item {
-                Text(documentsState.message, color = MaterialTheme.colorScheme.error)
+                Text(documentsState.message, color = semantic.error)
             }
 
             is UiState.Success -> {
                 val docs = documentsState.data
                 if (docs.isEmpty()) {
                     item {
-                        Card(
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Description,
-                                    contentDescription = null,
-                                    tint = GoldAccent,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "No Case Documents Uploaded Yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Uploading case files is optional. Both Client and Advocate can add PDFs, scanned images, court notices, or agreements here and open them anytime.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        EmptyStateCard(
+                            icon = Icons.Filled.Description,
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                            title = "No Case Documents Uploaded Yet",
+                            subtitle = "Uploading case files is optional. Both Client and Advocate can add PDFs, scanned images, court notices, or agreements here and open them anytime."
+                        )
                     }
                 } else {
                     items(docs, key = { it.id }) { doc ->
@@ -315,19 +298,13 @@ fun CaseDocumentsTabContent(
                             if (doc.fileType == "IMAGE") DocumentAttachmentHelper.decodeBase64ToBitmap(doc.fileData) else null
                         }
                         val canDelete = (!isMatterClosed && doc.uploaderId == currentUserId) || isAdmin
-                        Card(
+                        PremiumSurfaceCard(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .clickable { viewingDoc = doc }
                                 .testTag("case_doc_card_${doc.id}"),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                            contentPadding = PaddingValues(14.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (thumb != null) {
                                     Image(
                                         bitmap = thumb.asImageBitmap(),
@@ -379,17 +356,12 @@ fun CaseDocumentsTabContent(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Surface(
-                                        color = GoldContainer,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = cat.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = OnGoldContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    PremiumStatusPill(
+                                        label = cat.label,
+                                        foreground = semantic.onGoldBg,
+                                        background = semantic.goldBg
+                                    )
                                 }
 
                                 if (!doc.notes.isNullOrBlank()) {
@@ -400,7 +372,7 @@ fun CaseDocumentsTabContent(
                                     )
                                 }
 
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                HorizontalDivider(color = semantic.cardBorder)
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -433,14 +405,13 @@ fun CaseDocumentsTabContent(
                                         }
                                         if (canDelete) {
                                             IconButton(
-                                                onClick = { deleteConfirmDoc = doc },
-                                                modifier = Modifier.size(36.dp)
+                                                onClick = { deleteConfirmDoc = doc }
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.DeleteOutline,
                                                     contentDescription = "Delete case document",
-                                                    tint = ErrorCrimson,
-                                                    modifier = Modifier.size(18.dp)
+                                                    tint = semantic.error,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
                                         }
@@ -452,6 +423,7 @@ fun CaseDocumentsTabContent(
                 }
             }
         }
+    }
     }
 
     // Metadata modal before saving uploaded document
@@ -485,6 +457,8 @@ fun CaseDocumentsTabContent(
                         onValueChange = { if (it.length <= 160) title = it },
                         label = { Text("Document Title *") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("Document Category", style = MaterialTheme.typography.labelMedium)
@@ -505,6 +479,8 @@ fun CaseDocumentsTabContent(
                         onValueChange = { if (it.length <= 600) notes = it },
                         label = { Text("Notes / Context (Optional)") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -551,7 +527,7 @@ fun CaseDocumentsTabContent(
                         onDeleteDocument(doc.id)
                         deleteConfirmDoc = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson)
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.error)
                 ) { Text("Remove") }
             },
             dismissButton = {

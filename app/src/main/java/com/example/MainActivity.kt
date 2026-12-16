@@ -14,10 +14,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
@@ -45,11 +50,15 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +108,10 @@ import com.example.data.PaymentGatewayProvider
 import com.example.data.UserRole
 import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.LocationPickerDialog
+import com.example.ui.components.PremiumPrimaryButton
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.theme.appColors
 import com.example.ui.screens.AdvocateDashboardScreen
 import com.example.ui.screens.AdvocateDetailScreen
 import com.example.ui.screens.AdvocateProfileFormScreen
@@ -926,32 +940,58 @@ private fun AuthenticatedHireAdvocateShell(
                             )
                         }
                     } else if (profile.accountStatus == "SUSPENDED" && !isAdmin) {
+                        val semantic = MaterialTheme.appColors
                         Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { inner ->
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(inner)
                                     .padding(24.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Block,
-                                    contentDescription = "Suspended",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(56.dp)
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text("Account Suspended", style = MaterialTheme.typography.headlineSmall)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "Your account has been suspended by the Hire Advocate Super Admin for compliance or security review.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Center,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Button(onClick = performSignOut) { Text(strings.signOut) }
+                                PremiumSurfaceCard(
+                                    modifier = Modifier.widthIn(max = 500.dp),
+                                    accentBorder = semantic.error.copy(alpha = 0.45f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = semantic.errorBg,
+                                            modifier = Modifier.size(64.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Block,
+                                                    contentDescription = "Suspended",
+                                                    tint = semantic.error,
+                                                    modifier = Modifier.size(34.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        Text(
+                                            "Account Suspended",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "Your account has been suspended by the Hire Advocate Super Admin for compliance or security review.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            textAlign = TextAlign.Center,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(20.dp))
+                                        PremiumPrimaryButton(
+                                            text = strings.signOut,
+                                            onClick = performSignOut,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -1297,8 +1337,10 @@ private fun AuthenticatedHireAdvocateShell(
                                 Scaffold(
                                     contentWindowInsets = WindowInsets.safeDrawing,
                                     topBar = {
-                                        TopAppBar(
-                                            title = { Text("Advocate Professional Profile") }
+                                        PremiumSubScreenTopBar(
+                                            title = "Advocate Professional Profile",
+                                            subtitle = "Bar Council Credentials & Chambers",
+                                            onBack = { subScreen = ActiveSubScreen.None }
                                         )
                                     }
                                 ) { innerPadding ->
@@ -1449,137 +1491,189 @@ private fun AuthenticatedHireAdvocateShell(
                                     activeTab = MainTab.HOME
                                 }
 
-                                Scaffold(
-                                    contentWindowInsets = WindowInsets.safeDrawing,
-                                    topBar = {
-                    TopAppBar(
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                BrandCrestBadge(sizeDp = 34)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = strings.appTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${role.name} • ${activeLocation.city}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { subScreen = ActiveSubScreen.Notifications },
-                                modifier = Modifier.testTag("topbar_notifications_button")
-                            ) {
-                                BadgedBox(
-                                    badge = {
-                                        if (userUnreadCount > 0) {
-                                            Badge(
-                                                containerColor = ErrorCrimson,
-                                                contentColor = Color.White
-                                            ) {
-                                                Text(if (userUnreadCount > 99) "99+" else userUnreadCount.toString())
+                                val semantic = MaterialTheme.appColors
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    val useNavigationRail = maxWidth >= 720.dp
+
+                                    Scaffold(
+                                        contentWindowInsets = WindowInsets.safeDrawing,
+                                        topBar = {
+                                            Column {
+                                                TopAppBar(
+                                                    title = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            BrandCrestBadge(sizeDp = 36)
+                                                            Spacer(modifier = Modifier.width(10.dp))
+                                                            Column {
+                                                                Text(
+                                                                    text = strings.appTitle,
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                                Text(
+                                                                    text = "${role.name} • ${activeLocation.city}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    actions = {
+                                                        IconButton(
+                                                            onClick = { subScreen = ActiveSubScreen.Notifications },
+                                                            modifier = Modifier.testTag("topbar_notifications_button")
+                                                        ) {
+                                                            BadgedBox(
+                                                                badge = {
+                                                                    if (userUnreadCount > 0) {
+                                                                        Badge(
+                                                                            containerColor = semantic.error,
+                                                                            contentColor = Color.White
+                                                                        ) {
+                                                                            Text(if (userUnreadCount > 99) "99+" else userUnreadCount.toString())
+                                                                        }
+                                                                    }
+                                                                }
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Notifications,
+                                                                    contentDescription = "Open Notifications Center ($userUnreadCount unread)",
+                                                                    tint = if (userUnreadCount > 0) semantic.error else MaterialTheme.colorScheme.primary
+                                                                )
+                                                            }
+                                                        }
+                                                        IconButton(
+                                                            onClick = { subScreen = ActiveSubScreen.SecurityCenter },
+                                                            modifier = Modifier.testTag("topbar_security_button")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Shield,
+                                                                contentDescription = "Open Security & Privacy Vault",
+                                                                tint = if (preferences.screenshotProtectionEnabled || preferences.hasPaymentPin) semantic.escrow else MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { showLocationPicker = true },
+                                                            modifier = Modifier.testTag("topbar_location_button")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.LocationOn,
+                                                                contentDescription = "Select location",
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                        if (isAdmin) {
+                                                            IconButton(
+                                                                onClick = { vm.setAdminMode(true) },
+                                                                modifier = Modifier.testTag("topbar_admin_button")
+                                                            ) {
+                                                                BadgedBox(
+                                                                    badge = {
+                                                                        if (adminUnreadCount > 0) {
+                                                                            Badge(
+                                                                                containerColor = semantic.error,
+                                                                                contentColor = Color.White
+                                                                            ) {
+                                                                                Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Surface(
+                                                                        color = semantic.heroMid,
+                                                                        shape = RoundedCornerShape(10.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Filled.AdminPanelSettings,
+                                                                            contentDescription = "Open Super Admin Console ($adminUnreadCount alerts)",
+                                                                            tint = semantic.goldBright,
+                                                                            modifier = Modifier.padding(6.dp).size(20.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    colors = TopAppBarDefaults.topAppBarColors(
+                                                        containerColor = MaterialTheme.colorScheme.surface
+                                                    )
+                                                )
+                                                HorizontalDivider(
+                                                    thickness = 0.8.dp,
+                                                    color = semantic.goldBorder.copy(alpha = 0.55f)
+                                                )
                                             }
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Notifications,
-                                        contentDescription = "Open Notifications Center ($userUnreadCount unread)",
-                                        tint = if (userUnreadCount > 0) ErrorCrimson else MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { subScreen = ActiveSubScreen.SecurityCenter },
-                                modifier = Modifier.testTag("topbar_security_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Shield,
-                                    contentDescription = "Open Security & Privacy Vault",
-                                    tint = if (preferences.screenshotProtectionEnabled || preferences.hasPaymentPin) EscrowEmerald else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(
-                                onClick = { showLocationPicker = true },
-                                modifier = Modifier.testTag("topbar_location_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.LocationOn,
-                                    contentDescription = "Select location",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            if (isAdmin) {
-                                IconButton(
-                                    onClick = { vm.setAdminMode(true) },
-                                    modifier = Modifier.testTag("topbar_admin_button")
-                                ) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (adminUnreadCount > 0) {
-                                                Badge(
-                                                    containerColor = ErrorCrimson,
-                                                    contentColor = Color.White
-                                                ) {
-                                                    Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
+                                        },
+                                        bottomBar = {
+                                            if (!useNavigationRail) {
+                                                Column {
+                                                    HorizontalDivider(
+                                                        thickness = 0.6.dp,
+                                                        color = semantic.cardBorder
+                                                    )
+                                                    NavigationBar(
+                                                        windowInsets = WindowInsets.navigationBars,
+                                                        containerColor = MaterialTheme.colorScheme.surface,
+                                                        tonalElevation = 0.dp
+                                                    ) {
+                                                        tabs.forEach { (tab, label, icon) ->
+                                                            NavigationBarItem(
+                                                                selected = activeTab == tab,
+                                                                onClick = {
+                                                                    if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
+                                                                        subScreen = ActiveSubScreen.Payments
+                                                                    } else {
+                                                                        activeTab = tab
+                                                                    }
+                                                                },
+                                                                icon = { Icon(imageVector = icon, contentDescription = label) },
+                                                                label = { Text(label, maxLines = 1) },
+                                                                colors = NavigationBarItemDefaults.colors(
+                                                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                                    indicatorColor = semantic.goldBg
+                                                                ),
+                                                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    ) {
-                                        Surface(
-                                            color = NavyPrimary,
-                                            shape = MaterialTheme.shapes.small
+                                    ) { innerPadding ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(innerPadding)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.AdminPanelSettings,
-                                                contentDescription = "Open Super Admin Console ($adminUnreadCount alerts)",
-                                                tint = GoldAccent,
-                                                modifier = Modifier.padding(6.dp).size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
-                    )
-                },
-                bottomBar = {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        tabs.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = activeTab == tab,
-                                onClick = {
-                                    if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
-                                        subScreen = ActiveSubScreen.Payments
-                                    } else {
-                                        activeTab = tab
-                                    }
-                                },
-                                icon = { Icon(imageVector = icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
+                                            if (useNavigationRail) {
+                                                NavigationRail(
+                                                    containerColor = MaterialTheme.colorScheme.surface
+                                                ) {
+                                                    Spacer(Modifier.height(12.dp))
+                                                    tabs.forEach { (tab, label, icon) ->
+                                                        NavigationRailItem(
+                                                            selected = activeTab == tab,
+                                                            onClick = {
+                                                                if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
+                                                                    subScreen = ActiveSubScreen.Payments
+                                                                } else {
+                                                                    activeTab = tab
+                                                                }
+                                                            },
+                                                            icon = { Icon(imageVector = icon, contentDescription = label) },
+                                                            label = { Text(label, maxLines = 1) },
+                                                            modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                                        )
+                                                    }
+                                                }
+                                                VerticalDivider(color = semantic.cardBorder, thickness = 0.8.dp)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                            ) {
                     when (activeTab) {
                         MainTab.HOME -> when (role) {
                             UserRole.CLIENT -> ClientHomeScreen(
@@ -1734,8 +1828,10 @@ private fun AuthenticatedHireAdvocateShell(
                             onSignOut = performSignOut
                         )
                     }
-                }
-            }
+                                            }
+                                        }
+                                    }
+                                }
 
                                 if (showLocationPicker) {
                                     LocationPickerDialog(

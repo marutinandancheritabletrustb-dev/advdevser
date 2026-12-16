@@ -14,14 +14,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -54,9 +56,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -81,11 +80,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
+import com.example.R
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.IndiaLegalDocuments
@@ -120,26 +120,22 @@ import com.example.data.PlatformComplianceConfig
 import com.example.data.UserProfile
 import com.example.data.VerificationStatus
 import com.example.data.WithdrawalStatus
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.BciComplianceBanner
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumPrimaryButton
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.VerificationBadgeChip
 import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
 private enum class AdminSection(val label: String, val icon: ImageVector) {
@@ -251,6 +247,7 @@ fun SuperAdminConsoleScreen(
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
     var showOnboardForm by remember { mutableStateOf(false) }
     var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
@@ -272,36 +269,43 @@ fun SuperAdminConsoleScreen(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            if (targetEdit != null) "Edit Advocate Profile" else "Onboard Verified Advocate",
-                            color = Color.White
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
-                )
-            }
-        ) { innerPadding ->
-            Box(modifier = Modifier.padding(innerPadding)) {
-                AdvocateProfileFormScreen(
-                    existing = targetEdit,
-                    defaultName = targetEdit?.fullName.orEmpty(),
-                    isAdminOnboarding = true,
-                    onSave = { profile ->
-                        if (targetEdit != null) {
-                            onAdminUpdateAdvocate(targetEdit.id.ifBlank { targetEdit.userId }, profile)
-                            editingAdvocate = null
-                        } else {
-                            onOnboardAdvocate(profile)
-                            showOnboardForm = false
-                        }
-                    },
-                    onCancel = {
+                PremiumSubScreenTopBar(
+                    title = if (targetEdit != null) "Edit Advocate Profile" else "Onboard Verified Advocate",
+                    subtitle = "Bar Council Directory Management",
+                    onBack = {
                         showOnboardForm = false
                         editingAdvocate = null
                     }
                 )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(modifier = Modifier.fillMaxSize().widthIn(max = AppDesignTokens.MaxContentWidth)) {
+                    AdvocateProfileFormScreen(
+                        existing = targetEdit,
+                        defaultName = targetEdit?.fullName.orEmpty(),
+                        isAdminOnboarding = true,
+                        onSave = { profile ->
+                            if (targetEdit != null) {
+                                onAdminUpdateAdvocate(targetEdit.id.ifBlank { targetEdit.userId }, profile)
+                                editingAdvocate = null
+                            } else {
+                                onOnboardAdvocate(profile)
+                                showOnboardForm = false
+                            }
+                        },
+                        onCancel = {
+                            showOnboardForm = false
+                            editingAdvocate = null
+                        }
+                    )
+                }
             }
         }
         return
@@ -310,74 +314,81 @@ fun SuperAdminConsoleScreen(
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Super Admin Console",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = adminEmail,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenAdminNotifications,
-                        modifier = Modifier.testTag("admin_topbar_notifications_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (adminUnreadCount > 0) {
-                                    Badge(
-                                        containerColor = ErrorCrimson,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Notifications,
-                                contentDescription = "Open Super Admin Notifications ($adminUnreadCount unread)",
-                                tint = if (adminUnreadCount > 0) GoldAccent else Color.White
+            Column {
+                TopAppBar(
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Super Admin Console",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.onHero,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = adminEmail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.goldBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = onOpenUserManual,
-                        modifier = Modifier.testTag("admin_topbar_manual_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoStories,
-                            contentDescription = "Open Trilingual User Manual & App Flow",
-                            tint = Color.White
-                        )
-                    }
-                    TextButton(
-                        onClick = onExitAdminConsole,
-                        modifier = Modifier.testTag("exit_admin_console_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Exit Admin Console",
-                            tint = GoldAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("User View", color = GoldAccent)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
-            )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenAdminNotifications,
+                            modifier = Modifier.testTag("admin_topbar_notifications_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (adminUnreadCount > 0) {
+                                        Badge(
+                                            containerColor = semantic.error,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(if (adminUnreadCount > 99) "99+" else adminUnreadCount.toString())
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = "Open Super Admin Notifications ($adminUnreadCount unread)",
+                                    tint = if (adminUnreadCount > 0) semantic.goldBright else semantic.onHero
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenUserManual,
+                            modifier = Modifier.testTag("admin_topbar_manual_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoStories,
+                                contentDescription = "Open Trilingual User Manual & App Flow",
+                                tint = semantic.onHero
+                            )
+                        }
+                        TextButton(
+                            onClick = onExitAdminConsole,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("exit_admin_console_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "Exit Admin Console",
+                                tint = semantic.goldBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("User View", color = semantic.goldBright, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = semantic.heroMid)
+                )
+                HorizontalDivider(thickness = 1.dp, color = semantic.gold.copy(alpha = 0.35f))
+            }
         }
     ) { innerPadding ->
         Column(
@@ -388,32 +399,34 @@ fun SuperAdminConsoleScreen(
         ) {
             // Section Navigation Strip
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
+                color = semantic.cardSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AdminSection.entries.forEach { section ->
-                        FilterChip(
-                            selected = selectedSection == section,
-                            onClick = { selectedSection = section },
-                            label = { Text(section.label) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = section.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("admin_tab_${section.name.lowercase()}")
-                        )
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdminSection.entries.forEach { section ->
+                            FilterChip(
+                                selected = selectedSection == section,
+                                onClick = { selectedSection = section },
+                                label = { Text(section.label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = section.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_tab_${section.name.lowercase()}")
+                            )
+                        }
                     }
+                    HorizontalDivider(color = semantic.cardBorder)
                 }
             }
 
@@ -427,164 +440,174 @@ fun SuperAdminConsoleScreen(
             val disputesList = (disputesState as? UiState.Success)?.data.orEmpty()
             val emailOutboxList = (emailOutboxState as? UiState.Success)?.data.orEmpty()
 
-            when (selectedSection) {
-                AdminSection.OVERVIEW -> AdminOverviewTab(
-                    usersState = usersState,
-                    advocatesState = advocatesState,
-                    enquiriesState = enquiriesState,
-                    paymentsState = paymentsState,
-                    withdrawalsState = withdrawalsState,
-                    complaintsState = complaintsState,
-                    auditLogsState = auditLogsState,
-                    disputes = disputesList,
-                    onJumpTo = { selectedSection = it },
-                    onOpenOnboard = { showOnboardForm = true }
-                )
-
-                AdminSection.DATA_MANAGER -> AdminDataManagerTab(
-                    currentAdminUid = currentAdminUid,
-                    users = usersList,
-                    advocates = advocatesList,
-                    enquiries = enquiriesList,
-                    payments = paymentsList,
-                    withdrawals = withdrawalsList,
-                    complaints = complaintsList,
-                    reviews = reviews,
-                    onOpenOnboardAdvocate = { showOnboardForm = true },
-                    onEditAdvocate = { adv -> editingAdvocate = adv },
-                    onToggleUserStatus = onAdminSetUserSuspended,
-                    onInsertUser = onAdminInsertUser,
-                    onUpdateUser = onAdminUpdateUser,
-                    onDeleteUser = onAdminDeleteUser,
-                    onDeleteAdvocate = onAdminDeleteAdvocate,
-                    onInsertEnquiry = onAdminInsertEnquiry,
-                    onUpdateEnquiry = onAdminUpdateEnquiry,
-                    onDeleteEnquiry = onAdminDeleteEnquiry,
-                    onInsertPayment = onAdminInsertPayment,
-                    onUpdatePayment = onAdminUpdatePayment,
-                    onDeletePayment = onAdminDeletePayment,
-                    onDeleteWithdrawal = onAdminDeleteWithdrawal,
-                    onUpdateComplaintStatus = { id, statusStr, note ->
-                        val parsed = ComplaintStatus.entries.firstOrNull { it.name.equals(statusStr, true) }
-                            ?: ComplaintStatus.INVESTIGATING
-                        onUpdateComplaint(id, parsed, note, null, null)
-                    },
-                    onDeleteComplaint = onAdminDeleteComplaint,
-                    onDeleteReview = onAdminDeleteReview,
-                    onShowMessage = onShowMessage
-                )
-
-                AdminSection.BACKUP -> AdminBackupTab(
-                    scheduleConfig = backupSchedule,
-                    snapshots = backupSnapshots,
-                    isBusy = backupBusy,
-                    lastExportPayloadJson = lastBackupExportJson,
-                    onCreateBackup = onCreateBackup,
-                    onSaveSchedule = onSaveBackupSchedule,
-                    onVerifySnapshot = onVerifyBackupSnapshot,
-                    onRestoreBackupJson = onRestoreBackupJson,
-                    onDeleteSnapshot = onDeleteBackupSnapshot,
-                    onShowMessage = onShowMessage
-                )
-
-                AdminSection.REPORTS -> AdminReportsTab(
-                    adminDisplayName = adminDisplayName.ifBlank { adminEmail },
-                    users = usersList,
-                    advocates = advocatesList,
-                    enquiries = enquiriesList,
-                    payments = paymentsList,
-                    withdrawals = withdrawalsList,
-                    complaints = complaintsList,
-                    auditLogs = auditLogsList,
-                    onShowMessage = onShowMessage
-                )
-
-                AdminSection.USERS -> AdminUsersTab(
-                    usersState = usersState,
-                    onToggleUserStatus = onToggleUserStatus
-                )
-
-                AdminSection.VERIFICATIONS -> AdminVerificationsTab(
-                    advocatesState = advocatesState,
-                    onVerifyAdvocate = onVerifyAdvocate,
-                    onOpenOnboard = { showOnboardForm = true }
-                )
-
-                AdminSection.PAYMENTS -> AdminPaymentsTab(
-                    paymentsState = paymentsState,
-                    complianceConfig = complianceConfig,
-                    ledgerAuditResult = ledgerAuditResult,
-                    onRunLedgerAudit = onRunLedgerIntegrityAudit,
-                    onSaveGatewayConfig = onSaveCompliance,
-                    onResolvePayment = onResolvePayment,
-                    onShowMessage = onShowMessage
-                )
-
-                AdminSection.DISPUTES -> AdminDisputesTab(
-                    disputes = disputesList,
-                    payments = paymentsList,
-                    selectedDisputeEntries = selectedDisputeEntries,
-                    onSelectDispute = onSelectDispute,
-                    onIssueDetermination = onAdminIssueDisputeDetermination,
-                    onToggleChargebackHold = onAdminToggleDisputeChargebackHold,
-                    onNotify = onShowMessage
-                )
-
-                AdminSection.PAYOUTS -> AdminPayoutsTab(
-                    withdrawalsState = withdrawalsState,
-                    paymentsState = paymentsState,
-                    onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
-                    onAdminFastForwardClearing = onAdminFastForwardClearing
-                )
-
-                AdminSection.EMAIL -> AdminEmailTab(
-                    adminEmail = adminEmail,
-                    emailSettings = emailSettings,
-                    outbox = emailOutboxList,
-                    users = usersList,
-                    onSaveSettings = onSaveEmailSettings,
-                    onSendTestEmail = onSendTestEmail,
-                    onUpdateRecord = onUpdateEmailRecord,
-                    onDeleteRecord = onDeleteEmailRecord,
-                    onShowMessage = onShowMessage
-                )
-
-                AdminSection.COMPLAINTS -> AdminComplaintsTab(
-                    complaintsState = complaintsState,
-                    onUpdateComplaint = onUpdateComplaint
-                )
-
-                AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(
-                    auditLogsState = auditLogsState
-                )
-
-                AdminSection.DB_RESET -> AdminDatabaseResetTab(
-                    usersCount = if (adminDbUsersCount > 0) adminDbUsersCount else usersList.size,
-                    tableCounts = adminDbTableCounts,
-                    isLoadingCounts = adminDbCountsLoading,
-                    isTruncating = adminDbTruncating,
-                    autoBackupBeforeReset = backupSchedule.autoBackupBeforeReset,
-                    isBackupBusy = backupBusy,
-                    onTakePreResetBackup = {
-                        onCreateBackup(
-                            BackupTableOption.entries.toSet(),
-                            "Pre-Reset Safety Backup",
-                            BackupType.PRE_RESET_SAFETY,
-                            true,
-                            null,
-                            backupSchedule.retentionCount.toInt().coerceIn(1, 30),
-                            null
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(modifier = Modifier.fillMaxSize().widthIn(max = AppDesignTokens.MaxContentWidth)) {
+                    when (selectedSection) {
+                        AdminSection.OVERVIEW -> AdminOverviewTab(
+                            usersState = usersState,
+                            advocatesState = advocatesState,
+                            enquiriesState = enquiriesState,
+                            paymentsState = paymentsState,
+                            withdrawalsState = withdrawalsState,
+                            complaintsState = complaintsState,
+                            auditLogsState = auditLogsState,
+                            disputes = disputesList,
+                            onJumpTo = { selectedSection = it },
+                            onOpenOnboard = { showOnboardForm = true }
                         )
-                    },
-                    onRefreshCounts = onRefreshAdminTableCounts,
-                    onTruncateSelectedTables = onTruncateSelectedTables
-                )
 
-                AdminSection.COMPLIANCE -> AdminComplianceTab(
-                    complianceConfig = complianceConfig,
-                    onSaveCompliance = onSaveCompliance,
-                    onOpenLegalCenter = onOpenLegalCenter
-                )
+                        AdminSection.DATA_MANAGER -> AdminDataManagerTab(
+                            currentAdminUid = currentAdminUid,
+                            users = usersList,
+                            advocates = advocatesList,
+                            enquiries = enquiriesList,
+                            payments = paymentsList,
+                            withdrawals = withdrawalsList,
+                            complaints = complaintsList,
+                            reviews = reviews,
+                            onOpenOnboardAdvocate = { showOnboardForm = true },
+                            onEditAdvocate = { adv -> editingAdvocate = adv },
+                            onToggleUserStatus = onAdminSetUserSuspended,
+                            onInsertUser = onAdminInsertUser,
+                            onUpdateUser = onAdminUpdateUser,
+                            onDeleteUser = onAdminDeleteUser,
+                            onDeleteAdvocate = onAdminDeleteAdvocate,
+                            onInsertEnquiry = onAdminInsertEnquiry,
+                            onUpdateEnquiry = onAdminUpdateEnquiry,
+                            onDeleteEnquiry = onAdminDeleteEnquiry,
+                            onInsertPayment = onAdminInsertPayment,
+                            onUpdatePayment = onAdminUpdatePayment,
+                            onDeletePayment = onAdminDeletePayment,
+                            onDeleteWithdrawal = onAdminDeleteWithdrawal,
+                            onUpdateComplaintStatus = { id, statusStr, note ->
+                                val parsed = ComplaintStatus.entries.firstOrNull { it.name.equals(statusStr, true) }
+                                    ?: ComplaintStatus.INVESTIGATING
+                                onUpdateComplaint(id, parsed, note, null, null)
+                            },
+                            onDeleteComplaint = onAdminDeleteComplaint,
+                            onDeleteReview = onAdminDeleteReview,
+                            onShowMessage = onShowMessage
+                        )
+
+                        AdminSection.BACKUP -> AdminBackupTab(
+                            scheduleConfig = backupSchedule,
+                            snapshots = backupSnapshots,
+                            isBusy = backupBusy,
+                            lastExportPayloadJson = lastBackupExportJson,
+                            onCreateBackup = onCreateBackup,
+                            onSaveSchedule = onSaveBackupSchedule,
+                            onVerifySnapshot = onVerifyBackupSnapshot,
+                            onRestoreBackupJson = onRestoreBackupJson,
+                            onDeleteSnapshot = onDeleteBackupSnapshot,
+                            onShowMessage = onShowMessage
+                        )
+
+                        AdminSection.REPORTS -> AdminReportsTab(
+                            adminDisplayName = adminDisplayName.ifBlank { adminEmail },
+                            users = usersList,
+                            advocates = advocatesList,
+                            enquiries = enquiriesList,
+                            payments = paymentsList,
+                            withdrawals = withdrawalsList,
+                            complaints = complaintsList,
+                            auditLogs = auditLogsList,
+                            onShowMessage = onShowMessage
+                        )
+
+                        AdminSection.USERS -> AdminUsersTab(
+                            usersState = usersState,
+                            onToggleUserStatus = onToggleUserStatus
+                        )
+
+                        AdminSection.VERIFICATIONS -> AdminVerificationsTab(
+                            advocatesState = advocatesState,
+                            onVerifyAdvocate = onVerifyAdvocate,
+                            onOpenOnboard = { showOnboardForm = true }
+                        )
+
+                        AdminSection.PAYMENTS -> AdminPaymentsTab(
+                            paymentsState = paymentsState,
+                            complianceConfig = complianceConfig,
+                            ledgerAuditResult = ledgerAuditResult,
+                            onRunLedgerAudit = onRunLedgerIntegrityAudit,
+                            onSaveGatewayConfig = onSaveCompliance,
+                            onResolvePayment = onResolvePayment,
+                            onShowMessage = onShowMessage
+                        )
+
+                        AdminSection.DISPUTES -> AdminDisputesTab(
+                            disputes = disputesList,
+                            payments = paymentsList,
+                            selectedDisputeEntries = selectedDisputeEntries,
+                            onSelectDispute = onSelectDispute,
+                            onIssueDetermination = onAdminIssueDisputeDetermination,
+                            onToggleChargebackHold = onAdminToggleDisputeChargebackHold,
+                            onNotify = onShowMessage
+                        )
+
+                        AdminSection.PAYOUTS -> AdminPayoutsTab(
+                            withdrawalsState = withdrawalsState,
+                            paymentsState = paymentsState,
+                            onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
+                            onAdminFastForwardClearing = onAdminFastForwardClearing
+                        )
+
+                        AdminSection.EMAIL -> AdminEmailTab(
+                            adminEmail = adminEmail,
+                            emailSettings = emailSettings,
+                            outbox = emailOutboxList,
+                            users = usersList,
+                            onSaveSettings = onSaveEmailSettings,
+                            onSendTestEmail = onSendTestEmail,
+                            onUpdateRecord = onUpdateEmailRecord,
+                            onDeleteRecord = onDeleteEmailRecord,
+                            onShowMessage = onShowMessage
+                        )
+
+                        AdminSection.COMPLAINTS -> AdminComplaintsTab(
+                            complaintsState = complaintsState,
+                            onUpdateComplaint = onUpdateComplaint
+                        )
+
+                        AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(
+                            auditLogsState = auditLogsState
+                        )
+
+                        AdminSection.DB_RESET -> AdminDatabaseResetTab(
+                            usersCount = if (adminDbUsersCount > 0) adminDbUsersCount else usersList.size,
+                            tableCounts = adminDbTableCounts,
+                            isLoadingCounts = adminDbCountsLoading,
+                            isTruncating = adminDbTruncating,
+                            autoBackupBeforeReset = backupSchedule.autoBackupBeforeReset,
+                            isBackupBusy = backupBusy,
+                            onTakePreResetBackup = {
+                                onCreateBackup(
+                                    BackupTableOption.entries.toSet(),
+                                    "Pre-Reset Safety Backup",
+                                    BackupType.PRE_RESET_SAFETY,
+                                    true,
+                                    null,
+                                    backupSchedule.retentionCount.toInt().coerceIn(1, 30),
+                                    null
+                                )
+                            },
+                            onRefreshCounts = onRefreshAdminTableCounts,
+                            onTruncateSelectedTables = onTruncateSelectedTables
+                        )
+
+                        AdminSection.COMPLIANCE -> AdminComplianceTab(
+                            complianceConfig = complianceConfig,
+                            onSaveCompliance = onSaveCompliance,
+                            onOpenLegalCenter = onOpenLegalCenter
+                        )
+                    }
+                }
             }
         }
     }
@@ -603,6 +626,7 @@ private fun AdminOverviewTab(
     onJumpTo: (AdminSection) -> Unit,
     onOpenOnboard: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val users = (usersState as? UiState.Success)?.data ?: emptyList()
     val advocates = (advocatesState as? UiState.Success)?.data ?: emptyList()
     val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
@@ -623,43 +647,38 @@ private fun AdminOverviewTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp)
+            .padding(horizontal = AppSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        contentPadding = PaddingValues(top = AppSpacing.sm, bottom = AppSpacing.xl)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NavyDark),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PremiumHeroCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Security, contentDescription = null, tint = GoldAccent)
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = semantic.goldBright)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Security, Governance & Operational Oversight",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = semantic.onHero,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
                         text = "Live Firestore monitoring for user accounts, Bar Council enrollment checks, payment disputes, complaints, and immutable activity audit logs.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = semantic.onHeroMuted
                     )
-                    Button(
+                    PremiumPrimaryButton(
+                        text = "Onboard Verified Advocate to Directory",
                         onClick = onOpenOnboard,
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
+                        icon = Icons.Filled.Add,
+                        containerColor = semantic.gold,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_onboard_advocate_quick_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Onboard Verified Advocate to Directory", fontWeight = FontWeight.Bold)
-                    }
+                    )
                 }
             }
         }
@@ -679,7 +698,7 @@ private fun AdminOverviewTab(
                     title = "Advocates",
                     value = "${advocates.size}",
                     subtitle = "$pendingVerifications pending check",
-                    accentColor = if (pendingVerifications > 0) WarningAmber else VerifiedGreen,
+                    accentColor = if (pendingVerifications > 0) semantic.warning else semantic.success,
                     onClick = { onJumpTo(AdminSection.VERIFICATIONS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -692,7 +711,7 @@ private fun AdminOverviewTab(
                     title = "Payment Issues",
                     value = "$paymentIssues",
                     subtitle = "${payments.size} total invoices",
-                    accentColor = if (paymentIssues > 0) ErrorCrimson else VerifiedGreen,
+                    accentColor = if (paymentIssues > 0) semantic.error else semantic.success,
                     onClick = { onJumpTo(AdminSection.PAYMENTS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -700,7 +719,7 @@ private fun AdminOverviewTab(
                     title = "Open Complaints",
                     value = "$openComplaints",
                     subtitle = "${complaints.size} total reports",
-                    accentColor = if (openComplaints > 0) ErrorCrimson else VerifiedGreen,
+                    accentColor = if (openComplaints > 0) semantic.error else semantic.success,
                     onClick = { onJumpTo(AdminSection.COMPLAINTS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -713,7 +732,7 @@ private fun AdminOverviewTab(
                     title = "Payout Queue",
                     value = "$pendingPayouts",
                     subtitle = "₹$pendingPayoutInr pending UTR",
-                    accentColor = if (pendingPayouts > 0) WarningAmber else VerifiedGreen,
+                    accentColor = if (pendingPayouts > 0) semantic.warning else semantic.success,
                     onClick = { onJumpTo(AdminSection.PAYOUTS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -734,7 +753,7 @@ private fun AdminOverviewTab(
                     title = "Audit Events",
                     value = "${logs.size}",
                     subtitle = "$highSeverityLogs alerts/warnings",
-                    accentColor = if (highSeverityLogs > 0) WarningAmber else MaterialTheme.colorScheme.primary,
+                    accentColor = if (highSeverityLogs > 0) semantic.warning else MaterialTheme.colorScheme.primary,
                     onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -742,7 +761,7 @@ private fun AdminOverviewTab(
                     title = "Escrow Disputes",
                     value = "$activeDisputes",
                     subtitle = "$stage4Disputes awaiting Stage 4",
-                    accentColor = if (stage4Disputes > 0) ErrorCrimson else VerifiedGreen,
+                    accentColor = if (stage4Disputes > 0) semantic.error else semantic.success,
                     onClick = { onJumpTo(AdminSection.DISPUTES) },
                     modifier = Modifier.weight(1f)
                 )
@@ -756,7 +775,7 @@ private fun AdminOverviewTab(
                     title = "Data CRUD",
                     value = "7 Tables",
                     subtitle = "Insert • Edit • Delete • Search",
-                    accentColor = NavyPrimary,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     onClick = { onJumpTo(AdminSection.DATA_MANAGER) },
                     modifier = Modifier.weight(1f)
                 )
@@ -764,7 +783,7 @@ private fun AdminOverviewTab(
                     title = "Pro Reports",
                     value = "7 PDFs",
                     subtitle = "Print & Export Executive Reports",
-                    accentColor = VerifiedGreen,
+                    accentColor = semantic.success,
                     onClick = { onJumpTo(AdminSection.REPORTS) },
                     modifier = Modifier.weight(1f)
                 )
@@ -776,23 +795,24 @@ private fun AdminOverviewTab(
                 title = "Dynamic Database Reset & Truncate",
                 value = "Safe Purge",
                 subtitle = "Select collections to clear • Users table always preserved intact",
-                accentColor = ErrorCrimson,
+                accentColor = semantic.error,
                 onClick = { onJumpTo(AdminSection.DB_RESET) },
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Recent Activity & Security Events", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { onJumpTo(AdminSection.AUDIT_LOGS) }) {
-                    Text("View All")
+            PremiumSectionHeader(
+                title = "Recent Activity & Security Events",
+                trailing = {
+                    TextButton(
+                        onClick = { onJumpTo(AdminSection.AUDIT_LOGS) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("View All", fontWeight = FontWeight.SemiBold)
+                    }
                 }
-            }
+            )
         }
 
         if (logs.isEmpty()) {
@@ -800,7 +820,8 @@ private fun AdminOverviewTab(
                 EmptyStateCard(
                     icon = Icons.Filled.History,
                     title = "No audit logs recorded yet",
-                    subtitle = "Security, verification, payment, and compliance actions automatically log here in real time."
+                    subtitle = "Security, verification, payment, and compliance actions automatically log here in real time.",
+                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
                 )
             }
         } else {
@@ -820,11 +841,14 @@ private fun AdminKpiCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    val semantic = MaterialTheme.appColors
+    Surface(
         onClick = onClick,
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        shape = AppDesignTokens.CardShape,
+        color = semantic.cardSurface,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        shadowElevation = if (semantic.isDark) 0.dp else 1.dp
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -839,13 +863,14 @@ private fun AdminUsersTab(
     usersState: UiState<List<UserProfile>>,
     onToggleUserStatus: (UserProfile) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var search by remember { mutableStateOf("") }
     var roleFilter by remember { mutableStateOf("ALL") }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = AppSpacing.md)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(
@@ -854,6 +879,8 @@ private fun AdminUsersTab(
             placeholder = { Text("Search user name, email, city...") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
+            shape = AppDesignTokens.InputShape,
+            colors = AppDesignTokens.outlinedTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )
         Row(
@@ -873,8 +900,12 @@ private fun AdminUsersTab(
         }
 
         when (usersState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Users unavailable", subtitle = usersState.message)
+            is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
+            is UiState.Error -> EmptyStateCard(
+                title = "Users unavailable",
+                subtitle = usersState.message,
+                illustrationRes = R.drawable.img_empty_chambers_1797421712140
+            )
             is UiState.Success -> {
                 val q = search.trim().lowercase()
                 val filtered = usersState.data.filter { user ->
@@ -890,7 +921,12 @@ private fun AdminUsersTab(
                     matchesRole && matchesSearch
                 }
                 if (filtered.isEmpty()) {
-                    EmptyStateCard(icon = Icons.Filled.People, title = "No matching users", subtitle = "Registered clients, advocates, and agents appear here in real time.")
+                    EmptyStateCard(
+                        icon = Icons.Filled.People,
+                        title = "No matching users",
+                        subtitle = "Registered clients, advocates, and agents appear here in real time.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                    )
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -898,12 +934,8 @@ private fun AdminUsersTab(
                     ) {
                         items(filtered, key = { it.id.ifBlank { it.userId } }) { user ->
                             val isSuspended = user.accountStatus == "SUSPENDED"
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PremiumSurfaceCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -913,17 +945,12 @@ private fun AdminUsersTab(
                                             Text(user.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                             Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        Surface(
-                                            color = if (isSuspended) ErrorCrimsonBg else VerifiedGreenBg,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = user.accountStatus,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSuspended) ErrorCrimson else VerifiedGreen,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        PremiumStatusPill(
+                                            label = user.accountStatus,
+                                            foreground = if (isSuspended) semantic.error else semantic.success,
+                                            background = if (isSuspended) semantic.errorBg else semantic.successBg
+                                        )
                                     }
                                     Text(
                                         text = "Role: ${user.role} • ${user.city ?: "India"}, ${user.state ?: ""} • Joined ${formatShortDate(user.createdAt)}",
@@ -939,11 +966,14 @@ private fun AdminUsersTab(
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         OutlinedButton(
                                             onClick = { onToggleUserStatus(user) },
+                                            shape = AppDesignTokens.InputShape,
                                             colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = if (isSuspended) VerifiedGreen else ErrorCrimson
-                                            )
+                                                contentColor = if (isSuspended) semantic.success else semantic.error
+                                            ),
+                                            border = BorderStroke(1.dp, (if (isSuspended) semantic.success else semantic.error).copy(alpha = 0.5f)),
+                                            modifier = Modifier.height(48.dp)
                                         ) {
-                                            Text(if (isSuspended) "Reactivate Account" else "Suspend Account")
+                                            Text(if (isSuspended) "Reactivate Account" else "Suspend Account", fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -968,19 +998,17 @@ private fun AdminVerificationsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = AppSpacing.md)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
-        Button(
+        PremiumPrimaryButton(
+            text = "Onboard Verified Advocate",
             onClick = onOpenOnboard,
+            icon = Icons.Filled.Add,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("admin_onboard_advocate_button")
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Onboard Verified Advocate")
-        }
+        )
 
         Row(
             modifier = Modifier
@@ -999,8 +1027,12 @@ private fun AdminVerificationsTab(
         }
 
         when (advocatesState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Advocate queue unavailable", subtitle = advocatesState.message)
+            is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
+            is UiState.Error -> EmptyStateCard(
+                title = "Advocate queue unavailable",
+                subtitle = advocatesState.message,
+                illustrationRes = R.drawable.img_empty_chambers_1797421712140
+            )
             is UiState.Success -> {
                 val filtered = advocatesState.data.filter {
                     statusFilter == "ALL" || it.verificationStatus == statusFilter
@@ -1011,7 +1043,8 @@ private fun AdminVerificationsTab(
                         title = "No advocates in this queue",
                         subtitle = "Use 'Onboard Verified Advocate' above or wait for advocate registrations.",
                         actionLabel = "Onboard Advocate",
-                        onAction = onOpenOnboard
+                        onAction = onOpenOnboard,
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
                     )
                 } else {
                     LazyColumn(
@@ -1019,18 +1052,15 @@ private fun AdminVerificationsTab(
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         items(filtered, key = { it.id }) { adv ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PremiumSurfaceCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(adv.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
                                         VerificationBadgeChip(adv.verificationStatus)
                                     }
                                     Text(
@@ -1055,15 +1085,17 @@ private fun AdminVerificationsTab(
                                     ) {
                                         Button(
                                             onClick = { onVerifyAdvocate(adv, VerificationStatus.VERIFIED, "State Bar enrollment details reviewed and approved by Super Admin.") },
-                                            modifier = Modifier.weight(1f)
+                                            shape = AppDesignTokens.InputShape,
+                                            modifier = Modifier.weight(1f).height(48.dp)
                                         ) {
                                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Verify")
+                                            Text("Verify", fontWeight = FontWeight.Bold)
                                         }
                                         OutlinedButton(
                                             onClick = { reviewTarget = adv },
-                                            modifier = Modifier.weight(1f)
+                                            shape = AppDesignTokens.InputShape,
+                                            modifier = Modifier.weight(1f).height(48.dp)
                                         ) {
                                             Text("Review / Reject")
                                         }
@@ -1082,7 +1114,8 @@ private fun AdminVerificationsTab(
         var remark by remember { mutableStateOf(adv.verificationNote ?: "") }
         AlertDialog(
             onDismissRequest = { reviewTarget = null },
-            title = { Text("Verification Review: ${adv.fullName}") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("Verification Review: ${adv.fullName}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enrollment: ${adv.enrollmentNumber} • ${adv.stateBarCouncil}", style = MaterialTheme.typography.bodySmall)
@@ -1100,19 +1133,28 @@ private fun AdminVerificationsTab(
                         onValueChange = { remark = it },
                         label = { Text("Admin Verification Remark") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
+                    shape = AppDesignTokens.InputShape,
                     onClick = {
                         onVerifyAdvocate(adv, selectedStatus, remark.trim().ifBlank { "Updated by Super Admin." })
                         reviewTarget = null
-                    }
-                ) { Text("Save Decision") }
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save Decision", fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { reviewTarget = null }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { reviewTarget = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
+            }
         )
     }
 }
@@ -1128,6 +1170,7 @@ private fun AdminPaymentsTab(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val semantic = MaterialTheme.appColors
     var filter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
     var resolveTarget by remember { mutableStateOf<PaymentRecord?>(null) }
@@ -1137,57 +1180,54 @@ private fun AdminPaymentsTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
+            .padding(horizontal = AppSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        contentPadding = PaddingValues(top = AppSpacing.sm, bottom = AppSpacing.xl)
     ) {
         // 1. Sovereign Navy Payment Gateway Readiness & Security Audit Console
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = NavyDark),
-                border = BorderStroke(1.5.dp, GoldAccent)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PremiumHeroCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = GoldBright, modifier = Modifier.size(22.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(22.dp))
                             Column {
-                                Text("Pro Payment Gateway & Security Desk", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                                Text("Plug-and-Play Architecture • Future Live Ready", style = MaterialTheme.typography.labelSmall, color = GoldBright)
+                                Text("Pro Payment Gateway & Security Desk", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = semantic.onHero)
+                                Text("Plug-and-Play Architecture • Future Live Ready", style = MaterialTheme.typography.labelSmall, color = semantic.goldBright)
                             }
                         }
-                        Surface(shape = RoundedCornerShape(999.dp), color = WarningAmber) {
-                            Text(
-                                text = "SANDBOX ONLY",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        Spacer(Modifier.width(8.dp))
+                        PremiumStatusPill(
+                            label = "SANDBOX ONLY",
+                            foreground = Color.White,
+                            background = semantic.warning
+                        )
                     }
 
-                    Surface(shape = RoundedCornerShape(10.dp), color = Color.White.copy(alpha = 0.08f)) {
+                    Surface(shape = AppDesignTokens.InputShape, color = semantic.onHero.copy(alpha = 0.08f)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Science, contentDescription = null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Science, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
                             Text(
                                 text = "Real payment testing is LOCKED (₹0 real charge). All checkout & refund flows route safely through Sandbox Adapter with Order IDs, Idempotency Keys & SHA-256 seals.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.9f)
+                                color = semantic.onHeroMuted
                             )
                         }
                     }
 
-                    Text("Future Gateway Integration Slot (Sandbox Emulated):", style = MaterialTheme.typography.labelSmall, color = GoldBright, fontWeight = FontWeight.Bold)
+                    Text("Future Gateway Integration Slot (Sandbox Emulated):", style = MaterialTheme.typography.labelSmall, color = semantic.goldBright, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1225,9 +1265,9 @@ private fun AdminPaymentsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Mandatory Payment PIN / Biometric Gate", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Require PBKDF2 PIN before every escrow lock, release & refund", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Mandatory Payment PIN / Biometric Gate", style = MaterialTheme.typography.labelMedium, color = semantic.onHero, fontWeight = FontWeight.SemiBold)
+                            Text("Require PBKDF2 PIN before every escrow lock, release & refund", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
                         }
                         Switch(
                             checked = complianceConfig.requirePaymentPinForAll,
@@ -1239,8 +1279,12 @@ private fun AdminPaymentsTab(
 
                     Button(
                         onClick = onRunLedgerAudit,
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
-                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("admin_run_ledger_audit_btn")
+                        shape = AppDesignTokens.InputShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = semantic.gold, contentColor = MaterialTheme.colorScheme.onSecondary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_run_ledger_audit_btn")
                     ) {
                         Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1250,27 +1294,28 @@ private fun AdminPaymentsTab(
                     ledgerAuditResult?.let { audit ->
                         val allClean = audit.tamperedPayments == 0 && audit.flaggedIds.isEmpty()
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (allClean) EscrowEmeraldBg else ErrorCrimsonBg
+                            shape = AppDesignTokens.InputShape,
+                            color = if (allClean) semantic.escrowBg else semantic.errorBg,
+                            border = BorderStroke(0.8.dp, (if (allClean) semantic.escrow else semantic.error).copy(alpha = 0.35f))
                         ) {
                             Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = if (allClean) "LEDGER AUDIT PASSED — ZERO TAMPERING DETECTED" else "ATTENTION: ${audit.flaggedIds.size} RECORD(S) FLAGGED",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (allClean) EscrowEmerald else ErrorCrimson
+                                    color = if (allClean) semantic.escrow else semantic.error
                                 )
                                 Text(
                                     text = "Payments: ${audit.verifiedPayments}/${audit.totalPaymentsChecked} SHA-256 verified (${audit.unsealedOrLegacyPayments} legacy) • Withdrawals: ${audit.verifiedWithdrawals}/${audit.totalWithdrawalsChecked} verified",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = NavyDark
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 if (audit.flaggedIds.isNotEmpty()) {
                                     Text(
                                         text = "Flagged: ${audit.flaggedIds.take(4).joinToString(", ")}",
                                         fontFamily = MonoFontFamily,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = ErrorCrimson
+                                        color = semantic.error
                                     )
                                 }
                             }
@@ -1288,7 +1333,8 @@ private fun AdminPaymentsTab(
                 placeholder = { Text("Search invoice #, order ID, client, advocate...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = AppDesignTokens.InputShape,
+                colors = AppDesignTokens.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth().testTag("admin_payments_search_input")
             )
         }
@@ -1318,10 +1364,14 @@ private fun AdminPaymentsTab(
 
         when (paymentsState) {
             is UiState.Loading -> item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                PremiumShimmerLoadingList(itemCount = 3)
             }
             is UiState.Error -> item {
-                EmptyStateCard(title = "Payments unavailable", subtitle = paymentsState.message)
+                EmptyStateCard(
+                    title = "Payments unavailable",
+                    subtitle = paymentsState.message,
+                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                )
             }
             is UiState.Success -> {
                 val q = searchQuery.trim().lowercase()
@@ -1348,7 +1398,8 @@ private fun AdminPaymentsTab(
                         EmptyStateCard(
                             icon = Icons.Filled.Payments,
                             title = "No payment records in this view",
-                            subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration."
+                            subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration.",
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140
                         )
                     }
                 } else {
@@ -1356,42 +1407,35 @@ private fun AdminPaymentsTab(
                         val st = PaymentStatus.fromWire(pay.status)
                         val isIssue = st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
                         val sealValid = remember(pay) { pay.verifyLedgerIntegrity() }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isIssue) ErrorCrimson.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                            )
+                        PremiumSurfaceCard(
+                            accentBorder = if (isIssue) semantic.error.copy(alpha = 0.6f) else semantic.cardBorder
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Surface(
-                                            color = if (isIssue) ErrorCrimsonBg else VerifiedGreenBg,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = st.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isIssue) ErrorCrimson else VerifiedGreen,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                        PremiumStatusPill(
+                                            label = st.label,
+                                            foreground = if (isIssue) semantic.error else semantic.success,
+                                            background = if (isIssue) semantic.errorBg else semantic.successBg
+                                        )
                                         IconButton(
                                             onClick = {
                                                 ProDocumentPrintEngine.printPaymentReceipt(context, pay) { err ->
                                                     onShowMessage(err)
                                                 }
-                                            },
-                                            modifier = Modifier.size(32.dp)
+                                            }
                                         ) {
-                                            Icon(Icons.Filled.Print, contentDescription = "Print Receipt", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                Icons.Filled.Print,
+                                                contentDescription = "Print Receipt",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1402,7 +1446,7 @@ private fun AdminPaymentsTab(
                                         text = "Gateway: ${pay.gatewayProvider ?: "SANDBOX"} • Order: ${pay.gatewayOrderId}",
                                         fontFamily = MonoFontFamily,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = IntegrityTeal
+                                        color = semantic.teal
                                     )
                                 }
                                 if (pay.effectiveRefundedInr > 0L) {
@@ -1418,27 +1462,33 @@ private fun AdminPaymentsTab(
                                 Text(
                                     text = if (sealValid) "SHA-256 Ledger Verified" else "Pre-V2 / Unsealed Record",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (sealValid) VerifiedGreen else WarningAmber
+                                    color = if (sealValid) semantic.success else semantic.warning
                                 )
                                 if (!pay.issueNote.isNullOrBlank()) {
-                                    Surface(color = ErrorCrimsonBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        color = semantic.errorBg,
+                                        shape = AppDesignTokens.InputShape,
+                                        border = BorderStroke(0.8.dp, semantic.error.copy(alpha = 0.28f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Text(
                                             text = "Reported Issue: ${pay.issueNote}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = ErrorCrimson,
+                                            color = semantic.error,
                                             modifier = Modifier.padding(8.dp)
                                         )
                                     }
                                 }
                                 if (!pay.adminResolutionNote.isNullOrBlank()) {
-                                    Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                    Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
                                 }
                                 Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(
                                     onClick = { resolveTarget = pay },
-                                    modifier = Modifier.fillMaxWidth()
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
                                 ) {
-                                    Text("Arbitrate Escrow / Update Status")
+                                    Text("Arbitrate Escrow / Update Status", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1454,7 +1504,8 @@ private fun AdminPaymentsTab(
         var note by remember { mutableStateOf(pay.adminResolutionNote ?: "") }
         AlertDialog(
             onDismissRequest = { resolveTarget = null },
-            title = { Text("Arbitrate Escrow (${pay.invoiceNumber})") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("Arbitrate Escrow (${pay.invoiceNumber})", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1484,6 +1535,8 @@ private fun AdminPaymentsTab(
                             onValueChange = { partialRefundText = it.filter { ch -> ch.isDigit() }.take(8) },
                             label = { Text("Client Refund Share (₹1..₹${pay.effectiveTotalInr})") },
                             singleLine = true,
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1492,20 +1545,29 @@ private fun AdminPaymentsTab(
                         onValueChange = { note = it },
                         label = { Text("Binding Arbitration Order *") },
                         minLines = 3,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
+                    shape = AppDesignTokens.InputShape,
                     onClick = {
                         val splitAmt = if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) partialRefundText.toLongOrNull() else null
                         onResolvePayment(pay, nextStatus, note.trim().ifBlank { "Reviewed and arbitrated by Super Admin." }, splitAmt)
                         resolveTarget = null
-                    }
-                ) { Text("Seal Arbitration") }
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Seal Arbitration", fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { resolveTarget = null }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { resolveTarget = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
+            }
         )
     }
 }
@@ -1515,6 +1577,7 @@ private fun AdminComplaintsTab(
     complaintsState: UiState<List<ComplaintRecord>>,
     onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var filter by remember { mutableStateOf("ALL") }
     var trackFilter by remember { mutableStateOf("ALL") }
     var activeComplaint by remember { mutableStateOf<ComplaintRecord?>(null) }
@@ -1522,7 +1585,7 @@ private fun AdminComplaintsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = AppSpacing.md)
     ) {
         Row(
             modifier = Modifier
@@ -1553,8 +1616,12 @@ private fun AdminComplaintsTab(
         }
 
         when (complaintsState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Grievances unavailable", subtitle = complaintsState.message)
+            is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
+            is UiState.Error -> EmptyStateCard(
+                title = "Grievances unavailable",
+                subtitle = complaintsState.message,
+                illustrationRes = R.drawable.img_empty_chambers_1797421712140
+            )
             is UiState.Success -> {
                 val filtered = complaintsState.data.filter { item ->
                     val matchesStatus = filter == "ALL" || item.status == filter
@@ -1565,7 +1632,8 @@ private fun AdminComplaintsTab(
                     EmptyStateCard(
                         icon = Icons.Filled.Report,
                         title = "No grievances in this queue",
-                        subtitle = "Client, Advocate, and DPDP Privacy/Security tickets appear here with IT Rules 24h/7d & E-Commerce 48h/30d SLAs."
+                        subtitle = "Client, Advocate, and DPDP Privacy/Security tickets appear here with IT Rules 24h/7d & E-Commerce 48h/30d SLAs.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
                     )
                 } else {
                     LazyColumn(
@@ -1575,28 +1643,24 @@ private fun AdminComplaintsTab(
                         items(filtered, key = { it.id }) { item ->
                             val st = ComplaintStatus.fromWire(item.status)
                             val track = GrievanceTrack.fromWire(item.grievanceTrack)
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            val (fg, bg) = when (st) {
+                                ComplaintStatus.OPEN -> semantic.error to semantic.errorBg
+                                ComplaintStatus.RESOLVED -> semantic.success to semantic.successBg
+                                else -> semantic.info to semantic.infoBg
+                            }
+                            PremiumSurfaceCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("Ticket #${item.id}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                             Text("${track.label} • ${item.category.replace("_", " ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         }
-                                        Surface(
-                                            color = if (st == ComplaintStatus.OPEN) ErrorCrimsonBg else MaterialTheme.colorScheme.primaryContainer,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                st.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (st == ComplaintStatus.OPEN) ErrorCrimson else MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        PremiumStatusPill(
+                                            label = st.label,
+                                            foreground = fg,
+                                            background = bg
+                                        )
                                     }
                                     Text("Reporter: ${item.reporterName} • Subject: ${item.targetName}", style = MaterialTheme.typography.bodySmall)
                                     Text(item.description, style = MaterialTheme.typography.bodyMedium)
@@ -1606,10 +1670,10 @@ private fun AdminComplaintsTab(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (!item.actionTaken.isNullOrBlank()) {
-                                        Text("Action Taken: ${item.actionTaken}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                        Text("Action Taken: ${item.actionTaken}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
                                     }
                                     if (!item.adminNote.isNullOrBlank()) {
-                                        Text("Officer Note: ${item.adminNote}", style = MaterialTheme.typography.labelSmall, color = VerifiedGreen)
+                                        Text("Officer Note: ${item.adminNote}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
                                     }
                                     Text(
                                         text = "Submitted: ${formatTimestamp(item.createdAt)}" +
@@ -1617,7 +1681,11 @@ private fun AdminComplaintsTab(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    OutlinedButton(onClick = { activeComplaint = item }, modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { activeComplaint = item },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
                                         Text("Acknowledge / Record Grievance Action")
                                     }
                                 }
@@ -1636,7 +1704,8 @@ private fun AdminComplaintsTab(
         var note by remember { mutableStateOf(item.adminNote ?: "") }
         AlertDialog(
             onDismissRequest = { activeComplaint = null },
-            title = { Text("Grievance Officer Action (#${item.id})") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("Grievance Officer Action (#${item.id})", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1649,6 +1718,8 @@ private fun AdminComplaintsTab(
                         onValueChange = { officer = it },
                         label = { Text("Assigned Grievance Officer") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1656,6 +1727,8 @@ private fun AdminComplaintsTab(
                         onValueChange = { actionTaken = it },
                         label = { Text("Statutory Action Taken") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1663,12 +1736,15 @@ private fun AdminComplaintsTab(
                         onValueChange = { note = it },
                         label = { Text("Resolution / Moderation Note") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
+                    shape = AppDesignTokens.InputShape,
                     onClick = {
                         onUpdateComplaint(
                             item.id,
@@ -1678,10 +1754,16 @@ private fun AdminComplaintsTab(
                             officer.trim().ifBlank { GRIEVANCE_OFFICER_NAME }
                         )
                         activeComplaint = null
-                    }
-                ) { Text("Save & Audit") }
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save & Audit", fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { activeComplaint = null }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { activeComplaint = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
+            }
         )
     }
 }
@@ -1697,7 +1779,7 @@ private fun AdminAuditLogsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = AppSpacing.md)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(
@@ -1706,6 +1788,8 @@ private fun AdminAuditLogsTab(
             placeholder = { Text("Filter by actor email, action, or details...") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
+            shape = AppDesignTokens.InputShape,
+            colors = AppDesignTokens.outlinedTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )
         Row(
@@ -1732,8 +1816,12 @@ private fun AdminAuditLogsTab(
         }
 
         when (auditLogsState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> EmptyStateCard(title = "Audit logs unavailable", subtitle = auditLogsState.message)
+            is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
+            is UiState.Error -> EmptyStateCard(
+                title = "Audit logs unavailable",
+                subtitle = auditLogsState.message,
+                illustrationRes = R.drawable.img_empty_chambers_1797421712140
+            )
             is UiState.Success -> {
                 val q = search.trim().lowercase()
                 val filtered = auditLogsState.data.filter { log ->
@@ -1749,7 +1837,8 @@ private fun AdminAuditLogsTab(
                     EmptyStateCard(
                         icon = Icons.Filled.History,
                         title = "No matching audit logs",
-                        subtitle = "All security, user, verification, enquiry, and payment operations are recorded immutably."
+                        subtitle = "All security, user, verification, enquiry, and payment operations are recorded immutably.",
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
                     )
                 } else {
                     LazyColumn(
@@ -1768,17 +1857,14 @@ private fun AdminAuditLogsTab(
 
 @Composable
 private fun AuditLogCard(log: AuditLog) {
+    val semantic = MaterialTheme.appColors
     val (bg, fg) = when (log.severity) {
-        "HIGH" -> ErrorCrimsonBg to ErrorCrimson
-        "WARNING" -> WarningAmberBg to WarningAmber
-        else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        "HIGH" -> semantic.errorBg to semantic.error
+        "WARNING" -> semantic.warningBg to semantic.warning
+        else -> semantic.infoBg to semantic.info
     }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    PremiumSurfaceCard(contentPadding = PaddingValues(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1802,14 +1888,12 @@ private fun AuditLogCard(log: AuditLog) {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(color = bg, shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        text = "${log.category} • ${log.severity}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = fg,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
+                PremiumStatusPill(
+                    label = "${log.category} • ${log.severity}",
+                    foreground = fg,
+                    background = bg
+                )
             }
             Text(log.details, style = MaterialTheme.typography.bodySmall)
             Text(
@@ -1827,6 +1911,7 @@ private fun AdminComplianceTab(
     onSaveCompliance: (PlatformComplianceConfig) -> Unit,
     onOpenLegalCenter: () -> Unit = {}
 ) {
+    val semantic = MaterialTheme.appColors
     var proposals by remember(complianceConfig) { mutableStateOf(complianceConfig.marketplaceProposalsEnabled) }
     var payments by remember(complianceConfig) { mutableStateOf(complianceConfig.paymentsModuleEnabled) }
     var paidRanking by remember(complianceConfig) { mutableStateOf(complianceConfig.paidRankingEnabled) }
@@ -1842,37 +1927,34 @@ private fun AdminComplianceTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(AppSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
     ) {
         BciComplianceBanner(
             notice = "India Compliance Controls: BCI Rule 36, DPDP Act 2023 (phased through 13 May 2027), RBI PA Directions, and CERT-In 6-hour incident readiness. Keep paid promotion, solicitation, public ratings, and commissions OFF unless cleared by written legal opinion."
         )
 
         // Pre-Launch India Compliance Readiness Summary Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PremiumHeroCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "India Pre-Launch Audit: $implementedCount / $totalAuditCount In-App Controls Active",
                     style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
+                    color = semantic.onHero,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "CERT-In Readiness: $CERT_IN_REPORTING_WINDOW. Private client–advocate chats & case documents are blocked from default Admin reads in Firestore Rules (BSA s.132).",
                     style = MaterialTheme.typography.bodySmall,
-                    color = GoldAccent
+                    color = semantic.goldBright
                 )
                 OutlinedButton(
                     onClick = onOpenLegalCenter,
-                    border = BorderStroke(1.dp, GoldAccent),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.gold),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("View & Export All 12 Legal Policies", color = GoldAccent)
+                    Text("View & Export All 12 Legal Policies", color = semantic.goldBright, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1889,7 +1971,7 @@ private fun AdminComplianceTab(
             checked = payments,
             onCheckedChange = { payments = it }
         )
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ComplianceSwitchRow(
             title = "Paid Advocate Ranking / Sponsored Listings",
             subtitle = "PROHIBITED under BCI Rule 36 — keep OFF.",
@@ -1920,6 +2002,8 @@ private fun AdminComplianceTab(
             onValueChange = { notice = it },
             label = { Text("Platform Compliance Banner Text") },
             minLines = 3,
+            shape = AppDesignTokens.InputShape,
+            colors = AppDesignTokens.outlinedTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -1937,47 +2021,34 @@ private fun AdminComplianceTab(
                     )
                 )
             },
+            shape = AppDesignTokens.InputShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(AppDesignTokens.ButtonHeight)
                 .testTag("save_compliance_config_button")
         ) {
-            Text("Save & Audit Compliance Settings")
+            Text("Save & Audit Compliance Settings", fontWeight = FontWeight.Bold)
         }
 
-        HorizontalDivider()
-        Text(
-            text = "6-Phase Launch Blocker & Audit Checklist",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        PremiumSectionHeader(title = "6-Phase Launch Blocker & Audit Checklist")
         IndiaLegalDocuments.masterComplianceAudit.forEach { item ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                    1.dp,
-                    if (item.implementedInApp) VerifiedGreen.copy(alpha = 0.45f) else WarningAmber.copy(alpha = 0.55f)
-                )
+            PremiumSurfaceCard(
+                accentBorder = if (item.implementedInApp) semantic.success.copy(alpha = 0.45f) else semantic.warning.copy(alpha = 0.55f),
+                contentPadding = PaddingValues(12.dp)
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(item.phase, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        Surface(
-                            color = if (item.implementedInApp) VerifiedGreenBg else WarningAmberBg,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = if (item.implementedInApp) "${item.priority} • IN-APP READY" else "${item.priority} • EXTERNAL ACTION",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (item.implementedInApp) VerifiedGreen else WarningAmber,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
+                        PremiumStatusPill(
+                            label = if (item.implementedInApp) "${item.priority} • IN-APP READY" else "${item.priority} • EXTERNAL ACTION",
+                            foreground = if (item.implementedInApp) semantic.success else semantic.warning,
+                            background = if (item.implementedInApp) semantic.successBg else semantic.warningBg
+                        )
                     }
                     Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(item.guidance, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1995,20 +2066,14 @@ private fun ComplianceSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-    ) {
+    PremiumSurfaceCard {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)

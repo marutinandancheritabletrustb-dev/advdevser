@@ -88,6 +88,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import com.example.R
 import com.example.core.DisputeEngine
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
@@ -98,23 +101,15 @@ import com.example.data.DisputeStage
 import com.example.data.EscrowDispute
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -214,43 +209,22 @@ fun DisputeCenterScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (activeDispute != null) activeDispute.caseNumber else "Escrow Dispute Center",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (activeDispute != null) {
-                                DisputeStage.fromWire(activeDispute.stage).label
-                            } else {
-                                "4-Stage Privilege-Safe Resolution • ₹0 Fee"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.82f)
-                        )
-                    }
+            PremiumSubScreenTopBar(
+                title = if (activeDispute != null) activeDispute.caseNumber else "Escrow Dispute Center",
+                subtitle = if (activeDispute != null) {
+                    DisputeStage.fromWire(activeDispute.stage).label
+                } else {
+                    "4-Stage Privilege-Safe Resolution • ₹0 Fee"
                 },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (activeDispute != null) activeDisputeId = null else onBack()
-                        },
-                        modifier = Modifier.testTag("dispute_center_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
+                onBack = {
+                    if (activeDispute != null) activeDisputeId = null else onBack()
                 },
+                backTestTag = "dispute_center_back_button",
                 actions = {
                     if (activeDispute != null) {
                         IconButton(
@@ -267,68 +241,58 @@ fun DisputeCenterScreen(
                             Icon(
                                 imageVector = Icons.Filled.Print,
                                 contentDescription = "Print Official Dispute Order PDF",
-                                tint = GoldAccent
+                                tint = semantic.goldBright
                             )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = NavyPrimary,
-                    titleContentColor = Color.White
-                )
+                }
             )
         }
     ) { padding ->
-        if (activeDispute != null) {
-            DisputeCaseRoomContent(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                currentUserId = currentUserId,
-                dispute = activeDispute,
-                linkedPayment = activePaymentById[activeDispute.paymentId],
-                entries = selectedDisputeEntries,
-                onSubmitCounterOffer = onSubmitCounterOffer,
-                onSubmitEvidence = onSubmitEvidence,
-                onRequestAdjournment = onRequestAdjournment,
-                onEscalateStage = onEscalateStage,
-                onAcceptOffer = onAcceptOffer,
-                onWithdrawDispute = onWithdrawDispute,
-                onOpenGrievanceCenter = onOpenGrievanceCenter,
-                onPrintOrder = {
-                    ProDocumentPrintEngine.printDisputeResolutionOrder(
-                        context = context,
-                        dispute = activeDispute,
-                        entries = selectedDisputeEntries,
-                        onError = onNotify
-                    )
-                }
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Hero Compliance Banner
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(NavyDark, NavyPrimary, Color(0xFF1A3A6B))
-                                    )
-                                )
-                                .padding(18.dp)
-                        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if (activeDispute != null) {
+                DisputeCaseRoomContent(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = AppDesignTokens.MaxContentWidth),
+                    currentUserId = currentUserId,
+                    dispute = activeDispute,
+                    linkedPayment = activePaymentById[activeDispute.paymentId],
+                    entries = selectedDisputeEntries,
+                    onSubmitCounterOffer = onSubmitCounterOffer,
+                    onSubmitEvidence = onSubmitEvidence,
+                    onRequestAdjournment = onRequestAdjournment,
+                    onEscalateStage = onEscalateStage,
+                    onAcceptOffer = onAcceptOffer,
+                    onWithdrawDispute = onWithdrawDispute,
+                    onOpenGrievanceCenter = onOpenGrievanceCenter,
+                    onPrintOrder = {
+                        ProDocumentPrintEngine.printDisputeResolutionOrder(
+                            context = context,
+                            dispute = activeDispute,
+                            entries = selectedDisputeEntries,
+                            onError = onNotify
+                        )
+                    }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = AppDesignTokens.MaxContentWidth),
+                    contentPadding = PaddingValues(AppSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+                ) {
+                    // Hero Compliance Banner
+                    item {
+                        PremiumHeroCard(contentPadding = PaddingValues(AppSpacing.md)) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -336,14 +300,15 @@ fun DisputeCenterScreen(
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = GoldAccent.copy(alpha = 0.2f),
+                                        color = semantic.gold.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.55f)),
                                         modifier = Modifier.size(44.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 Icons.Filled.Gavel,
                                                 contentDescription = null,
-                                                tint = GoldAccent,
+                                                tint = semantic.goldBright,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
@@ -353,12 +318,12 @@ fun DisputeCenterScreen(
                                             "India Legal 4-Stage Escrow Dispute Center",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = semantic.onHero
                                         )
                                         Text(
                                             "Structured negotiation, redacted evidence vault & neutral escrow release",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.8f)
+                                            color = semantic.onHeroMuted
                                         )
                                     }
                                 }
@@ -392,77 +357,75 @@ fun DisputeCenterScreen(
                             }
                         }
                     }
-                }
 
-                // Eligible Funded Payments Quick-File Card
-                if (eligiblePaymentsForNewDispute.isNotEmpty()) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = GoldContainer.copy(alpha = 0.55f)),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    // Eligible Funded Payments Quick-File Card
+                    if (eligiblePaymentsForNewDispute.isNotEmpty()) {
+                        item {
+                            PremiumSurfaceCard(
+                                elevated = true,
+                                accentBorder = semantic.goldBorder,
+                                contentPadding = PaddingValues(14.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, tint = OnGoldContainer)
-                                    Text(
-                                        "Open New Escrow Dispute (${eligiblePaymentsForNewDispute.size} Eligible)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = OnGoldContainer
-                                    )
-                                }
-                                Text(
-                                    "Select a funded escrow payment below to open a structured Stage 1 dispute with exact rupee split proposals (₹0 platform fee).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OnGoldContainer.copy(alpha = 0.85f)
-                                )
-                                eligiblePaymentsForNewDispute.take(15).forEach { pay ->
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { paymentForNewDispute = pay }
-                                            .testTag("open_dispute_for_${pay.id}")
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = semantic.gold)
+                                        Text(
+                                            "Open New Escrow Dispute (${eligiblePaymentsForNewDispute.size} Eligible)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        "Select a funded escrow payment below to open a structured Stage 1 dispute with exact rupee split proposals (₹0 platform fee).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    eligiblePaymentsForNewDispute.take(15).forEach { pay ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = semantic.cardSurface,
+                                            border = BorderStroke(1.dp, semantic.cardBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { paymentForNewDispute = pay }
+                                                .testTag("open_dispute_for_${pay.id}")
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    pay.milestoneTitle?.takeIf { it.isNotBlank() } ?: pay.description.ifBlank { "Legal Milestone Escrow" },
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    "${pay.invoiceNumber} • ₹${pay.effectiveTotalInr} • ${PaymentStatus.fromWire(pay.status).label}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = NavyPrimary
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Text(
-                                                    "File",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color.White,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        pay.milestoneTitle?.takeIf { it.isNotBlank() } ?: pay.description.ifBlank { "Legal Milestone Escrow" },
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        "${pay.invoiceNumber} • ₹${pay.effectiveTotalInr} • ${PaymentStatus.fromWire(pay.status).label}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = semantic.heroMid
+                                                ) {
+                                                    Text(
+                                                        "File",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = semantic.onHero,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -470,107 +433,78 @@ fun DisputeCenterScreen(
                             }
                         }
                     }
-                }
 
-                // Filter Chips
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val chips = listOf(
-                            "ALL" to "All (${disputes.size})",
-                            "ACTIVE" to "Active (${disputes.count { !DisputeStage.fromWire(it.stage).isClosed }})",
-                            "STAGE4" to "Stage 4 (${disputes.count { DisputeStage.fromWire(it.stage) == DisputeStage.STAGE_4_ESCROW_REVIEW }})",
-                            "RESOLVED" to "Resolved (${disputes.count { DisputeStage.fromWire(it.stage).isClosed }})"
-                        )
-                        items(chips) { (key, label) ->
-                            FilterChip(
-                                selected = stageFilter == key,
-                                onClick = { stageFilter = key },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("dispute_filter_$key")
-                            )
-                        }
-                    }
-                }
-
-                if (filteredDisputes.isEmpty()) {
+                    // Filter Chips
                     item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = VerifiedGreen,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    "No Escrow Disputes in This View",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "All funded escrow payments are eligible for 4-stage resolution with zero arbitration fees and full BSA s.132 privilege protection.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val chips = listOf(
+                                "ALL" to "All (${disputes.size})",
+                                "ACTIVE" to "Active (${disputes.count { !DisputeStage.fromWire(it.stage).isClosed }})",
+                                "STAGE4" to "Stage 4 (${disputes.count { DisputeStage.fromWire(it.stage) == DisputeStage.STAGE_4_ESCROW_REVIEW }})",
+                                "RESOLVED" to "Resolved (${disputes.count { DisputeStage.fromWire(it.stage).isClosed }})"
+                            )
+                            items(chips) { (key, label) ->
+                                FilterChip(
+                                    selected = stageFilter == key,
+                                    onClick = { stageFilter = key },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("dispute_filter_$key")
                                 )
                             }
                         }
                     }
-                } else {
-                    items(filteredDisputes, key = { it.id }) { dispute ->
-                        DisputeSummaryCard(
-                            dispute = dispute,
-                            currentUserId = currentUserId,
-                            onClick = { activeDisputeId = dispute.id }
-                        )
-                    }
-                }
 
-                // 3-Track Statutory Routing Card
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = InfoBlueBg.copy(alpha = 0.65f)),
-                        border = BorderStroke(1.dp, InfoBlue.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = InfoBlue)
-                                Text(
-                                    "3-Track Indian Legal Routing",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = InfoBlue
-                                )
-                            }
-                            Text(
-                                "• Track 1 (Here): Milestone / Escrow fee release & partial refunds (₹0 fee).\n" +
-                                    "• Track 2 (State Bar Council): Professional misconduct complaints belong solely before the State Bar Council under Advocates Act 1961 s.35.\n" +
-                                    "• Track 3 (Grievance Officer): Privacy (DPDP 2023), BCI solicitation, or platform issues go to our Grievance Center.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                    if (filteredDisputes.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Filled.VerifiedUser,
+                                title = "No Escrow Disputes in This View",
+                                subtitle = "All funded escrow payments are eligible for 4-stage resolution with zero arbitration fees and full BSA s.132 privilege protection.",
+                                illustrationRes = R.drawable.img_empty_chambers_1797421712140
                             )
-                            TextButton(
-                                onClick = onOpenGrievanceCenter,
-                                modifier = Modifier.testTag("dispute_route_grievance_button")
-                            ) {
-                                Text("Open Statutory Grievance Center ->", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        items(filteredDisputes, key = { it.id }) { dispute ->
+                            DisputeSummaryCard(
+                                dispute = dispute,
+                                currentUserId = currentUserId,
+                                onClick = { activeDisputeId = dispute.id }
+                            )
+                        }
+                    }
+
+                    // 3-Track Statutory Routing Card
+                    item {
+                        PremiumSurfaceCard(
+                            accentBorder = semantic.info.copy(alpha = 0.35f),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = semantic.info)
+                                    Text(
+                                        "3-Track Indian Legal Routing",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.info
+                                    )
+                                }
+                                Text(
+                                    "• Track 1 (Here): Milestone / Escrow fee release & partial refunds (₹0 fee).\n" +
+                                        "• Track 2 (State Bar Council): Professional misconduct complaints belong solely before the State Bar Council under Advocates Act 1961 s.35.\n" +
+                                        "• Track 3 (Grievance Officer): Privacy (DPDP 2023), BCI solicitation, or platform issues go to our Grievance Center.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                TextButton(
+                                    onClick = onOpenGrievanceCenter,
+                                    modifier = Modifier.testTag("dispute_route_grievance_button")
+                                ) {
+                                    Text("Open Statutory Grievance Center ->", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -597,16 +531,17 @@ fun DisputeCenterScreen(
 
 @Composable
 private fun DisputeCompliancePill(text: String, modifier: Modifier = Modifier) {
+    val semantic = MaterialTheme.appColors
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color.White.copy(alpha = 0.13f),
-        border = BorderStroke(0.5.dp, GoldAccent.copy(alpha = 0.45f)),
+        color = semantic.onHero.copy(alpha = 0.13f),
+        border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.48f)),
         modifier = modifier
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+            color = semantic.onHero,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -621,6 +556,7 @@ private fun DisputeSummaryCard(
     currentUserId: String,
     onClick: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val stage = DisputeStage.fromWire(dispute.stage)
     val reason = DisputeReasonCategory.fromWire(dispute.reasonCategory)
     val deadline = DisputeEngine.activeDeadlineMillis(dispute)
@@ -628,22 +564,19 @@ private fun DisputeSummaryCard(
         stage != DisputeStage.STAGE_4_ESCROW_REVIEW &&
         dispute.lastOfferByUid != currentUserId
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (dispute.chargebackHold) 1.5.dp else 1.dp,
-            color = if (dispute.chargebackHold) ErrorCrimson else MaterialTheme.colorScheme.outlineVariant
-        ),
+    PremiumSurfaceCard(
+        elevated = isYourTurn,
+        accentBorder = when {
+            dispute.chargebackHold -> semantic.error
+            isYourTurn -> semantic.gold
+            else -> semantic.cardBorder
+        },
+        contentPadding = PaddingValues(14.dp),
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("dispute_card_${dispute.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -654,7 +587,7 @@ private fun DisputeSummaryCard(
                     style = MaterialTheme.typography.labelLarge,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = MaterialTheme.colorScheme.primary
                 )
                 StageBadgeChip(stage = stage)
             }
@@ -698,7 +631,7 @@ private fun DisputeSummaryCard(
                             "Client ₹$refundShown • Adv ₹$releaseShown",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = EscrowEmerald
+                            color = semantic.escrow
                         )
                     }
                 }
@@ -714,20 +647,20 @@ private fun DisputeSummaryCard(
                         "CHARGEBACK HOLD",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = ErrorCrimson
+                        color = semantic.error
                     )
                 } else if (isYourTurn) {
                     Text(
                         "Action Needed: Accept or Counter",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = WarningAmber
+                        color = semantic.warning
                     )
                 } else if (deadline > 0L) {
                     Text(
                         DisputeEngine.formatCountdownLabel(deadline),
                         style = MaterialTheme.typography.labelSmall,
-                        color = IntegrityTeal,
+                        color = semantic.teal,
                         fontWeight = FontWeight.SemiBold
                     )
                 } else {
@@ -741,7 +674,7 @@ private fun DisputeSummaryCard(
                     "Open Case Room ->",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -750,26 +683,20 @@ private fun DisputeSummaryCard(
 
 @Composable
 fun StageBadgeChip(stage: DisputeStage) {
+    val semantic = MaterialTheme.appColors
     val (bg, fg) = when (stage) {
-        DisputeStage.STAGE_1_FILED -> InfoBlueBg to InfoBlue
-        DisputeStage.STAGE_2_NEGOTIATION -> WarningAmberBg to WarningAmber
-        DisputeStage.STAGE_3_FINAL_EVIDENCE -> GoldContainer to OnGoldContainer
-        DisputeStage.STAGE_4_ESCROW_REVIEW -> ErrorCrimsonBg to ErrorCrimson
-        DisputeStage.RESOLVED_MUTUAL, DisputeStage.RESOLVED_ESCROW_ORDER -> VerifiedGreenBg to VerifiedGreen
-        DisputeStage.WITHDRAWN -> Color(0xFFEAECEF) to Color(0xFF4A5568)
+        DisputeStage.STAGE_1_FILED -> semantic.infoBg to semantic.info
+        DisputeStage.STAGE_2_NEGOTIATION -> semantic.warningBg to semantic.warning
+        DisputeStage.STAGE_3_FINAL_EVIDENCE -> semantic.goldBg to semantic.onGoldBg
+        DisputeStage.STAGE_4_ESCROW_REVIEW -> semantic.errorBg to semantic.error
+        DisputeStage.RESOLVED_MUTUAL, DisputeStage.RESOLVED_ESCROW_ORDER -> semantic.successBg to semantic.success
+        DisputeStage.WITHDRAWN -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bg
-    ) {
-        Text(
-            text = stage.shortLabel,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-    }
+    PremiumStatusPill(
+        label = stage.shortLabel,
+        foreground = fg,
+        background = bg
+    )
 }
 
 @Composable
@@ -788,6 +715,7 @@ private fun DisputeCaseRoomContent(
     onOpenGrievanceCenter: () -> Unit,
     onPrintOrder: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val stage = DisputeStage.fromWire(dispute.stage)
     val reason = DisputeReasonCategory.fromWire(dispute.reasonCategory)
     val canNegotiate = !stage.isClosed && stage != DisputeStage.STAGE_4_ESCROW_REVIEW
@@ -805,20 +733,13 @@ private fun DisputeCaseRoomContent(
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(AppSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
     ) {
         // 4-Stage Stepper Card
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -853,9 +774,9 @@ private fun DisputeCaseRoomContent(
                                 Surface(
                                     shape = CircleShape,
                                     color = when {
-                                        stage.isClosed && stage != DisputeStage.WITHDRAWN -> VerifiedGreen
-                                        current -> GoldAccent
-                                        reached -> NavyPrimary
+                                        stage.isClosed && stage != DisputeStage.WITHDRAWN -> semantic.success
+                                        current -> semantic.gold
+                                        reached -> semantic.heroMid
                                         else -> MaterialTheme.colorScheme.surfaceVariant
                                     },
                                     modifier = Modifier.size(28.dp)
@@ -865,7 +786,7 @@ private fun DisputeCaseRoomContent(
                                             "$num",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (reached || stage.isClosed) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (reached || stage.isClosed) semantic.onHero else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -882,7 +803,7 @@ private fun DisputeCaseRoomContent(
                     if (deadlineMs > 0L) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = IntegrityTealBg,
+                            color = semantic.tealBg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -890,12 +811,12 @@ private fun DisputeCaseRoomContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = IntegrityTeal, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = semantic.teal, modifier = Modifier.size(18.dp))
                                 Text(
                                     "${DisputeEngine.formatCountdownLabel(deadlineMs)}${if (dispute.adjournmentUsed) " (Includes +3d Court Adjournment)" else ""}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = IntegrityTeal
+                                    color = semantic.teal
                                 )
                             }
                         }
@@ -904,7 +825,7 @@ private fun DisputeCaseRoomContent(
                     if (dispute.chargebackHold) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ErrorCrimsonBg,
+                            color = semantic.errorBg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -912,12 +833,12 @@ private fun DisputeCaseRoomContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Warning, contentDescription = null, tint = ErrorCrimson, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Warning, contentDescription = null, tint = semantic.error, modifier = Modifier.size(18.dp))
                                 Text(
                                     "BANK / CARD CHARGEBACK HOLD ACTIVE — Escrow payout is frozen pending bank reconciliation.",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = ErrorCrimson
+                                    color = semantic.error
                                 )
                             }
                         }
@@ -926,7 +847,7 @@ private fun DisputeCaseRoomContent(
                     if (coolingOffActive) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = WarningAmberBg,
+                            color = semantic.warningBg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -934,12 +855,12 @@ private fun DisputeCaseRoomContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Security, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = semantic.warning, modifier = Modifier.size(18.dp))
                                 Text(
                                     "24-Hour Cooling-Off Notice active (${DisputeEngine.formatCountdownLabel(dispute.coolingOffUntilMillis)}) before cleared payout withdrawal unlocks.",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = WarningAmber
+                                    color = semantic.warning
                                 )
                             }
                         }
@@ -958,15 +879,11 @@ private fun DisputeCaseRoomContent(
                 clientRefundInr = shownRefund
             )
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f))
+            PremiumSurfaceCard(
+                accentBorder = semantic.goldBorder,
+                contentPadding = PaddingValues(14.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -977,15 +894,11 @@ private fun DisputeCaseRoomContent(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        Surface(shape = RoundedCornerShape(6.dp), color = VerifiedGreenBg) {
-                            Text(
-                                "Fee: ₹0",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = VerifiedGreen,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        PremiumStatusPill(
+                            label = "Fee: ₹0",
+                            foreground = semantic.success,
+                            background = semantic.successBg
+                        )
                     }
 
                     Text(
@@ -1005,33 +918,33 @@ private fun DisputeCaseRoomContent(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = InfoBlueBg,
+                            color = semantic.infoBg,
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
-                                Text("Client Refund", style = MaterialTheme.typography.labelSmall, color = InfoBlue)
-                                Text("₹$shownRefund", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = InfoBlue)
+                                Text("Client Refund", style = MaterialTheme.typography.labelSmall, color = semantic.info)
+                                Text("₹$shownRefund", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = semantic.info)
                                 if (shownRefund > 0L) {
                                     Text(
                                         "Est. GST Credit: ₹${gstPreview.second}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = InfoBlue.copy(alpha = 0.8f)
+                                        color = semantic.info.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = EscrowEmeraldBg,
+                            color = semantic.escrowBg,
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
-                                Text("Advocate Release", style = MaterialTheme.typography.labelSmall, color = EscrowEmerald)
-                                Text("₹$shownRelease", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = EscrowEmerald)
+                                Text("Advocate Release", style = MaterialTheme.typography.labelSmall, color = semantic.escrow)
+                                Text("₹$shownRelease", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = semantic.escrow)
                                 Text(
                                     "0% Platform Cut",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = EscrowEmerald.copy(alpha = 0.8f)
+                                    color = semantic.escrow.copy(alpha = 0.85f)
                                 )
                             }
                         }
@@ -1043,7 +956,7 @@ private fun DisputeCaseRoomContent(
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = VerifiedGreen
+                            color = semantic.success
                         )
                     }
                     if (!dispute.lastOfferNote.isNullOrBlank() && !stage.isClosed) {
@@ -1056,7 +969,7 @@ private fun DisputeCaseRoomContent(
                     if (!dispute.resolutionSummary.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = VerifiedGreenBg,
+                            color = semantic.successBg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
@@ -1064,7 +977,7 @@ private fun DisputeCaseRoomContent(
                                     "Resolution Summary (${dispute.resolvedByRole ?: "Resolved"})",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = VerifiedGreen
+                                    color = semantic.success
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
@@ -1082,15 +995,8 @@ private fun DisputeCaseRoomContent(
         // Action Deck (Stages 1–3)
         if (canNegotiate) {
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             "Dispute Actions (${stage.shortLabel})",
                             style = MaterialTheme.typography.titleSmall,
@@ -1104,9 +1010,11 @@ private fun DisputeCaseRoomContent(
                         ) {
                             Button(
                                 onClick = { showCounterDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.heroMid, contentColor = semantic.onHero),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(AppDesignTokens.ButtonHeight)
                                     .testTag("dispute_counter_offer_button")
                             ) {
                                 Icon(Icons.Filled.Handshake, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1116,9 +1024,11 @@ private fun DisputeCaseRoomContent(
                             Button(
                                 onClick = { showAcceptModal = true },
                                 enabled = canAcceptCurrentOffer,
-                                colors = ButtonDefaults.buttonColors(containerColor = VerifiedGreen),
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = semantic.success, contentColor = Color.White),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(AppDesignTokens.ButtonHeight)
                                     .testTag("dispute_accept_offer_button")
                             ) {
                                 Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1142,8 +1052,10 @@ private fun DisputeCaseRoomContent(
                             OutlinedButton(
                                 onClick = { showEvidenceDialog = true },
                                 enabled = !dispute.evidenceLocked,
+                                shape = AppDesignTokens.InputShape,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
                                     .testTag("dispute_add_evidence_button")
                             ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1153,8 +1065,10 @@ private fun DisputeCaseRoomContent(
                             OutlinedButton(
                                 onClick = { showAdjournDialog = true },
                                 enabled = !dispute.adjournmentUsed,
+                                shape = AppDesignTokens.InputShape,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
                                     .testTag("dispute_adjournment_button")
                             ) {
                                 Icon(Icons.Filled.EventRepeat, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1175,10 +1089,12 @@ private fun DisputeCaseRoomContent(
                             }
                             OutlinedButton(
                                 onClick = { showEscalateDialog = true },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber),
-                                border = BorderStroke(1.dp, WarningAmber),
+                                shape = AppDesignTokens.InputShape,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.warning),
+                                border = BorderStroke(1.dp, semantic.warning),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
                                     .testTag("dispute_escalate_button")
                             ) {
                                 Icon(Icons.Filled.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1188,9 +1104,12 @@ private fun DisputeCaseRoomContent(
                             if (canWithdraw) {
                                 OutlinedButton(
                                     onClick = { showWithdrawDialog = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorCrimson),
-                                    border = BorderStroke(1.dp, ErrorCrimson),
-                                    modifier = Modifier.testTag("dispute_withdraw_button")
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.error),
+                                    border = BorderStroke(1.dp, semantic.error),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("dispute_withdraw_button")
                                 ) {
                                     Text("Withdraw")
                                 }
@@ -1202,9 +1121,9 @@ private fun DisputeCaseRoomContent(
         } else if (stage == DisputeStage.STAGE_4_ESCROW_REVIEW) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = GoldContainer,
-                    border = BorderStroke(1.dp, GoldAccent),
+                    shape = AppDesignTokens.CardShape,
+                    color = semantic.goldBg,
+                    border = BorderStroke(1.dp, semantic.goldBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1212,18 +1131,18 @@ private fun DisputeCaseRoomContent(
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = OnGoldContainer)
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.onGoldBg)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 "Stage 4 Escrow Review — Evidence Vault Locked",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = OnGoldContainer
+                                color = semantic.onGoldBg
                             )
                             Text(
                                 "The Escrow Desk is reviewing ONLY the redacted submissions in this vault (zero access to private chats/case files per BSA s.132). Arbitration fee: ₹0.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = OnGoldContainer.copy(alpha = 0.88f)
+                                color = semantic.onGoldBg.copy(alpha = 0.88f)
                             )
                         }
                     }
@@ -1233,20 +1152,13 @@ private fun DisputeCaseRoomContent(
 
         // Legal Protections & Print PDF Card
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            PremiumSurfaceCard(elevated = true, contentPadding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Filled.Shield, contentDescription = null, tint = IntegrityTeal, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.teal, modifier = Modifier.size(18.dp))
                         Text(
                             "BSA s.132 Privilege & Statutory Non-Waiver",
                             style = MaterialTheme.typography.labelLarge,
@@ -1262,7 +1174,7 @@ private fun DisputeCaseRoomContent(
                         "SHA-256 Ledger Seal: ${SecurityEngine.shortHash(dispute.ledgerHash)}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
-                        color = VerifiedGreen
+                        color = semantic.success
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1270,15 +1182,20 @@ private fun DisputeCaseRoomContent(
                     ) {
                         OutlinedButton(
                             onClick = onPrintOrder,
+                            shape = AppDesignTokens.InputShape,
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("dispute_export_pdf_button")
                         ) {
                             Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Print / PDF Order")
                         }
-                        TextButton(onClick = onOpenGrievanceCenter) {
+                        TextButton(
+                            onClick = onOpenGrievanceCenter,
+                            modifier = Modifier.height(48.dp)
+                        ) {
                             Text("Report Misconduct")
                         }
                     }
@@ -1288,28 +1205,18 @@ private fun DisputeCaseRoomContent(
 
         // Redacted Audit Trail Header
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Redacted Evidence & Audit Timeline (${entries.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                if (dispute.evidenceLocked) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = ErrorCrimsonBg) {
-                        Text(
-                            "VAULT LOCKED",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ErrorCrimson,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            PremiumSectionHeader(
+                title = "Redacted Evidence & Audit Timeline (${entries.size})",
+                trailing = if (dispute.evidenceLocked) {
+                    {
+                        PremiumStatusPill(
+                            label = "VAULT LOCKED",
+                            foreground = semantic.error,
+                            background = semantic.errorBg
                         )
                     }
-                }
-            }
+                } else null
+            )
         }
 
         if (entries.isEmpty()) {
@@ -1380,6 +1287,8 @@ private fun DisputeCaseRoomContent(
                         label = { Text("Court Hearing / Adjournment Reason") },
                         placeholder = { Text("e.g., Listed before Hon'ble High Court Bench (Item #14)") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1391,6 +1300,7 @@ private fun DisputeCaseRoomContent(
                         onRequestAdjournment(dispute, courtReason)
                     },
                     enabled = courtReason.trim().length >= 8,
+                    shape = AppDesignTokens.InputShape,
                     modifier = Modifier.testTag("confirm_adjournment_button")
                 ) {
                     Text("Apply +3 Days")
@@ -1426,6 +1336,8 @@ private fun DisputeCaseRoomContent(
                         onValueChange = { note = it },
                         label = { Text("Escalation Note (Optional)") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1436,7 +1348,8 @@ private fun DisputeCaseRoomContent(
                         showEscalateDialog = false
                         onEscalateStage(dispute, note)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WarningAmber),
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.warning, contentColor = Color.White),
                     modifier = Modifier.testTag("confirm_escalate_button")
                 ) {
                     Text(if (toStage4) "Lock Vault & Escalate" else "Move to Stage 3")
@@ -1466,6 +1379,8 @@ private fun DisputeCaseRoomContent(
                         onValueChange = { withdrawReason = it },
                         label = { Text("Reason for Withdrawal") },
                         minLines = 2,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1484,7 +1399,8 @@ private fun DisputeCaseRoomContent(
                         onWithdrawDispute(dispute, withdrawReason)
                     },
                     enabled = confirmChecked,
-                    colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson),
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
                     modifier = Modifier.testTag("confirm_withdraw_button")
                 ) {
                     Text("Withdraw Dispute")
@@ -1499,39 +1415,28 @@ private fun DisputeCaseRoomContent(
 
 @Composable
 fun DisputeTimelineEntryCard(entry: DisputeEntry) {
+    val semantic = MaterialTheme.appColors
     val (accentColor, badgeBg) = when (entry.entryType) {
-        "ESCROW_DETERMINATION", "ACCEPTANCE" -> VerifiedGreen to VerifiedGreenBg
-        "CHARGEBACK_HOLD", "WITHDRAWAL" -> ErrorCrimson to ErrorCrimsonBg
-        "COUNTER_OFFER" -> InfoBlue to InfoBlueBg
-        "EVIDENCE" -> IntegrityTeal to IntegrityTealBg
-        "ADJOURNMENT", "STAGE_ESCALATION" -> WarningAmber to WarningAmberBg
-        else -> NavyPrimary to Color(0xFFE6ECF6)
+        "ESCROW_DETERMINATION", "ACCEPTANCE" -> semantic.success to semantic.successBg
+        "CHARGEBACK_HOLD", "WITHDRAWAL" -> semantic.error to semantic.errorBg
+        "COUNTER_OFFER" -> semantic.info to semantic.infoBg
+        "EVIDENCE" -> semantic.teal to semantic.tealBg
+        "ADJOURNMENT", "STAGE_ESCALATION" -> semantic.warning to semantic.warningBg
+        else -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
     }
 
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+    PremiumSurfaceCard(contentPadding = PaddingValues(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(shape = RoundedCornerShape(6.dp), color = badgeBg) {
-                    Text(
-                        text = entry.entryType.replace("_", " "),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
+                PremiumStatusPill(
+                    label = entry.entryType.replace("_", " "),
+                    foreground = accentColor,
+                    background = badgeBg
+                )
                 Text(
                     text = formatDisputeTimestamp(entry.createdAt),
                     style = MaterialTheme.typography.labelSmall,
@@ -1553,7 +1458,7 @@ fun DisputeTimelineEntryCard(entry: DisputeEntry) {
                     text = "Split: Client Refund ₹${entry.proposedClientRefundInr} • Advocate Release ₹${entry.proposedAdvocateReleaseInr}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = EscrowEmerald
+                    color = semantic.escrow
                 )
             }
             if (!entry.referenceCode.isNullOrBlank()) {
@@ -1561,10 +1466,10 @@ fun DisputeTimelineEntryCard(entry: DisputeEntry) {
                     text = "Ref / Credit Note: ${entry.referenceCode}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
-                    color = NavyPrimary
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(color = semantic.cardBorder)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1578,7 +1483,7 @@ fun DisputeTimelineEntryCard(entry: DisputeEntry) {
                     Text(
                         text = "BSA s.132 Redacted",
                         style = MaterialTheme.typography.labelSmall,
-                        color = IntegrityTeal,
+                        color = semantic.teal,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -1594,6 +1499,7 @@ private fun OpenEscrowDisputeDialog(
     onDismiss: () -> Unit,
     onConfirm: (DisputeReasonCategory, String, Long) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val total = payment.effectiveTotalInr.coerceAtLeast(1L)
     var selectedReason by remember {
         mutableStateOf(
@@ -1641,7 +1547,7 @@ private fun OpenEscrowDisputeDialog(
                     "Opening Split Proposal: Client ₹$clampedRefund / Advocate ₹$clampedRelease",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Slider(
                     value = clampedRefund.toFloat(),
@@ -1655,6 +1561,8 @@ private fun OpenEscrowDisputeDialog(
                     label = { Text("Redacted Dispute Summary (Min 15 chars)") },
                     placeholder = { Text("Describe milestone/fee issue WITHOUT confidential client secrets...") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("open_dispute_summary_input")
@@ -1662,7 +1570,7 @@ private fun OpenEscrowDisputeDialog(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = IntegrityTealBg
+                    color = semantic.tealBg
                 ) {
                     Row(
                         modifier = Modifier.padding(8.dp),
@@ -1675,7 +1583,8 @@ private fun OpenEscrowDisputeDialog(
                         )
                         Text(
                             "I confirm this summary excludes confidential attorney-client legal advice (BSA 2023 s.132).",
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -1685,7 +1594,8 @@ private fun OpenEscrowDisputeDialog(
             Button(
                 onClick = { onConfirm(selectedReason, summary, refundInr) },
                 enabled = summary.trim().length >= 15 && privilegeConfirmed,
-                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.heroMid, contentColor = semantic.onHero),
                 modifier = Modifier.testTag("open_dispute_submit_button")
             ) {
                 Text("Open Dispute")
@@ -1703,6 +1613,7 @@ private fun CounterOfferDialog(
     onDismiss: () -> Unit,
     onSubmit: (Long, String) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val total = dispute.disputedTotalInr.coerceAtLeast(1L)
     var refundText by remember { mutableStateOf(dispute.proposedClientRefundInr.toString()) }
     var refundInr by remember { mutableLongStateOf(dispute.proposedClientRefundInr) }
@@ -1733,6 +1644,8 @@ private fun CounterOfferDialog(
                     label = { Text("Client Refund Amount (₹0 – ₹$total)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Slider(
@@ -1743,10 +1656,10 @@ private fun CounterOfferDialog(
                     },
                     valueRange = 0f..total.toFloat()
                 )
-                Surface(shape = RoundedCornerShape(10.dp), color = EscrowEmeraldBg) {
+                Surface(shape = RoundedCornerShape(10.dp), color = semantic.escrowBg) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("Client Refund: ₹$clampedRefund (Est. GST Credit ₹${gstPreview.second})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = InfoBlue)
-                        Text("Advocate Release: ₹$clampedRelease (₹0 Fee)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = EscrowEmerald)
+                        Text("Client Refund: ₹$clampedRefund (Est. GST Credit ₹${gstPreview.second})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = semantic.info)
+                        Text("Advocate Release: ₹$clampedRelease (₹0 Fee)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = semantic.escrow)
                     }
                 }
                 OutlinedTextField(
@@ -1754,6 +1667,8 @@ private fun CounterOfferDialog(
                     onValueChange = { note = it },
                     label = { Text("Settlement Rationale (Min 5 chars)") },
                     minLines = 2,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1762,7 +1677,8 @@ private fun CounterOfferDialog(
             Button(
                 onClick = { onSubmit(clampedRefund, note) },
                 enabled = note.trim().length >= 5,
-                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.heroMid, contentColor = semantic.onHero),
                 modifier = Modifier.testTag("submit_counter_offer_confirm")
             ) {
                 Text("Send Proposal")
@@ -1780,6 +1696,7 @@ private fun TwoStepAcceptSettlementDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var ackChecked by remember { mutableStateOf(false) }
     var typedConfirm by remember { mutableStateOf("") }
     val isReady = ackChecked && typedConfirm.trim().equals("CONFIRM", ignoreCase = true)
@@ -1788,7 +1705,7 @@ private fun TwoStepAcceptSettlementDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VerifiedGreen)
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = semantic.success)
                 Text("Two-Step Settlement Confirmation")
             }
         },
@@ -1798,11 +1715,11 @@ private fun TwoStepAcceptSettlementDialog(
                     "To prevent accidental 1-click acceptance, please verify the exact rupee split below:",
                     style = MaterialTheme.typography.bodySmall
                 )
-                Surface(shape = RoundedCornerShape(12.dp), color = GoldContainer) {
+                Surface(shape = RoundedCornerShape(12.dp), color = semantic.goldBg) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Client Refund: ₹${dispute.proposedClientRefundInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = OnGoldContainer)
-                        Text("Advocate Release: ₹${dispute.proposedAdvocateReleaseInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = OnGoldContainer)
-                        Text("Dispute Fee: ₹0 (BCI Rule 36 Compliant) • 24h Cooling-Off Applies", style = MaterialTheme.typography.labelSmall, color = OnGoldContainer)
+                        Text("Client Refund: ₹${dispute.proposedClientRefundInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = semantic.onGoldBg)
+                        Text("Advocate Release: ₹${dispute.proposedAdvocateReleaseInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = semantic.onGoldBg)
+                        Text("Dispute Fee: ₹0 (BCI Rule 36 Compliant) • 24h Cooling-Off Applies", style = MaterialTheme.typography.labelSmall, color = semantic.onGoldBg)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1821,6 +1738,8 @@ private fun TwoStepAcceptSettlementDialog(
                     onValueChange = { typedConfirm = it },
                     label = { Text("Type CONFIRM to finalize") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("accept_offer_confirm_input")
@@ -1831,7 +1750,8 @@ private fun TwoStepAcceptSettlementDialog(
             Button(
                 onClick = onConfirm,
                 enabled = isReady,
-                colors = ButtonDefaults.buttonColors(containerColor = VerifiedGreen),
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.success, contentColor = Color.White),
                 modifier = Modifier.testTag("accept_offer_final_button")
             ) {
                 Text("Finalize Settlement")
@@ -1848,6 +1768,7 @@ private fun SubmitRedactedEvidenceDialog(
     onDismiss: () -> Unit,
     onSubmit: (DisputeEvidenceCategory, String, String, String?, Boolean) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var category by remember { mutableStateOf(DisputeEvidenceCategory.MILESTONE_DELIVERY_PROOF) }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
@@ -1862,11 +1783,11 @@ private fun SubmitRedactedEvidenceDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(shape = RoundedCornerShape(10.dp), color = IntegrityTealBg) {
+                Surface(shape = RoundedCornerShape(10.dp), color = semantic.tealBg) {
                     Text(
                         DisputeEngine.BSA_PRIVILEGE_NOTICE,
                         style = MaterialTheme.typography.labelSmall,
-                        color = IntegrityTeal,
+                        color = semantic.teal,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -1887,6 +1808,8 @@ private fun SubmitRedactedEvidenceDialog(
                     onValueChange = { title = it },
                     label = { Text("Evidence Title (Min 4 chars)") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1894,6 +1817,8 @@ private fun SubmitRedactedEvidenceDialog(
                     onValueChange = { body = it },
                     label = { Text("Redacted Fact Summary (Min 10 chars)") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1901,6 +1826,8 @@ private fun SubmitRedactedEvidenceDialog(
                     onValueChange = { refCode = it },
                     label = { Text("Reference / CNR / Invoice No. (Optional)") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1920,7 +1847,8 @@ private fun SubmitRedactedEvidenceDialog(
             Button(
                 onClick = { onSubmit(category, title, body, refCode.ifBlank { null }, redactionChecked) },
                 enabled = title.trim().length >= 4 && body.trim().length >= 10 && redactionChecked,
-                colors = ButtonDefaults.buttonColors(containerColor = IntegrityTeal),
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.teal, contentColor = Color.White),
                 modifier = Modifier.testTag("submit_evidence_confirm")
             ) {
                 Text("Upload to Vault")

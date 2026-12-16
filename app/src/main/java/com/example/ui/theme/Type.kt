@@ -53,12 +53,19 @@ fun buildHireAdvocateTypography(languageCode: String = "EN"): Typography {
         else -> DisplaySerifFamily
     }
     return Typography(
+        displayLarge = TextStyle(
+            fontFamily = headingFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 40.sp,
+            lineHeight = 48.sp,
+            letterSpacing = (-0.6).sp
+        ),
         displayMedium = TextStyle(
             fontFamily = headingFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 34.sp,
             lineHeight = 42.sp,
-            letterSpacing = (-0.5).sp
+            letterSpacing = (-0.45).sp
         ),
         displaySmall = TextStyle(
             fontFamily = headingFamily,
@@ -67,11 +74,18 @@ fun buildHireAdvocateTypography(languageCode: String = "EN"): Typography {
             lineHeight = 36.sp,
             letterSpacing = (-0.25).sp
         ),
+        headlineLarge = TextStyle(
+            fontFamily = headingFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            lineHeight = 34.sp,
+            letterSpacing = (-0.2).sp
+        ),
         headlineMedium = TextStyle(
             fontFamily = headingFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 24.sp,
-            lineHeight = 32.sp,
+            fontSize = 23.sp,
+            lineHeight = 31.sp,
             letterSpacing = (-0.15).sp
         ),
         headlineSmall = TextStyle(

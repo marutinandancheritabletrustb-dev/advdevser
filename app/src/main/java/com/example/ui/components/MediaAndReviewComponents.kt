@@ -83,6 +83,7 @@ import com.example.ui.theme.NavyDark
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.VerifiedGreen
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.appColors
 import java.util.Locale
 
 @Composable
@@ -197,23 +198,24 @@ fun AdvocateRatingSummaryPill(
     modifier: Modifier = Modifier
 ) {
     if (reviews.isEmpty()) return
+    val semantic = MaterialTheme.appColors
     val avg = remember(reviews) {
         reviews.map { it.rating.toDouble() }.average()
     }
     Surface(
         modifier = modifier,
-        color = GoldContainer,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f))
+        color = semantic.goldBg,
+        shape = AppDesignTokens.PillShape,
+        border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.55f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Filled.Star,
                 contentDescription = "Average Rating",
-                tint = GoldAccent,
+                tint = semantic.gold,
                 modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(3.dp))
@@ -221,12 +223,12 @@ fun AdvocateRatingSummaryPill(
                 text = String.format(Locale.US, "%.1f", avg),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = NavyDark
+                color = semantic.onGoldBg
             )
             Text(
                 text = " (${reviews.size})",
                 style = MaterialTheme.typography.labelSmall,
-                color = NavyDark.copy(alpha = 0.72f)
+                color = semantic.onGoldBg.copy(alpha = 0.78f)
             )
         }
     }

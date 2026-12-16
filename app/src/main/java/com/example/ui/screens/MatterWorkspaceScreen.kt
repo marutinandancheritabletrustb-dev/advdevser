@@ -17,31 +17,29 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.UploadFile
@@ -49,10 +47,7 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,11 +61,8 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +79,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.DocumentAttachmentHelper
 import com.example.core.EncodedAttachment
 import com.example.core.ProDocumentPrintEngine
@@ -103,30 +96,20 @@ import com.example.data.MilestoneStatus
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.SandboxPaymentMethod
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.RateAdvocateDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatTimestamp
-import kotlinx.coroutines.launch
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
-import com.example.ui.theme.GoldContainer
-import com.example.ui.theme.InfoBlue
-import com.example.ui.theme.InfoBlueBg
-import com.example.ui.theme.IntegrityTeal
-import com.example.ui.theme.IntegrityTealBg
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.OnGoldContainer
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,38 +166,24 @@ fun MatterWorkspaceScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Matter Workspace",
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "${enquiry.practiceArea} • ${enquiryStatus.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("workspace_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            PremiumSubScreenTopBar(
+                title = "Matter Workspace",
+                subtitle = "${enquiry.practiceArea} • ${enquiryStatus.label}",
+                onBack = onBack,
+                backTestTag = "workspace_back_button",
                 actions = {
                     IconButton(onClick = onOpenChat, modifier = Modifier.testTag("workspace_chat_button")) {
-                        Icon(Icons.Filled.Forum, contentDescription = "Open Confidential Chat")
+                        Icon(Icons.Filled.Forum, contentDescription = "Open Confidential Chat", tint = semantic.onHero)
                     }
                     IconButton(onClick = onOpenPaymentsHub, modifier = Modifier.testTag("workspace_payments_button")) {
-                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Open Escrow Hub")
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = "Open Escrow Hub", tint = semantic.onHero)
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                }
             )
         }
     ) { innerPadding ->
@@ -222,15 +191,20 @@ fun MatterWorkspaceScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
         ) {
             // Editorial Matter Hero Strip
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .background(Brush.linearGradient(listOf(semantic.heroEnd, semantic.heroMid, semantic.heroStart)))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().widthIn(max = AppDesignTokens.MaxContentWidth),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -246,27 +220,27 @@ fun MatterWorkspaceScreen(
                             Text(
                                 text = enquiry.subject,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFFFFFDF8),
+                                color = semantic.onHero,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2
                             )
                             Text(
                                 text = if (isAdvocate) "Client: ${enquiry.clientName}" else "Advocate: ${enquiry.advocateName}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFD6E2F5)
+                                color = semantic.onHeroMuted
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = GoldAccent.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, GoldAccent)
+                            color = semantic.gold.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, semantic.gold)
                         ) {
                             Text(
                                 text = "₹$totalProposedInr",
                                 fontFamily = MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GoldBright,
+                                color = semantic.goldBright,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -276,8 +250,8 @@ fun MatterWorkspaceScreen(
                     if (isMatterClosed) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                            color = semantic.onHero.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth().testTag("workspace_archived_banner")
                         ) {
                             Row(
@@ -285,11 +259,11 @@ fun MatterWorkspaceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, tint = GoldBright, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(16.dp))
                                 Text(
                                     text = "Matter ${enquiryStatus.label} • Read-Only Archive (Chat, Uploads, Deletions & Edits Locked)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFFFFDF8),
+                                    color = semantic.onHero,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -297,8 +271,8 @@ fun MatterWorkspaceScreen(
                     } else if (isClient) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                            color = semantic.onHero.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showCloseWorkDialog = true }
@@ -314,7 +288,7 @@ fun MatterWorkspaceScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
                                     Text(
                                         text = if (blockingEscrowPayment != null) {
                                             "Active escrow (${blockingEscrowPayment.invoiceNumber}) must settle before closing work"
@@ -322,7 +296,7 @@ fun MatterWorkspaceScreen(
                                             "Work finished? Mark Completed or Close Matter & archive records"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFFFFDF8),
+                                        color = semantic.onHero,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -330,7 +304,7 @@ fun MatterWorkspaceScreen(
                                 Text(
                                     text = "FINISH",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = GoldBright,
+                                    color = semantic.goldBright,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -340,8 +314,8 @@ fun MatterWorkspaceScreen(
                     if (isClient && isMatterClosed) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = GoldAccent.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                            color = semantic.gold.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showRateDialog = true }
@@ -359,7 +333,7 @@ fun MatterWorkspaceScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Star,
                                         contentDescription = "Rating",
-                                        tint = GoldBright,
+                                        tint = semantic.goldBright,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -370,14 +344,14 @@ fun MatterWorkspaceScreen(
                                             "Matter Completed! Rate ${enquiry.advocateName} & add optional comment"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFFFFDF8),
+                                        color = semantic.onHero,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Text(
                                     text = if (existingReview != null) "EDIT" else "RATE",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = GoldBright,
+                                    color = semantic.goldBright,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -386,35 +360,43 @@ fun MatterWorkspaceScreen(
                 }
             }
 
-            ScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.surface,
-                edgePadding = 8.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(semantic.cardSurface),
+                contentAlignment = Alignment.Center
             ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Milestones (${milestones.size})") },
-                    modifier = Modifier.testTag("workspace_tab_milestones")
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Case Docs (${caseDocs.size})") },
-                    modifier = Modifier.testTag("workspace_tab_documents")
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Agreement") },
-                    modifier = Modifier.testTag("workspace_tab_agreement")
-                )
-                Tab(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    text = { Text("Escrow (${matterPayments.size})") },
-                    modifier = Modifier.testTag("workspace_tab_escrow")
-                )
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = semantic.cardSurface,
+                    edgePadding = 8.dp,
+                    modifier = Modifier.widthIn(max = AppDesignTokens.MaxContentWidth)
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("Milestones (${milestones.size})") },
+                        modifier = Modifier.testTag("workspace_tab_milestones")
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("Case Docs (${caseDocs.size})") },
+                        modifier = Modifier.testTag("workspace_tab_documents")
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("Agreement") },
+                        modifier = Modifier.testTag("workspace_tab_agreement")
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        text = { Text("Escrow (${matterPayments.size})") },
+                        modifier = Modifier.testTag("workspace_tab_escrow")
+                    )
+                }
             }
 
             when (selectedTab) {
@@ -504,13 +486,13 @@ fun MatterWorkspaceScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (blockingEscrowPayment != null) {
                         Surface(
-                            color = ErrorCrimsonBg,
+                            color = semantic.errorBg,
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
                                 text = "Escrow Payment ${blockingEscrowPayment.invoiceNumber} is still ${PaymentStatus.fromWire(blockingEscrowPayment.status).label}. Please release escrow or resolve the dispute in the Escrow Hub before finalizing this work.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ErrorCrimson,
+                                color = semantic.error,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -539,7 +521,7 @@ fun MatterWorkspaceScreen(
                             showCloseWorkDialog = false
                             onClientAdvanceStatus(EnquiryStatus.COMPLETED)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
+                        colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
                         modifier = Modifier.testTag("workspace_confirm_complete_work_button")
                     ) {
                         Text("Mark Completed")
@@ -565,7 +547,7 @@ fun MatterWorkspaceScreen(
                             },
                             modifier = Modifier.testTag("workspace_confirm_close_matter_button")
                         ) {
-                            Text("Close Matter", color = ErrorCrimson)
+                            Text("Close Matter", color = semantic.error)
                         }
                     }
                     TextButton(onClick = { showCloseWorkDialog = false }) {
@@ -642,24 +624,31 @@ private fun MilestonesTabContent(
     onOpenRevisionModal: (EngagementMilestone) -> Unit,
     onApproveAndRelease: (EngagementMilestone, PaymentRecord) -> Unit
 ) {
-    LazyColumn(
+    val semantic = MaterialTheme.appColors
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = AppDesignTokens.MaxContentWidth),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (isMatterClosed) {
             item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
+                PremiumSurfaceCard(
+                    elevated = true,
+                    accentBorder = semantic.goldBorder,
+                    contentPadding = PaddingValues(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.gold, modifier = Modifier.size(18.dp))
                         Text(
                             text = "Milestones are locked in Read-Only Archive mode because this engagement is finalized.",
                             style = MaterialTheme.typography.bodySmall,
@@ -672,57 +661,42 @@ private fun MilestonesTabContent(
             item {
                 Button(
                     onClick = onAddMilestone,
-                    modifier = Modifier.fillMaxWidth().testTag("workspace_add_milestone_button")
+                    shape = AppDesignTokens.InputShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(AppDesignTokens.ButtonHeight)
+                        .testTag("workspace_add_milestone_button")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Propose New Freelancing Milestone")
+                    Text("Propose New Freelancing Milestone", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         when (milestonesState) {
             is UiState.Loading -> item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                PremiumShimmerLoadingList(itemCount = 3)
             }
 
             is UiState.Error -> item {
-                Text(milestonesState.message, color = MaterialTheme.colorScheme.error)
+                Text(milestonesState.message, color = semantic.error)
             }
 
             is UiState.Success -> {
                 val list = milestonesState.data
                 if (list.isEmpty()) {
                     item {
-                        Card(
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Filled.AssignmentTurnedIn, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-                                Text(
-                                    text = "No Milestones Proposed Yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isAdvocate) {
-                                        "Break this legal matter into clear milestones (e.g., Research & Drafting, Filing, Hearing) with fees and revision limits."
-                                    } else {
-                                        "Once your Advocate proposes milestones, you can review the scope, fund each milestone into Sandbox Escrow, review deliverables, and release funds securely."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        EmptyStateCard(
+                            icon = Icons.Filled.AssignmentTurnedIn,
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                            title = "No Milestones Proposed Yet",
+                            subtitle = if (isAdvocate) {
+                                "Break this legal matter into clear milestones (e.g., Research & Drafting, Filing, Hearing) with fees and revision limits."
+                            } else {
+                                "Once your Advocate proposes milestones, you can review the scope, fund each milestone into Sandbox Escrow, review deliverables, and release funds securely."
                             }
-                        }
+                        )
                     }
                 } else {
                     items(list, key = { it.id }) { ms ->
@@ -745,6 +719,7 @@ private fun MilestonesTabContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -761,23 +736,20 @@ private fun MilestoneTimelineCard(
     onRequestRevision: () -> Unit,
     onApproveRelease: (PaymentRecord) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val status = MilestoneStatus.fromWire(milestone.status)
     val (badgeBg, badgeFg) = when (status) {
-        MilestoneStatus.PROPOSED -> GoldContainer to OnGoldContainer
-        MilestoneStatus.ESCROW_FUNDED -> IntegrityTealBg to IntegrityTeal
-        MilestoneStatus.IN_PROGRESS -> InfoBlueBg to InfoBlue
-        MilestoneStatus.DELIVERED -> WarningAmberBg to WarningAmber
-        MilestoneStatus.REVISION_REQUESTED -> ErrorCrimsonBg to ErrorCrimson
-        MilestoneStatus.APPROVED -> EscrowEmeraldBg to EscrowEmerald
-        MilestoneStatus.DISPUTED, MilestoneStatus.REFUNDED -> ErrorCrimsonBg to ErrorCrimson
+        MilestoneStatus.PROPOSED -> semantic.goldBg to semantic.onGoldBg
+        MilestoneStatus.ESCROW_FUNDED -> semantic.tealBg to semantic.teal
+        MilestoneStatus.IN_PROGRESS -> semantic.infoBg to semantic.info
+        MilestoneStatus.DELIVERED -> semantic.warningBg to semantic.warning
+        MilestoneStatus.REVISION_REQUESTED -> semantic.errorBg to semantic.error
+        MilestoneStatus.APPROVED -> semantic.escrowBg to semantic.escrow
+        MilestoneStatus.DISPUTED, MilestoneStatus.REFUNDED -> semantic.errorBg to semantic.error
     }
 
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    PremiumSurfaceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -786,17 +758,14 @@ private fun MilestoneTimelineCard(
                 Text(
                     text = "Milestone #${milestone.orderIndex}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = GoldAccent,
+                    color = semantic.gold,
                     fontWeight = FontWeight.Bold
                 )
-                Surface(shape = RoundedCornerShape(8.dp), color = badgeBg) {
-                    Text(
-                        text = status.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = badgeFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                PremiumStatusPill(
+                    label = status.label,
+                    foreground = badgeFg,
+                    background = badgeBg
+                )
             }
 
             Row(
@@ -848,13 +817,13 @@ private fun MilestoneTimelineCard(
             if (!milestone.deliverableNote.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = EscrowEmeraldBg.copy(alpha = 0.6f)
+                    color = semantic.escrowBg.copy(alpha = 0.7f)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Submitted Deliverable",
                             style = MaterialTheme.typography.labelSmall,
-                            color = EscrowEmerald,
+                            color = semantic.escrow,
                             fontWeight = FontWeight.Bold
                         )
                         Text(milestone.deliverableNote, style = MaterialTheme.typography.bodySmall)
@@ -863,7 +832,7 @@ private fun MilestoneTimelineCard(
                                 text = "Attachment: ${milestone.deliverableFileName}",
                                 fontFamily = MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = IntegrityTeal
+                                color = semantic.teal
                             )
                         }
                     }
@@ -873,13 +842,13 @@ private fun MilestoneTimelineCard(
             if (!milestone.revisionFeedback.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = WarningAmberBg.copy(alpha = 0.7f)
+                    color = semantic.warningBg.copy(alpha = 0.8f)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
                         Text(
                             text = "Client Revision / Review Note",
                             style = MaterialTheme.typography.labelSmall,
-                            color = WarningAmber,
+                            color = semantic.warning,
                             fontWeight = FontWeight.Bold
                         )
                         Text(milestone.revisionFeedback, style = MaterialTheme.typography.bodySmall)
@@ -887,7 +856,7 @@ private fun MilestoneTimelineCard(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            HorizontalDivider(color = semantic.cardBorder)
 
             // Role-Aware Freelancing Action Buttons (disabled once matter is completed/closed)
             if (!isMatterClosed && isAdvocate) {
@@ -911,12 +880,20 @@ private fun MilestoneTimelineCard(
                         }
 
                         MilestoneStatus.ESCROW_FUNDED -> {
-                            OutlinedButton(onClick = onStartWork, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = onStartWork,
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Start Work")
                             }
-                            Button(onClick = onSubmitDeliverable, modifier = Modifier.weight(1f)) {
+                            Button(
+                                onClick = onSubmitDeliverable,
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Deliver")
@@ -924,7 +901,11 @@ private fun MilestoneTimelineCard(
                         }
 
                         MilestoneStatus.IN_PROGRESS, MilestoneStatus.REVISION_REQUESTED -> {
-                            Button(onClick = onSubmitDeliverable, modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onSubmitDeliverable,
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (status == MilestoneStatus.REVISION_REQUESTED) "Submit Revised Deliverable" else "Submit Deliverable for Review")
@@ -935,7 +916,7 @@ private fun MilestoneTimelineCard(
                             Text(
                                 text = "Delivered — Awaiting Client review & Escrow release.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WarningAmber
+                                color = semantic.warning
                             )
                         }
 
@@ -947,11 +928,12 @@ private fun MilestoneTimelineCard(
                     MilestoneStatus.PROPOSED -> {
                         Button(
                             onClick = onFundEscrow,
-                            modifier = Modifier.fillMaxWidth().testTag("milestone_fund_escrow_${milestone.orderIndex}")
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("milestone_fund_escrow_${milestone.orderIndex}")
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Fund ₹${milestone.amountInr} into Sandbox Escrow")
+                            Text("Fund ₹${milestone.amountInr} into Sandbox Escrow", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -963,7 +945,8 @@ private fun MilestoneTimelineCard(
                             if (milestone.revisionsUsed < milestone.maxRevisions) {
                                 OutlinedButton(
                                     onClick = onRequestRevision,
-                                    modifier = Modifier.weight(1f)
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
                                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -973,12 +956,13 @@ private fun MilestoneTimelineCard(
                             if (linkedPayment != null && PaymentStatus.fromWire(linkedPayment.status) == PaymentStatus.ESCROW_FUNDED) {
                                 Button(
                                     onClick = { onApproveRelease(linkedPayment) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = EscrowEmerald),
-                                    modifier = Modifier.weight(1.3f).testTag("milestone_release_escrow_${milestone.orderIndex}")
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                                    modifier = Modifier.weight(1.3f).height(48.dp).testTag("milestone_release_escrow_${milestone.orderIndex}")
                                 ) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Approve & Release")
+                                    Text("Approve & Release", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -988,7 +972,8 @@ private fun MilestoneTimelineCard(
                         if (linkedPayment != null && PaymentStatus.fromWire(linkedPayment.status) == PaymentStatus.ESCROW_FUNDED) {
                             OutlinedButton(
                                 onClick = { onApproveRelease(linkedPayment) },
-                                modifier = Modifier.fillMaxWidth()
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) {
                                 Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1018,31 +1003,35 @@ private fun DigitalAgreementTabContent(
     onShowMessage: (String) -> Unit,
     onSign: (terms: String, maxRevisions: Int, includeLogo: Boolean, logoUrl: String?) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val defaultFormalTerms = remember(enquiry.id, enquiry.subject, enquiry.practiceArea, enquiry.district, enquiry.state, enquiry.courtName) {
-        buildString {
-            appendLine("1. SCOPE OF REPRESENTATION & VAKALATNAMA: Counsel is retained to advise, draft pleadings, appear, and represent the Client in the matter titled '${enquiry.subject}' under ${enquiry.practiceArea} before ${enquiry.courtName?.takeIf { it.isNotBlank() } ?: "the competent Court / Tribunal"} at ${enquiry.district}, ${enquiry.state}.")
-            appendLine("2. PROFESSIONAL FEES & ESCROW MILESTONES: Fees are structured exclusively as transparent milestone retainers deposited into the Sandbox Escrow Vault and released strictly upon deliverable verification. Zero fee-splitting or brokerage applies (BCI Rule 36 compliant).")
-            appendLine("3. REVISIONS, DELIVERABLES & REFUND PROTOCOL: Bounded revision rounds apply per deliverable. Unutilized escrow funds may be refunded in full or part by Advocate Credit Note or Super Admin dispute arbitration.")
-            appendLine("4. CONFIDENTIALITY & PRIVILEGE (BSA s.132): All communications, instructions, and case files exchanged herein are strictly privileged attorney-client communications protected under Section 132 of the Bharatiya Sakshya Adhiniyam, 2023 and the DPDP Act, 2023.")
-            append("5. VOLUNTARY CLIENT ENGAGEMENT & ELECTRONIC EXECUTION: Initiated solely upon Client's independent request without solicitation. Executed electronically with SHA-256 tamper-evident sealing under Section 10A of the Information Technology Act, 2000.")
-        }
+    val defaultTerms = remember(enquiry.id, totalFeeInr) {
+        "1. Scope of Representation: Counsel agrees to render diligent legal representation for '${enquiry.subject}' under ${enquiry.practiceArea} in accordance with the Advocates Act, 1961 and Bar Council of India Rules.\n" +
+            "2. Fee & Escrow Schedule: Total milestone retainer is ₹$totalFeeInr, held in platform escrow and released strictly upon Client acceptance of deliverables or completed clearing window.\n" +
+            "3. Confidentiality & Privilege: All case papers, briefs, and communications are strictly privileged under s.126 of the Indian Evidence Act / s.132 BSA.\n" +
+            "4. Revisions & Dispute Redressal: Deliverables include bounded revision rounds; unresolved fee/quality disputes follow the 4-stage Admin Escrow Arbitration workflow."
     }
-
-    var termsText by remember(enquiry.agreementTerms) {
-        mutableStateOf(enquiry.agreementTerms?.takeIf { it.isNotBlank() } ?: defaultFormalTerms)
+    var termsText by remember(enquiry.id, enquiry.agreementTerms) {
+        mutableStateOf(enquiry.agreementTerms?.takeIf { it.isNotBlank() } ?: defaultTerms)
     }
-    var maxRevText by remember(enquiry.maxRevisions) {
+    var maxRevText by remember(enquiry.id, enquiry.maxRevisions) {
         mutableStateOf((enquiry.maxRevisions ?: 2L).toString())
     }
-    var customLogoUri by remember(enquiry.agreementLogoUrl, advocateProfile?.chamberLogoUrl) {
+    var customLogoUri by remember(enquiry.id, enquiry.agreementLogoUrl, advocateProfile?.chamberLogoUrl) {
         mutableStateOf(enquiry.agreementLogoUrl ?: advocateProfile?.chamberLogoUrl)
     }
-    var includeAdvocateLogo by remember(enquiry.includeAdvocateLogo, customLogoUri) {
+    var includeAdvocateLogo by remember(enquiry.id, enquiry.includeAdvocateLogo, customLogoUri) {
         mutableStateOf(enquiry.includeAdvocateLogo ?: !customLogoUri.isNullOrBlank())
     }
+    val isClosed = EnquiryStatus.fromWire(enquiry.status).terminal()
+    val advocateSigned = enquiry.advocateSignedAt != null ||
+        agreementStatus == AgreementStatus.ADVOCATE_SIGNED ||
+        agreementStatus == AgreementStatus.DUAL_SIGNED
+    val clientSigned = enquiry.clientSignedAt != null ||
+        agreementStatus == AgreementStatus.CLIENT_SIGNED ||
+        agreementStatus == AgreementStatus.DUAL_SIGNED
+    val effectiveLogoUri = if (includeAdvocateLogo) customLogoUri?.takeIf { it.isNotBlank() } else null
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -1052,40 +1041,31 @@ private fun DigitalAgreementTabContent(
                         customLogoUri = encoded
                         includeAdvocateLogo = true
                         onSaveChamberLogo(encoded)
-                        if (isAdvocate && !EnquiryStatus.fromWire(enquiry.status).terminal()) {
-                            onUpdateAgreementLogo(encoded, true)
-                        }
-                        onShowMessage("Advocate Chamber Logo added to Agreement & Chamber Profile.")
+                        if (!isClosed) onUpdateAgreementLogo(encoded, true)
                     }
                     .onFailure { err ->
-                        onShowMessage(err.localizedMessage ?: "Could not load logo image.")
+                        onShowMessage(err.localizedMessage ?: "Unable to read selected chamber logo.")
                     }
             }
         }
     }
 
-    val advocateSigned = enquiry.advocateSignedAt != null ||
-        agreementStatus == AgreementStatus.ADVOCATE_SIGNED ||
-        agreementStatus == AgreementStatus.DUAL_SIGNED
-    val clientSigned = enquiry.clientSignedAt != null ||
-        agreementStatus == AgreementStatus.CLIENT_SIGNED ||
-        agreementStatus == AgreementStatus.DUAL_SIGNED
-    val isClosed = EnquiryStatus.fromWire(enquiry.status).terminal()
-    val effectiveLogoUri = if (includeAdvocateLogo) customLogoUri?.takeIf { it.isNotBlank() } else null
-
-    LazyColumn(
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = AppDesignTokens.MaxContentWidth),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Print / PDF Action Banner
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = NavyDark)
-            ) {
+            PremiumHeroCard(goldBorderAlpha = 0.55f, contentPadding = PaddingValues(14.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1093,13 +1073,13 @@ private fun DigitalAgreementTabContent(
                         Text(
                             text = "Formal Legal Engagement Deed",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = semantic.onHero,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "A4 print-ready Indian format • Save as PDF or send to Printer",
                             style = MaterialTheme.typography.labelSmall,
-                            color = GoldBright
+                            color = semantic.goldBright
                         )
                     }
                     Spacer(Modifier.width(10.dp))
@@ -1118,8 +1098,9 @@ private fun DigitalAgreementTabContent(
                                 onError = onShowMessage
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
-                        modifier = Modifier.testTag("workspace_print_agreement_button")
+                        shape = AppDesignTokens.InputShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = semantic.goldBright, contentColor = semantic.heroEnd),
+                        modifier = Modifier.height(48.dp).testTag("workspace_print_agreement_button")
                     ) {
                         Icon(Icons.Filled.Print, contentDescription = "Print Agreement", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1132,12 +1113,8 @@ private fun DigitalAgreementTabContent(
         // Advocate Chamber Logo Branding Controls (Visible to Advocate only while matter is open)
         if (isAdvocate && !isClosed) {
             item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PremiumSurfaceCard(accentBorder = semantic.goldBorder, contentPadding = PaddingValues(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1183,7 +1160,8 @@ private fun DigitalAgreementTabContent(
                                 onClick = {
                                     logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
-                                modifier = Modifier.weight(1f).testTag("agreement_upload_logo_button")
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("agreement_upload_logo_button")
                             ) {
                                 Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1197,7 +1175,8 @@ private fun DigitalAgreementTabContent(
                                         onSaveChamberLogo(null)
                                         if (!isClosed) onUpdateAgreementLogo(null, false)
                                     },
-                                    modifier = Modifier.testTag("agreement_remove_logo_button")
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier.height(48.dp).testTag("agreement_remove_logo_button")
                                 ) {
                                     Text("Remove")
                                 }
@@ -1210,12 +1189,11 @@ private fun DigitalAgreementTabContent(
 
         // Formal Indian Legal Engagement Agreement Sheet Card
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(2.dp, GoldAccent)
+            PremiumSurfaceCard(
+                accentBorder = semantic.gold,
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Letterhead Header (with optional Advocate Chamber Logo)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1237,11 +1215,11 @@ private fun DigitalAgreementTabContent(
                             } else {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = NavyDark,
+                                    color = semantic.heroMid,
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = GoldAccent)
+                                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = semantic.goldBright)
                                     }
                                 }
                             }
@@ -1250,7 +1228,7 @@ private fun DigitalAgreementTabContent(
                                     text = "LEGAL ENGAGEMENT & RETAINER AGREEMENT",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = NavyPrimary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = "Ref: AGR-${enquiry.id.take(10).uppercase()} • IT Act s.10A",
@@ -1260,21 +1238,15 @@ private fun DigitalAgreementTabContent(
                                 )
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (agreementStatus == AgreementStatus.DUAL_SIGNED) EscrowEmeraldBg else GoldContainer
-                        ) {
-                            Text(
-                                text = agreementStatus.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (agreementStatus == AgreementStatus.DUAL_SIGNED) EscrowEmerald else OnGoldContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Spacer(Modifier.width(6.dp))
+                        PremiumStatusPill(
+                            label = agreementStatus.label,
+                            foreground = if (agreementStatus == AgreementStatus.DUAL_SIGNED) semantic.escrow else semantic.onGoldBg,
+                            background = if (agreementStatus == AgreementStatus.DUAL_SIGNED) semantic.escrowBg else semantic.goldBg
+                        )
                     }
 
-                    HorizontalDivider(color = GoldAccent.copy(alpha = 0.6f))
+                    HorizontalDivider(color = semantic.goldBorder)
 
                     // Parties & Jurisdiction Formal Box
                     Row(
@@ -1312,15 +1284,15 @@ private fun DigitalAgreementTabContent(
                     // Matter & Schedule Summary Strip
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = GoldContainer.copy(alpha = 0.35f),
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f))
+                        color = semantic.goldBg.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, semantic.goldBorder)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = "MATTER SCHEDULE: ${enquiry.subject}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
+                                color = semantic.onGoldBg
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1333,11 +1305,11 @@ private fun DigitalAgreementTabContent(
                                     fontFamily = MonoFontFamily,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = NavyPrimary
+                                    color = semantic.onGoldBg
                                 )
                             }
                             if (milestones.isNotEmpty()) {
-                                HorizontalDivider(color = GoldAccent.copy(alpha = 0.35f))
+                                HorizontalDivider(color = semantic.goldBorder)
                                 milestones.sortedBy { it.orderIndex }.forEachIndexed { idx, ms ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1365,7 +1337,7 @@ private fun DigitalAgreementTabContent(
                         text = "OPERATIVE COVENANTS & TERMS OF ENGAGEMENT",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary
+                        color = MaterialTheme.colorScheme.primary
                     )
 
                     if (isAdvocate && agreementStatus != AgreementStatus.DUAL_SIGNED && !isClosed) {
@@ -1374,6 +1346,8 @@ private fun DigitalAgreementTabContent(
                             onValueChange = { termsText = it.take(5000) },
                             label = { Text("Formal Engagement Clauses (Editable before Dual-Sign)") },
                             minLines = 6,
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -1382,12 +1356,14 @@ private fun DigitalAgreementTabContent(
                             label = { Text("Bounded Max Revision Rounds (0-10)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         ) {
                             Text(
                                 text = termsText,
@@ -1398,7 +1374,7 @@ private fun DigitalAgreementTabContent(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    HorizontalDivider(color = semantic.cardBorder)
 
                     // Dual Execution Signature Blocks
                     Row(
@@ -1422,26 +1398,26 @@ private fun DigitalAgreementTabContent(
                     if (!enquiry.agreementHash.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = IntegrityTealBg
+                            color = semantic.tealBg
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Verified, contentDescription = "Sealed", tint = IntegrityTeal, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Verified, contentDescription = "Sealed", tint = semantic.teal, modifier = Modifier.size(18.dp))
                                 Column {
                                     Text(
                                         text = "SHA-256 Tamper-Evident Contract Seal",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = IntegrityTeal,
+                                        color = semantic.teal,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = SecurityEngine.shortHash(enquiry.agreementHash),
                                         fontFamily = MonoFontFamily,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = IntegrityTeal
+                                        color = semantic.teal
                                     )
                                 }
                             }
@@ -1472,23 +1448,29 @@ private fun DigitalAgreementTabContent(
                                     customLogoUri
                                 )
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace_sign_agreement_button")
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(AppDesignTokens.ButtonHeight)
+                                .testTag("workspace_sign_agreement_button")
                         ) {
                             Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                when {
+                                text = when {
                                     isAdvocate && clientSigned -> "Counter-Sign Agreement as Advocate"
                                     isAdvocate -> "Sign Agreement as Advocate"
                                     advocateSigned -> "Counter-Sign Agreement as Client"
                                     else -> "Sign Agreement as Client"
-                                }
+                                },
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -1499,11 +1481,12 @@ private fun SignatureStatusChip(
     signedAtLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.appColors
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = if (signed) EscrowEmeraldBg else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (signed) EscrowEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline)
+        color = if (signed) semantic.escrowBg else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, if (signed) semantic.escrow.copy(alpha = 0.5f) else semantic.cardBorder)
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(role, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1511,7 +1494,7 @@ private fun SignatureStatusChip(
                 text = if (signed) "Signed & Verified" else "Awaiting Signature",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (signed) EscrowEmerald else WarningAmber
+                color = if (signed) semantic.escrow else semantic.warning
             )
             if (signed && !signedAtLabel.isNullOrBlank()) {
                 Text(
@@ -1531,43 +1514,52 @@ private fun MatterEscrowTabContent(
     onOpenFullHub: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val context = LocalContext.current
-    LazyColumn(
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = AppDesignTokens.MaxContentWidth),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             OutlinedButton(
                 onClick = onOpenFullHub,
-                modifier = Modifier.fillMaxWidth().testTag("workspace_open_escrow_hub_button")
+                shape = AppDesignTokens.InputShape,
+                border = BorderStroke(1.dp, semantic.goldBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(AppDesignTokens.ButtonHeight)
+                    .testTag("workspace_open_escrow_hub_button")
             ) {
                 Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Open Full Pro Escrow, Refunds & GST Invoice Hub")
+                Text("Open Full Pro Escrow, Refunds & GST Invoice Hub", fontWeight = FontWeight.SemiBold)
             }
         }
         if (payments.isEmpty()) {
             item {
-                Text(
-                    text = "No escrow deposits or invoices for this matter yet. Fund a milestone from the Milestones tab or create an invoice from the Escrow Hub.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp)
+                EmptyStateCard(
+                    icon = Icons.Filled.AccountBalanceWallet,
+                    illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                    title = "No Escrow Records Yet",
+                    subtitle = "No escrow deposits or invoices for this matter yet. Fund a milestone from the Milestones tab or create an invoice from the Escrow Hub."
                 )
             }
         } else {
             items(payments, key = { it.id }) { pay ->
                 val status = PaymentStatus.fromWire(pay.status)
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PremiumSurfaceCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = pay.invoiceNumber,
@@ -1575,11 +1567,15 @@ private fun MatterEscrowTabContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = status.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (status == PaymentStatus.RELEASED || status == PaymentStatus.PAID) VerifiedGreen else GoldAccent,
-                                fontWeight = FontWeight.Bold
+                            val (sBg, sFg) = if (status == PaymentStatus.RELEASED || status == PaymentStatus.PAID) {
+                                semantic.successBg to semantic.success
+                            } else {
+                                semantic.goldBg to semantic.onGoldBg
+                            }
+                            PremiumStatusPill(
+                                label = status.label,
+                                foreground = sFg,
+                                background = sBg
                             )
                         }
                         Text(pay.description, style = MaterialTheme.typography.bodySmall)
@@ -1598,7 +1594,7 @@ private fun MatterEscrowTabContent(
                                 Text(
                                     text = if (pay.verifyLedgerIntegrity()) "SHA-256 Verified" else "Legacy Entry",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = IntegrityTeal
+                                    color = semantic.teal
                                 )
                             }
                             OutlinedButton(
@@ -1610,7 +1606,8 @@ private fun MatterEscrowTabContent(
                                         onError = onShowMessage
                                     )
                                 },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = AppDesignTokens.InputShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("workspace_print_pay_${pay.id}")
                             ) {
                                 Icon(Icons.Filled.Print, contentDescription = "Print Receipt", modifier = Modifier.size(15.dp))
@@ -1622,6 +1619,7 @@ private fun MatterEscrowTabContent(
                 }
             }
         }
+    }
     }
 }
 
@@ -1648,6 +1646,8 @@ private fun AddMilestoneProposalDialog(
                     label = { Text("Milestone Title *") },
                     placeholder = { Text("e.g., Title Search & Legal Opinion Draft") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1656,6 +1656,8 @@ private fun AddMilestoneProposalDialog(
                     label = { Text("Deliverable Scope *") },
                     placeholder = { Text("Exact legal drafting, filing, or representation deliverable...") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1664,6 +1666,8 @@ private fun AddMilestoneProposalDialog(
                     label = { Text("Base Fee (INR) *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1672,6 +1676,8 @@ private fun AddMilestoneProposalDialog(
                         onValueChange = { dueLabel = it },
                         label = { Text("Target Timeline") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.weight(1.6f)
                     )
                     OutlinedTextField(
@@ -1680,6 +1686,8 @@ private fun AddMilestoneProposalDialog(
                         label = { Text("Revisions") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.weight(0.9f)
                     )
                 }
@@ -1726,6 +1734,8 @@ private fun SubmitDeliverableDialog(
                     onValueChange = { note = it },
                     label = { Text("Deliverable Summary / Legal Notes *") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1734,6 +1744,8 @@ private fun SubmitDeliverableDialog(
                     label = { Text("Document / Draft Reference Name") },
                     placeholder = { Text("e.g., Legal_Opinion_Draft_v1.pdf") },
                     singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1773,6 +1785,8 @@ private fun RequestRevisionDialog(
                     onValueChange = { feedback = it },
                     label = { Text("Revision Feedback *") },
                     minLines = 3,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1795,6 +1809,7 @@ private fun SandboxFundMilestoneDialog(
     onDismiss: () -> Unit,
     onConfirmFund: (applyGst18: Boolean, method: SandboxPaymentMethod) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     var applyGst by remember { mutableStateOf(false) }
     var selectedMethod by remember { mutableStateOf(SandboxPaymentMethod.SANDBOX_UPI) }
     val breakdown = remember(milestone.amountInr, applyGst) {
@@ -1811,11 +1826,11 @@ private fun SandboxFundMilestoneDialog(
         title = { Text("Fund Sandbox Escrow Vault") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(shape = RoundedCornerShape(8.dp), color = WarningAmberBg) {
+                Surface(shape = RoundedCornerShape(8.dp), color = semantic.goldBg) {
                     Text(
                         text = "SANDBOX TEST MODE — ₹0 real money is charged. Tests full Escrow, Release, Refund & GST Invoice flow.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = WarningAmber,
+                        color = semantic.onGoldBg,
                         modifier = Modifier.padding(10.dp)
                     )
                 }

@@ -10,38 +10,46 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.width
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
 import com.example.data.PlatformComplianceConfig
 import com.example.data.UserProfile
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.BciComplianceBanner
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumKpiTile
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatShortDate
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
 @Composable
@@ -53,6 +61,7 @@ fun AgentDashboardScreen(
     onOpenChat: (LegalEnquiry) -> Unit,
     onOpenWorkspace: (LegalEnquiry) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
 
     LazyColumn(
@@ -63,45 +72,53 @@ fun AgentDashboardScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        UserAvatar(
-                            name = userProfile?.displayName ?: "Agent",
-                            photoUrl = userProfile?.photoUrl,
-                            sizeDp = 52,
-                            showGoldRing = true
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Authorized Agent Dashboard", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = userProfile?.agencyName?.takeIf { it.isNotBlank() } ?: (userProfile?.displayName ?: "Authorized Coordinator"),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = GoldAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Submit authorized client requirements and monitor enquiry milestones transparently.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+            PremiumHeroCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UserAvatar(
+                        name = userProfile?.displayName ?: "Agent",
+                        photoUrl = userProfile?.photoUrl,
+                        sizeDp = 54,
+                        showGoldRing = true
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onDiscoverAdvocates) {
-                        Icon(Icons.Filled.Search, contentDescription = null)
-                        Text("  Find Advocate for Client")
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Authorized Agent Dashboard",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = semantic.onHero,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = userProfile?.agencyName?.takeIf { it.isNotBlank() } ?: (userProfile?.displayName ?: "Authorized Coordinator"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = semantic.goldBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Submit authorized client requirements and monitor enquiry milestones transparently.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.onHeroMuted
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = onDiscoverAdvocates,
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = semantic.goldBright,
+                        contentColor = semantic.heroEnd
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Find Advocate for Client", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -118,93 +135,127 @@ fun AgentDashboardScreen(
 
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AgentMetricCard("Submitted", "${enquiries.size}", Modifier.weight(1f))
-                AgentMetricCard(
-                    "Active",
-                    "${enquiries.count { it.status in listOf("DISCUSSION", "CONFIRMED", "IN_PROGRESS") }}",
-                    Modifier.weight(1f)
+                PremiumKpiTile(
+                    label = "Submitted",
+                    value = "${enquiries.size}",
+                    icon = Icons.Filled.Badge,
+                    tint = MaterialTheme.colorScheme.primary,
+                    tintBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f)
                 )
-                AgentMetricCard(
-                    "Completed",
-                    "${enquiries.count { it.status == "COMPLETED" }}",
-                    Modifier.weight(1f)
+                PremiumKpiTile(
+                    label = "Active",
+                    value = "${enquiries.count { it.status in listOf("DISCUSSION", "CONFIRMED", "IN_PROGRESS") }}",
+                    icon = Icons.Filled.WorkHistory,
+                    tint = semantic.gold,
+                    tintBg = semantic.goldBg,
+                    modifier = Modifier.weight(1f)
+                )
+                PremiumKpiTile(
+                    label = "Completed",
+                    value = "${enquiries.count { it.status == "COMPLETED" }}",
+                    icon = Icons.Filled.CheckCircle,
+                    tint = semantic.success,
+                    tintBg = semantic.successBg,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
 
         item {
-            Text("Tracked Client Enquiries", style = MaterialTheme.typography.titleMedium)
+            PremiumSectionHeader(
+                title = "Tracked Client Enquiries",
+                subtitle = "${enquiries.size} coordinator records"
+            )
         }
 
-        if (enquiries.isEmpty()) {
-            item {
+        when (enquiriesState) {
+            is UiState.Loading -> item {
+                PremiumShimmerLoadingList(itemCount = 3)
+            }
+            is UiState.Error -> item {
                 EmptyStateCard(
-                    icon = Icons.Filled.Badge,
-                    title = "No Client Enquiries Submitted Yet",
-                    subtitle = "Use Discover to locate a nearby advocate and submit an authorized client requirement.",
-                    actionLabel = "Discover Advocates",
-                    onAction = onDiscoverAdvocates
+                    title = "Unable to load enquiries",
+                    subtitle = enquiriesState.message,
+                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
                 )
             }
-        } else {
-            items(enquiries, key = { it.id }) { enq ->
-                val st = EnquiryStatus.fromWire(enq.status)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
+            is UiState.Success -> {
+                if (enquiries.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Badge,
+                            title = "No Client Enquiries Submitted Yet",
+                            subtitle = "Use Discover to locate a nearby advocate and submit an authorized client requirement.",
+                            actionLabel = "Discover Advocates",
+                            onAction = onDiscoverAdvocates,
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                        )
+                    }
+                } else {
+                    items(enquiries, key = { it.id }) { enq ->
+                        val st = EnquiryStatus.fromWire(enq.status)
+                        Card(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            shape = AppDesignTokens.CardShape,
+                            colors = CardDefaults.cardColors(containerColor = semantic.cardSurface),
+                            border = BorderStroke(1.dp, semantic.cardBorder)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                UserAvatar(
-                                    name = enq.advocateName,
-                                    photoUrl = enq.advocatePhotoUrl,
-                                    sizeDp = 38,
-                                    showGoldRing = true
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Client: ${enq.clientName} • Adv: ${enq.advocateName}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        UserAvatar(
+                                            name = enq.advocateName,
+                                            photoUrl = enq.advocatePhotoUrl,
+                                            sizeDp = 42,
+                                            showGoldRing = true
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(enq.subject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Client: ${enq.clientName} • Adv: ${enq.advocateName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    PremiumStatusPill(
+                                        label = st.label,
+                                        foreground = if (st == EnquiryStatus.COMPLETED) semantic.success else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        background = if (st == EnquiryStatus.COMPLETED) semantic.successBg else MaterialTheme.colorScheme.primaryContainer
+                                    )
                                 }
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                Text(st.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                            }
-                        }
-                        Text("${enq.practiceArea} • ${enq.district}, ${enq.state} • ${formatShortDate(enq.updatedAt ?: enq.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { onOpenWorkspace(enq) }, modifier = Modifier.weight(1f)) {
-                                Text("Milestones")
-                            }
-                            OutlinedButton(onClick = { onOpenChat(enq) }, modifier = Modifier.weight(1f)) {
-                                Text(if (st.terminal()) "Chat Archive" else "Chat")
+                                Text(
+                                    "${enq.practiceArea} • ${enq.district}, ${enq.state} • ${formatShortDate(enq.updatedAt ?: enq.createdAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = { onOpenWorkspace(enq) },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Text("Milestones", fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenChat(enq) },
+                                        shape = AppDesignTokens.InputShape,
+                                        border = BorderStroke(1.dp, semantic.goldBorder),
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (st.terminal()) "Chat Archive" else "Chat")
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AgentMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-    ) {
-        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -49,12 +52,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -84,20 +85,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.DocumentAttachmentHelper
 import com.example.core.EncodedAttachment
 import com.example.data.ChatMessage
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.DocumentPreviewDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FileComplaintDialog
+import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatShortDate
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.VerifiedGreen
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.launch
 
@@ -117,139 +122,121 @@ fun MessagesListScreen(
     currentUserId: String,
     onOpenChat: (LegalEnquiry) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
+    val semantic = MaterialTheme.appColors
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Confidential Legal Conversations",
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            text = "Protected advocate–client channels with document viewing, PDFs, images & block safety.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth)
+                .padding(horizontal = AppSpacing.md)
+        ) {
+            Spacer(modifier = Modifier.height(AppSpacing.sm))
+            PremiumSectionHeader(
+                title = "Confidential Legal Conversations",
+                subtitle = "Protected advocate–client channels with document viewing, PDFs, images & block safety."
+            )
+            Spacer(modifier = Modifier.height(AppSpacing.sm))
 
-        when (enquiriesState) {
-            is UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            when (enquiriesState) {
+                is UiState.Loading -> {
+                    PremiumShimmerLoadingList(itemCount = 4)
                 }
-            }
-            is UiState.Error -> {
-                EmptyStateCard(
-                    icon = Icons.Filled.Forum,
-                    title = "Unable to load messages",
-                    subtitle = enquiriesState.message
-                )
-            }
-            is UiState.Success -> {
-                if (enquiriesState.data.isEmpty()) {
+                is UiState.Error -> {
                     EmptyStateCard(
                         icon = Icons.Filled.Forum,
-                        title = "No conversations yet",
-                        subtitle = "Submit a legal enquiry to an advocate to start a confidential 1-to-1 conversation and exchange case documents."
+                        title = "Unable to load messages",
+                        subtitle = enquiriesState.message
                     )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(enquiriesState.data, key = { it.id }) { enquiry ->
-                            val isClient = enquiry.clientId == currentUserId
-                            val counterpartName = if (isClient) enquiry.advocateName else enquiry.clientName
-                            val counterpartPhoto = if (isClient) enquiry.advocatePhotoUrl else enquiry.clientPhotoUrl
-                            val status = EnquiryStatus.fromWire(enquiry.status)
-                            val isBlocked = enquiry.blockedByUids.isNotEmpty()
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenChat(enquiry) }
-                                    .testTag("chat_thread_${enquiry.id}"),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isBlocked) ErrorCrimson.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                                )
-                            ) {
-                                Row(
+                }
+                is UiState.Success -> {
+                    if (enquiriesState.data.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Forum,
+                            illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                            title = "No conversations yet",
+                            subtitle = "Submit a legal enquiry to an advocate to start a confidential 1-to-1 conversation and exchange case documents."
+                        )
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(enquiriesState.data, key = { it.id }) { enquiry ->
+                                val isClient = enquiry.clientId == currentUserId
+                                val counterpartName = if (isClient) enquiry.advocateName else enquiry.clientName
+                                val counterpartPhoto = if (isClient) enquiry.advocatePhotoUrl else enquiry.clientPhotoUrl
+                                val status = EnquiryStatus.fromWire(enquiry.status)
+                                val isBlocked = enquiry.blockedByUids.isNotEmpty()
+                                PremiumSurfaceCard(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .clickable { onOpenChat(enquiry) }
+                                        .testTag("chat_thread_${enquiry.id}"),
+                                    accentBorder = if (isBlocked) semantic.error.copy(alpha = 0.55f) else null,
+                                    contentPadding = PaddingValues(14.dp)
                                 ) {
-                                    UserAvatar(
-                                        name = counterpartName,
-                                        photoUrl = counterpartPhoto,
-                                        sizeDp = 48,
-                                        showGoldRing = isClient
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = counterpartName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (isBlocked) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Surface(
-                                                    color = ErrorCrimsonBg,
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "BLOCKED",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = ErrorCrimson,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        UserAvatar(
+                                            name = counterpartName,
+                                            photoUrl = counterpartPhoto,
+                                            sizeDp = 48,
+                                            showGoldRing = isClient
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = counterpartName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isBlocked) {
+                                                    PremiumStatusPill(
+                                                        label = "BLOCKED",
+                                                        foreground = semantic.error,
+                                                        background = semantic.errorBg
                                                     )
-                                                }
-                                            } else if (status.terminal()) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (status == EnquiryStatus.COMPLETED) "COMPLETED" else "ARCHIVED",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                } else if (status.terminal()) {
+                                                    PremiumStatusPill(
+                                                        label = if (status == EnquiryStatus.COMPLETED) "COMPLETED" else "ARCHIVED",
+                                                        foreground = semantic.onGoldBg,
+                                                        background = semantic.goldBg
                                                     )
                                                 }
                                             }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = enquiry.subject,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "${enquiry.practiceArea} • ${status.label}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.gold
+                                            )
                                         }
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = enquiry.subject,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "${enquiry.practiceArea} • ${status.label}",
+                                            text = formatShortDate(enquiry.updatedAt ?: enquiry.createdAt),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = formatShortDate(enquiry.updatedAt ?: enquiry.createdAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -337,124 +324,156 @@ fun EnquiryChatScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        UserAvatar(
-                            name = counterpartName,
-                            photoUrl = counterpartPhoto,
-                            sizeDp = 38,
-                            showGoldRing = isClient
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = counterpartName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            UserAvatar(
+                                name = counterpartName,
+                                photoUrl = counterpartPhoto,
+                                sizeDp = 38,
+                                showGoldRing = isClient
                             )
-                            Text(
-                                text = enquiry.subject,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = counterpartName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.onHero,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = enquiry.subject,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.goldBright,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = semantic.onHero
                             )
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showReportDialog = true },
-                        modifier = Modifier.testTag("chat_report_button")
-                    ) {
-                        Icon(Icons.Filled.Report, contentDescription = "Report user")
-                    }
-                    if (!isMatterClosed) {
+                    },
+                    actions = {
                         IconButton(
-                            onClick = { showBlockConfirmDialog = true },
-                            modifier = Modifier.testTag("chat_block_button")
+                            onClick = { showReportDialog = true },
+                            modifier = Modifier.testTag("chat_report_button")
                         ) {
                             Icon(
-                                imageVector = if (blockedByMe) Icons.Filled.CheckCircle else Icons.Filled.Block,
-                                contentDescription = if (blockedByMe) "Unblock user" else "Block user",
-                                tint = if (blockedByMe) VerifiedGreen else ErrorCrimson
+                                Icons.Filled.Report,
+                                contentDescription = "Report user",
+                                tint = semantic.onHero
                             )
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                        if (!isMatterClosed) {
+                            IconButton(
+                                onClick = { showBlockConfirmDialog = true },
+                                modifier = Modifier.testTag("chat_block_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (blockedByMe) Icons.Filled.CheckCircle else Icons.Filled.Block,
+                                    contentDescription = if (blockedByMe) "Unblock user" else "Block user",
+                                    tint = if (blockedByMe) semantic.success else semantic.error
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = semantic.heroMid,
+                        titleContentColor = semantic.onHero,
+                        navigationIconContentColor = semantic.onHero,
+                        actionIconContentColor = semantic.onHero
+                    )
                 )
-            )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = semantic.gold.copy(alpha = 0.35f)
+                )
+            }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = AppDesignTokens.MaxContentWidth)
+                .imePadding()
         ) {
             // Case context banner + Workspace & Case Docs shortcut
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                color = semantic.cardElevated,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "${enquiry.practiceArea} • ${matterStatus.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = semantic.gold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${enquiry.practiceArea} • ${matterStatus.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (onOpenWorkspace != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AssistChip(
+                                onClick = onOpenWorkspace,
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.WorkOutline,
+                                        contentDescription = null,
+                                        tint = semantic.gold,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        "Workspace & Docs",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                modifier = Modifier.testTag("chat_open_workspace_chip")
+                            )
+                        }
                     }
-                    if (onOpenWorkspace != null) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        AssistChip(
-                            onClick = onOpenWorkspace,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.WorkOutline,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    "Workspace & Docs",
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            modifier = Modifier.testTag("chat_open_workspace_chip")
-                        )
-                    }
+                    HorizontalDivider(color = semantic.cardBorder)
                 }
             }
 
@@ -465,10 +484,10 @@ fun EnquiryChatScreen(
                     .fillMaxWidth()
             ) {
                 when (messagesState) {
-                    is UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 4)
                     is UiState.Error -> Text(
                         text = messagesState.message,
-                        color = MaterialTheme.colorScheme.error,
+                        color = semantic.error,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(16.dp)
@@ -478,13 +497,14 @@ fun EnquiryChatScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(24.dp),
+                                    .padding(20.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "Start your confidential case discussion about \"${enquiry.subject}\". Attach PDFs, case photos, or legal drafts safely using the toolbar below — tap any sent document to view or open it.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                EmptyStateCard(
+                                    icon = Icons.Filled.Forum,
+                                    illustrationRes = R.drawable.img_empty_chambers_1797421712140,
+                                    title = "Confidential Channel Ready",
+                                    subtitle = "Start your discussion about \"${enquiry.subject}\". Attach PDFs, case photos, or legal drafts safely using the toolbar below."
                                 )
                             }
                         } else {
@@ -512,23 +532,26 @@ fun EnquiryChatScreen(
                                         }
 
                                         Surface(
-                                            modifier = Modifier.widthIn(max = 285.dp),
+                                            modifier = Modifier.widthIn(max = 292.dp),
                                             shape = RoundedCornerShape(
-                                                topStart = 16.dp,
-                                                topEnd = 16.dp,
-                                                bottomStart = if (isMe) 16.dp else 4.dp,
-                                                bottomEnd = if (isMe) 4.dp else 16.dp
+                                                topStart = 18.dp,
+                                                topEnd = 18.dp,
+                                                bottomStart = if (isMe) 18.dp else 4.dp,
+                                                bottomEnd = if (isMe) 4.dp else 18.dp
                                             ),
-                                            color = if (isMe) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 1.dp,
-                                            border = if (!isMe) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)) else null
+                                            color = if (isMe) semantic.heroMid else semantic.cardSurface,
+                                            tonalElevation = if (semantic.isDark) 0.dp else 1.dp,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isMe) semantic.gold.copy(alpha = 0.4f) else semantic.cardBorder
+                                            )
                                         ) {
                                             Column(modifier = Modifier.padding(12.dp)) {
                                                 Text(
                                                     text = "${msg.senderName} (${msg.senderRole})",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isMe) GoldAccent
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isMe) semantic.goldBright
                                                     else MaterialTheme.colorScheme.primary
                                                 )
                                                 Spacer(modifier = Modifier.height(4.dp))
@@ -546,7 +569,7 @@ fun EnquiryChatScreen(
                                                 Text(
                                                     text = msg.body,
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                                    color = if (isMe) semantic.onHero else MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Spacer(modifier = Modifier.height(4.dp))
                                                 Row(
@@ -557,7 +580,7 @@ fun EnquiryChatScreen(
                                                     Text(
                                                         text = formatShortDate(msg.createdAt),
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isMe) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                                        color = if (isMe) semantic.onHeroMuted
                                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                     if (isMe) {
@@ -565,7 +588,7 @@ fun EnquiryChatScreen(
                                                         Icon(
                                                             imageVector = Icons.Filled.DoneAll,
                                                             contentDescription = if (msg.readByRecipient) "Read" else "Sent",
-                                                            tint = if (msg.readByRecipient) VerifiedGreen else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.65f),
+                                                            tint = if (msg.readByRecipient) semantic.success else semantic.onHeroMuted,
                                                             modifier = Modifier.size(14.dp)
                                                         )
                                                     }
@@ -653,9 +676,8 @@ fun EnquiryChatScreen(
             // Bottom Composer OR Archived Read-Only Banner OR Blocked Safety Banner
             if (isMatterClosed) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                    color = semantic.cardElevated,
+                    border = BorderStroke(1.dp, semantic.goldBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("chat_archived_banner")
@@ -669,14 +691,14 @@ fun EnquiryChatScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = semantic.goldBg,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = "Chat Archived",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = semantic.onGoldBg,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -698,7 +720,7 @@ fun EnquiryChatScreen(
                 }
             } else if (threadIsBlocked) {
                 Surface(
-                    color = ErrorCrimsonBg,
+                    color = semantic.errorBg,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("chat_blocked_banner")
@@ -717,7 +739,7 @@ fun EnquiryChatScreen(
                             Icon(
                                 imageVector = Icons.Filled.Block,
                                 contentDescription = "Blocked",
-                                tint = ErrorCrimson,
+                                tint = semantic.error,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -728,7 +750,7 @@ fun EnquiryChatScreen(
                                     else -> "This conversation is currently blocked."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ErrorCrimson,
+                                color = semantic.error,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -736,108 +758,113 @@ fun EnquiryChatScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = { showBlockConfirmDialog = true },
-                                border = BorderStroke(1.dp, ErrorCrimson),
+                                border = BorderStroke(1.dp, semantic.error),
                                 modifier = Modifier.testTag("chat_unblock_banner_button")
                             ) {
-                                Text("Unblock", color = ErrorCrimson, style = MaterialTheme.typography.labelMedium)
+                                Text("Unblock", color = semantic.error, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                 }
             } else {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp,
+                    color = semantic.cardElevated,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box {
-                            IconButton(
-                                onClick = { showAttachMenu = true },
-                                enabled = !isEncodingAttachment,
-                                modifier = Modifier.testTag("chat_attach_menu_button")
-                            ) {
-                                Icon(Icons.Filled.AttachFile, contentDescription = "Attach document or PDF")
-                            }
-                            DropdownMenu(
-                                expanded = showAttachMenu,
-                                onDismissRequest = { showAttachMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Attach PDF Document") },
-                                    leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        documentPicker.launch(arrayOf("application/pdf"))
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Attach Image / Photo") },
-                                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Attach Other File (DOC, TXT...)") },
-                                    leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
-                                    onClick = {
-                                        showAttachMenu = false
-                                        documentPicker.launch(arrayOf("*/*"))
-                                    }
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            enabled = !isEncodingAttachment,
-                            modifier = Modifier.testTag("chat_attach_image_button")
-                        ) {
-                            Icon(Icons.Filled.Image, contentDescription = "Attach Image")
-                        }
-                        OutlinedTextField(
-                            value = draftText,
-                            onValueChange = { draftText = it },
-                            placeholder = { Text("Write a secure message...") },
-                            singleLine = false,
-                            maxLines = 3,
+                    Column {
+                        HorizontalDivider(color = semantic.cardBorder)
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("chat_message_input")
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        IconButton(
-                            onClick = {
-                                val att = pendingAttachment
-                                val textToSend = draftText.trim().ifBlank {
-                                    if (att != null) "Shared document: ${att.fileName}" else ""
-                                }
-                                if (textToSend.isNotBlank()) {
-                                    onSendMessage(textToSend, att)
-                                    draftText = ""
-                                    pendingAttachment = null
-                                }
-                            },
-                            enabled = !isEncodingAttachment && (draftText.isNotBlank() || pendingAttachment != null),
-                            modifier = Modifier.testTag("chat_send_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send message",
-                                tint = MaterialTheme.colorScheme.primary
+                            Box {
+                                IconButton(
+                                    onClick = { showAttachMenu = true },
+                                    enabled = !isEncodingAttachment,
+                                    modifier = Modifier.testTag("chat_attach_menu_button")
+                                ) {
+                                    Icon(Icons.Filled.AttachFile, contentDescription = "Attach document or PDF")
+                                }
+                                DropdownMenu(
+                                    expanded = showAttachMenu,
+                                    onDismissRequest = { showAttachMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Attach PDF Document") },
+                                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            documentPicker.launch(arrayOf("application/pdf"))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Attach Image / Photo") },
+                                        leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Attach Other File (DOC, TXT...)") },
+                                        leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            documentPicker.launch(arrayOf("*/*"))
+                                        }
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                enabled = !isEncodingAttachment,
+                                modifier = Modifier.testTag("chat_attach_image_button")
+                            ) {
+                                Icon(Icons.Filled.Image, contentDescription = "Attach Image")
+                            }
+                            OutlinedTextField(
+                                value = draftText,
+                                onValueChange = { draftText = it },
+                                placeholder = { Text("Write a secure message...") },
+                                singleLine = false,
+                                maxLines = 3,
+                                shape = AppDesignTokens.InputShape,
+                                colors = AppDesignTokens.outlinedTextFieldColors(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_message_input")
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            IconButton(
+                                onClick = {
+                                    val att = pendingAttachment
+                                    val textToSend = draftText.trim().ifBlank {
+                                        if (att != null) "Shared document: ${att.fileName}" else ""
+                                    }
+                                    if (textToSend.isNotBlank()) {
+                                        onSendMessage(textToSend, att)
+                                        draftText = ""
+                                        pendingAttachment = null
+                                    }
+                                },
+                                enabled = !isEncodingAttachment && (draftText.isNotBlank() || pendingAttachment != null),
+                                modifier = Modifier.testTag("chat_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send message",
+                                    tint = if (draftText.isNotBlank() || pendingAttachment != null) semantic.gold else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
         }
     }
 
@@ -861,7 +888,7 @@ fun EnquiryChatScreen(
                 Icon(
                     imageVector = if (blockedByMe) Icons.Filled.CheckCircle else Icons.Filled.Block,
                     contentDescription = null,
-                    tint = if (blockedByMe) VerifiedGreen else ErrorCrimson
+                    tint = if (blockedByMe) semantic.success else semantic.error
                 )
             },
             title = {
@@ -883,7 +910,7 @@ fun EnquiryChatScreen(
                         onBlockOrUnblockUser(counterpartUid, counterpartName, !blockedByMe)
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (blockedByMe) VerifiedGreen else ErrorCrimson
+                        containerColor = if (blockedByMe) semantic.success else semantic.error
                     ),
                     modifier = Modifier.testTag("confirm_block_toggle_button")
                 ) {
@@ -915,6 +942,7 @@ private fun ChatAttachmentBubbleCard(
     isMe: Boolean,
     onClick: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val thumbBitmap = remember(msg.attachmentData, msg.attachmentType) {
         if (msg.attachmentType == "IMAGE" && !msg.attachmentData.isNullOrBlank()) {
             DocumentAttachmentHelper.decodeBase64ToBitmap(msg.attachmentData)
@@ -924,12 +952,12 @@ private fun ChatAttachmentBubbleCard(
     val hasPayload = !msg.attachmentData.isNullOrBlank()
 
     Surface(
-        color = if (isMe) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
+        color = if (isMe) semantic.onHero.copy(alpha = 0.14f)
         else MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
             1.dp,
-            if (isMe) GoldAccent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            if (isMe) semantic.gold.copy(alpha = 0.45f) else semantic.cardBorder
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -957,7 +985,7 @@ private fun ChatAttachmentBubbleCard(
                         else -> Icons.Filled.Description
                     },
                     contentDescription = msg.attachmentType,
-                    tint = if (isMe) GoldAccent else MaterialTheme.colorScheme.primary,
+                    tint = if (isMe) semantic.goldBright else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -966,7 +994,7 @@ private fun ChatAttachmentBubbleCard(
                         text = msg.attachmentName ?: "Attachment",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = if (isMe) semantic.onHero else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -977,14 +1005,14 @@ private fun ChatAttachmentBubbleCard(
                             append(if (hasPayload) " • Tap to open" else " • Metadata only")
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isMe) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                        color = if (isMe) semantic.onHeroMuted
                         else MaterialTheme.colorScheme.primary
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = "Open document",
-                    tint = if (isMe) GoldAccent else MaterialTheme.colorScheme.primary,
+                    tint = if (isMe) semantic.goldBright else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
             }

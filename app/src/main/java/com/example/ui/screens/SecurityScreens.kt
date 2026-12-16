@@ -71,20 +71,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.core.AppPreferences
 import com.example.core.PinHashRecord
 import com.example.core.SecurityEngine
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldBright
+import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumPrimaryButton
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.appColors
 import kotlinx.coroutines.delay
 
 enum class PinDialogPurpose {
@@ -133,67 +139,66 @@ fun AppLockOverlayScreen(
         }
     }
 
+    val semantic = MaterialTheme.appColors
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(NavyDark, NavyPrimary, NavyElevated)
+                    colors = listOf(semantic.heroStart, semantic.heroMid, semantic.heroEnd)
                 )
             )
-            .padding(24.dp),
+            .safeDrawingPadding()
+            .padding(AppSpacing.xl),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
         ) {
             Surface(
                 shape = CircleShape,
-                color = GoldAccent.copy(alpha = 0.16f),
-                border = BorderStroke(1.5.dp, GoldAccent)
+                color = semantic.gold.copy(alpha = 0.16f),
+                border = BorderStroke(1.5.dp, semantic.gold)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = "Vault Locked",
-                    tint = GoldBright,
+                    tint = semantic.goldBright,
                     modifier = Modifier.padding(18.dp).size(34.dp)
                 )
             }
             Text(
                 text = "Hire Advocate Vault Locked",
                 style = MaterialTheme.typography.headlineSmall,
-                color = Color(0xFFFFFDF8),
+                color = semantic.onHero,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = "Enter your 4-digit App Security PIN or use device biometrics to continue.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFD6E2F5),
+                color = semantic.onHeroMuted,
                 textAlign = TextAlign.Center
             )
 
             PinDotsRow(length = enteredPin.length, total = 4, darkSurface = true)
 
             if (isLockedOut) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = WarningAmberBg
-                ) {
-                    Text(
-                        text = "Too many failed attempts. Try again in ${remainingLockSec}s.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = WarningAmber,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                }
+                PremiumStatusPill(
+                    label = "Too many failed attempts. Try again in ${remainingLockSec}s.",
+                    foreground = semantic.warning,
+                    background = semantic.warningBg
+                )
             } else if (errorText != null) {
                 Text(
                     text = errorText!!,
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFFFB4AB)
+                    color = semantic.error
                 )
             }
 
@@ -237,9 +242,12 @@ fun AppLockOverlayScreen(
                             onError = { msg -> errorText = msg }
                         )
                     },
-                    border = BorderStroke(1.dp, GoldAccent),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldBright),
-                    modifier = Modifier.testTag("app_lock_biometric_button")
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.gold),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.goldBright),
+                    modifier = Modifier
+                        .height(AppDesignTokens.ButtonHeight)
+                        .testTag("app_lock_biometric_button")
                 ) {
                     Icon(Icons.Filled.Fingerprint, contentDescription = "Biometric unlock")
                     Spacer(Modifier.width(8.dp))
@@ -249,8 +257,10 @@ fun AppLockOverlayScreen(
 
             TextButton(
                 onClick = { showForgotDialog = true },
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFD6E2F5)),
-                modifier = Modifier.testTag("app_lock_forgot_pin_button")
+                colors = ButtonDefaults.textButtonColors(contentColor = semantic.onHeroMuted),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("app_lock_forgot_pin_button")
             ) {
                 Text("Forgot App PIN? Sign out & reset")
             }
@@ -314,13 +324,15 @@ fun PinAuthModal(
         nowMs = System.currentTimeMillis()
     }
 
+    val semantic = MaterialTheme.appColors
+
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
                 imageVector = if (purpose == PinDialogPurpose.VERIFY_PAYMENT_PIN) Icons.Filled.Shield else Icons.Filled.Key,
                 contentDescription = "PIN Security",
-                tint = GoldAccent
+                tint = semantic.gold
             )
         },
         title = {
@@ -460,6 +472,7 @@ fun PinAuthModal(
 
 @Composable
 private fun PinDotsRow(length: Int, total: Int, darkSurface: Boolean) {
+    val semantic = MaterialTheme.appColors
     Row(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -473,15 +486,15 @@ private fun PinDotsRow(length: Int, total: Int, darkSurface: Boolean) {
                     .clip(CircleShape)
                     .background(
                         when {
-                            filled && darkSurface -> GoldBright
-                            filled -> NavyPrimary
-                            darkSurface -> Color.White.copy(alpha = 0.16f)
+                            filled && darkSurface -> semantic.goldBright
+                            filled -> MaterialTheme.colorScheme.primary
+                            darkSurface -> semantic.onHero.copy(alpha = 0.16f)
                             else -> MaterialTheme.colorScheme.surfaceVariant
                         }
                     )
                     .border(
                         width = 1.5.dp,
-                        color = if (filled) GoldAccent else MaterialTheme.colorScheme.outline,
+                        color = if (filled) semantic.gold else semantic.cardBorder,
                         shape = CircleShape
                     )
             )
@@ -496,6 +509,7 @@ private fun NumericPinPad(
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
@@ -514,12 +528,12 @@ private fun NumericPinPad(
                     } else {
                         Surface(
                             shape = CircleShape,
-                            color = if (darkSurface) Color.White.copy(alpha = 0.10f)
-                            else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (darkSurface) semantic.onHero.copy(alpha = 0.10f)
+                            else semantic.cardElevated,
                             border = BorderStroke(
                                 1.dp,
-                                if (darkSurface) GoldAccent.copy(alpha = 0.35f)
-                                else MaterialTheme.colorScheme.outline
+                                if (darkSurface) semantic.gold.copy(alpha = 0.38f)
+                                else semantic.cardBorder
                             ),
                             modifier = Modifier
                                 .size(60.dp)
@@ -534,7 +548,7 @@ private fun NumericPinPad(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.Backspace,
                                         contentDescription = "Backspace",
-                                        tint = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface
+                                        tint = if (darkSurface) semantic.onHero else MaterialTheme.colorScheme.onSurface
                                     )
                                 } else {
                                     Text(
@@ -542,7 +556,7 @@ private fun NumericPinPad(
                                         fontFamily = MonoFontFamily,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface
+                                        color = if (darkSurface) semantic.onHero else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -578,243 +592,211 @@ fun SecurityCenterScreen(
         preferences.hasPaymentPin
     ).count { it }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Security & Privacy Vault", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Zero-Trust Device & Payment Protection",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("security_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            PremiumSubScreenTopBar(
+                title = "Security & Privacy Vault",
+                subtitle = "Zero-Trust Device & Payment Protection",
+                onBack = onBack,
+                backTestTag = "security_back_button"
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f)),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.linearGradient(listOf(NavyDark, NavyPrimary, NavyElevated)))
-                            .padding(20.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = AppDesignTokens.MaxContentWidth),
+                contentPadding = PaddingValues(AppSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+            ) {
+                item {
+                    PremiumHeroCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = GoldAccent.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, GoldAccent)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.GppGood,
-                                        contentDescription = "Security Shield",
-                                        tint = GoldBright,
-                                        modifier = Modifier.padding(12.dp).size(26.dp)
-                                    )
-                                }
-                                Column {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_escrow_vault_seal_1797421711468),
+                                    contentDescription = "Sovereign Vault Protection",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.dp, semantic.gold.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Sovereign Vault Protection",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFFFFFDF8),
+                                        color = semantic.onHero,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "$activeShields of 4 Device Shields Active + Server-Side Rules Enforced",
+                                        text = "$activeShields of 4 Device Shields Active • Rules Enforced",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = GoldBright
+                                        color = semantic.goldBright
                                     )
                                 }
                             }
                             Text(
                                 text = "All PINs are derived locally via 120,000-round salted PBKDF2-HMAC-SHA256 and never leave your phone. Financial mutations are independently locked by Firestore state-machine rules and SHA-256 ledger seals.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFDCE6F7)
+                                color = semantic.onHeroMuted
                             )
                             if (preferences.appLockEnabled && preferences.hasAppPin) {
                                 OutlinedButton(
                                     onClick = onLockNow,
-                                    border = BorderStroke(1.dp, GoldAccent),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldBright),
-                                    modifier = Modifier.testTag("security_lock_now_button")
+                                    shape = AppDesignTokens.InputShape,
+                                    border = BorderStroke(1.dp, semantic.gold),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.goldBright),
+                                    modifier = Modifier
+                                        .height(AppDesignTokens.ButtonHeight)
+                                        .testTag("security_lock_now_button")
                                 ) {
                                     Icon(Icons.Filled.Lock, contentDescription = "Lock App Now", modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Test App Vault Lock Now")
+                                    Text("Test App Vault Lock Now", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            item {
-                SecurityToggleRowCard(
-                    icon = Icons.Filled.Lock,
-                    title = "App Vault PIN Lock",
-                    subtitle = if (preferences.hasAppPin) {
-                        "4-digit salted PBKDF2 PIN configured. Locks app on startup."
-                    } else {
-                        "Protect legal briefs, confidential chats & escrow vault with a 4-digit PIN."
-                    },
-                    checked = preferences.appLockEnabled && preferences.hasAppPin,
-                    testTag = "toggle_app_lock",
-                    onCheckedChange = { wantEnable ->
-                        if (wantEnable && !preferences.hasAppPin) {
-                            activePinSetup = PinDialogPurpose.CREATE_APP_PIN
+                item {
+                    SecurityToggleRowCard(
+                        icon = Icons.Filled.Lock,
+                        title = "App Vault PIN Lock",
+                        subtitle = if (preferences.hasAppPin) {
+                            "4-digit salted PBKDF2 PIN configured. Locks app on startup."
                         } else {
-                            onToggleAppLock(wantEnable)
-                        }
-                    },
-                    actionLabel = if (preferences.hasAppPin) "Change App PIN" else "Set Up App PIN",
-                    onActionClick = { activePinSetup = PinDialogPurpose.CREATE_APP_PIN }
-                )
-            }
-
-            item {
-                SecurityToggleRowCard(
-                    icon = Icons.Filled.Fingerprint,
-                    title = "Biometric / Device Lock",
-                    subtitle = if (biometricSupported) {
-                        "Use fingerprint, face, or device screen lock to unlock the vault and authorize sandbox payments."
-                    } else {
-                        "Enroll a fingerprint or screen lock in Android Settings to enable biometric unlock."
-                    },
-                    checked = preferences.biometricEnabled && biometricSupported,
-                    enabled = biometricSupported,
-                    testTag = "toggle_biometric_lock",
-                    onCheckedChange = { wantEnable ->
-                        if (wantEnable) {
-                            SecurityEngine.launchBiometricPrompt(
-                                context = context,
-                                title = "Enable Biometric Vault",
-                                subtitle = "Confirm your fingerprint or device credential",
-                                onSuccess = { onToggleBiometric(true) },
-                                onError = { /* Keep off if cancelled */ }
-                            )
-                        } else {
-                            onToggleBiometric(false)
-                        }
-                    }
-                )
-            }
-
-            item {
-                SecurityToggleRowCard(
-                    icon = Icons.Filled.NoPhotography,
-                    title = "Screenshot & Recents Shield (FLAG_SECURE)",
-                    subtitle = "Blocks screenshots, screen recording, and blanks your app preview in Android Recents.",
-                    checked = preferences.screenshotProtectionEnabled,
-                    testTag = "toggle_screenshot_shield",
-                    onCheckedChange = onToggleScreenshotShield
-                )
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(Icons.Filled.Security, contentDescription = "Payment PIN", tint = GoldAccent)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Payment Confirmation PIN",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (preferences.hasPaymentPin) {
-                                        "Active • Required before Funding Escrow, Releasing Payouts, Issuing Refunds & Signing Agreements."
-                                    } else {
-                                        "Not set yet • Set a 4-digit PIN to authorize every financial transaction."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            "Protect legal briefs, confidential chats & escrow vault with a 4-digit PIN."
+                        },
+                        checked = preferences.appLockEnabled && preferences.hasAppPin,
+                        testTag = "toggle_app_lock",
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !preferences.hasAppPin) {
+                                activePinSetup = PinDialogPurpose.CREATE_APP_PIN
+                            } else {
+                                onToggleAppLock(wantEnable)
                             }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (preferences.hasPaymentPin) EscrowEmeraldBg else WarningAmberBg
+                        },
+                        actionLabel = if (preferences.hasAppPin) "Change App PIN" else "Set Up App PIN",
+                        onActionClick = { activePinSetup = PinDialogPurpose.CREATE_APP_PIN }
+                    )
+                }
+
+                item {
+                    SecurityToggleRowCard(
+                        icon = Icons.Filled.Fingerprint,
+                        title = "Biometric / Device Lock",
+                        subtitle = if (biometricSupported) {
+                            "Use fingerprint, face, or device screen lock to unlock the vault and authorize sandbox payments."
+                        } else {
+                            "Enroll a fingerprint or screen lock in Android Settings to enable biometric unlock."
+                        },
+                        checked = preferences.biometricEnabled && biometricSupported,
+                        enabled = biometricSupported,
+                        testTag = "toggle_biometric_lock",
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable) {
+                                SecurityEngine.launchBiometricPrompt(
+                                    context = context,
+                                    title = "Enable Biometric Vault",
+                                    subtitle = "Confirm your fingerprint or device credential",
+                                    onSuccess = { onToggleBiometric(true) },
+                                    onError = { /* Keep off if cancelled */ }
+                                )
+                            } else {
+                                onToggleBiometric(false)
+                            }
+                        }
+                    )
+                }
+
+                item {
+                    SecurityToggleRowCard(
+                        icon = Icons.Filled.NoPhotography,
+                        title = "Screenshot & Recents Shield (FLAG_SECURE)",
+                        subtitle = "Blocks screenshots, screen recording, and blanks your app preview in Android Recents.",
+                        checked = preferences.screenshotProtectionEnabled,
+                        testTag = "toggle_screenshot_shield",
+                        onCheckedChange = onToggleScreenshotShield
+                    )
+                }
+
+                item {
+                    PremiumSurfaceCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                             ) {
-                                Text(
-                                    text = if (preferences.hasPaymentPin) "ACTIVE" else "SETUP",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (preferences.hasPaymentPin) EscrowEmerald else WarningAmber,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Icon(Icons.Filled.Security, contentDescription = "Payment PIN", tint = semantic.gold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Payment Confirmation PIN",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (preferences.hasPaymentPin) {
+                                            "Active • Required before Funding Escrow, Releasing Payouts, Issuing Refunds & Signing Agreements."
+                                        } else {
+                                            "Not set yet • Set a 4-digit PIN to authorize every financial transaction."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                PremiumStatusPill(
+                                    label = if (preferences.hasPaymentPin) "ACTIVE" else "SETUP",
+                                    foreground = if (preferences.hasPaymentPin) semantic.escrow else semantic.warning,
+                                    background = if (preferences.hasPaymentPin) semantic.escrowBg else semantic.warningBg
                                 )
                             }
-                        }
-                        Button(
-                            onClick = { activePinSetup = PinDialogPurpose.CREATE_PAYMENT_PIN },
-                            modifier = Modifier.fillMaxWidth().testTag("setup_payment_pin_button")
-                        ) {
-                            Icon(Icons.Filled.LockReset, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (preferences.hasPaymentPin) "Change Payment Confirmation PIN" else "Create Payment Confirmation PIN")
+                            PremiumPrimaryButton(
+                                text = if (preferences.hasPaymentPin) "Change Payment Confirmation PIN" else "Create Payment Confirmation PIN",
+                                icon = Icons.Filled.LockReset,
+                                onClick = { activePinSetup = PinDialogPurpose.CREATE_PAYMENT_PIN },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_payment_pin_button")
+                            )
                         }
                     }
                 }
-            }
 
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.VerifiedUser, contentDescription = "Verified Architecture", tint = VerifiedGreen)
-                            Text(
-                                text = "Always-On Backend Safeguards",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                item {
+                    PremiumSurfaceCard(elevated = true) {
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+                            ) {
+                                Icon(Icons.Filled.VerifiedUser, contentDescription = "Verified Architecture", tint = semantic.success)
+                                Text(
+                                    text = "Always-On Backend Safeguards",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            HorizontalDivider(color = semantic.cardBorder)
+                            SecurityBullet("Immutable Post-Funding Amounts: Firestore rules reject any fee change once Escrow is funded.")
+                            SecurityBullet("Role-Locked Two-Way Escrow: Only Clients can release Escrow; only Advocates/Admins can issue Credit Note refunds.")
+                            SecurityBullet("Tamper-Evident SHA-256 Ledger: Every payment & refund chains a verifiable receipt hash.")
+                            SecurityBullet("Append-Only Audit Trail: Security & payment events cannot be edited or deleted.")
                         }
-                        SecurityBullet("Immutable Post-Funding Amounts: Firestore rules reject any fee change once Escrow is funded.")
-                        SecurityBullet("Role-Locked Two-Way Escrow: Only Clients can release Escrow; only Advocates/Admins can issue Credit Note refunds.")
-                        SecurityBullet("Tamper-Evident SHA-256 Ledger: Every payment & refund chains a verifiable receipt hash.")
-                        SecurityBullet("Append-Only Audit Trail: Security & payment events cannot be edited or deleted.")
                     }
                 }
             }
@@ -852,16 +834,12 @@ private fun SecurityToggleRowCard(
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null
 ) {
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    PremiumSurfaceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
             ) {
                 Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
@@ -882,9 +860,10 @@ private fun SecurityToggleRowCard(
             if (actionLabel != null && onActionClick != null) {
                 TextButton(
                     onClick = onActionClick,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text(actionLabel)
+                    Text(actionLabel, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -893,6 +872,7 @@ private fun SecurityToggleRowCard(
 
 @Composable
 private fun SecurityBullet(text: String) {
+    val semantic = MaterialTheme.appColors
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top
@@ -900,7 +880,7 @@ private fun SecurityBullet(text: String) {
         Icon(
             imageVector = Icons.Filled.CheckCircle,
             contentDescription = null,
-            tint = VerifiedGreen,
+            tint = semantic.success,
             modifier = Modifier.padding(top = 2.dp).size(15.dp)
         )
         Text(

@@ -80,6 +80,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import com.example.R
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_EMAIL
 import com.example.core.GRIEVANCE_OFFICER_NAME
@@ -92,20 +95,17 @@ import com.example.data.ComplaintRecord
 import com.example.data.ComplaintStatus
 import com.example.data.ConsentRecord
 import com.example.data.GrievanceTrack
+import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PremiumHeroCard
+import com.example.ui.components.PremiumPrimaryButton
+import com.example.ui.components.PremiumShimmerLoadingList
+import com.example.ui.components.PremiumStatusPill
+import com.example.ui.components.PremiumSubScreenTopBar
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.formatTimestamp
-import com.example.ui.theme.ErrorCrimson
-import com.example.ui.theme.ErrorCrimsonBg
-import com.example.ui.theme.EscrowEmerald
-import com.example.ui.theme.EscrowEmeraldBg
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.NavyDark
-import com.example.ui.theme.NavyElevated
-import com.example.ui.theme.NavyPrimary
-import com.example.ui.theme.VerifiedGreen
-import com.example.ui.theme.VerifiedGreenBg
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberBg
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
 private enum class LegalCenterTab(val label: String) {
@@ -169,68 +169,60 @@ fun LegalComplianceCenterScreen(
         return
     }
 
+    val semantic = MaterialTheme.appColors
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "India Legal & DPDP Center",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Policy $INDIA_LEGAL_POLICY_VERSION • BCI Rule 36 & DPDP Act 2023",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("legal_center_back_btn")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+            PremiumSubScreenTopBar(
+                title = "India Legal & DPDP Center",
+                subtitle = "Policy $INDIA_LEGAL_POLICY_VERSION • BCI Rule 36 & DPDP Act 2023",
+                onBack = onBack,
+                backTestTag = "legal_center_back_btn"
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .imePadding()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Navigation Chips
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = AppDesignTokens.MaxContentWidth)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Navigation Chips
+                Surface(
+                    color = semantic.cardSurface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val visibleTabs = if (isAuthenticated) {
-                        LegalCenterTab.entries
-                    } else {
-                        listOf(LegalCenterTab.POLICIES, LegalCenterTab.DATA_MATRIX, LegalCenterTab.STATUTES)
-                    }
-                    visibleTabs.forEach { tab ->
-                        FilterChip(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.testTag("legal_tab_${tab.name.lowercase()}")
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val visibleTabs = if (isAuthenticated) {
+                            LegalCenterTab.entries
+                        } else {
+                            listOf(LegalCenterTab.POLICIES, LegalCenterTab.DATA_MATRIX, LegalCenterTab.STATUTES)
+                        }
+                        visibleTabs.forEach { tab ->
+                            FilterChip(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("legal_tab_${tab.name.lowercase()}")
+                            )
+                        }
                     }
                 }
-            }
 
             when (selectedTab) {
                 LegalCenterTab.POLICIES -> {
@@ -253,46 +245,37 @@ fun LegalComplianceCenterScreen(
                         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
                     ) {
                         item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f))
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Brush.linearGradient(listOf(NavyElevated, NavyPrimary, NavyDark)))
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                            PremiumHeroCard(contentPadding = PaddingValues(AppSpacing.md)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Filled.Policy, contentDescription = null, tint = GoldAccent)
+                                        Icon(Icons.Filled.Policy, contentDescription = null, tint = semantic.goldBright)
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = "12 Indian Law Legal Policies ($INDIA_LEGAL_EFFECTIVE_DATE)",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
+                                            color = semantic.onHero,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Text(
                                         text = "Drafted specifically for Hire Advocate's 8 data categories, BCI Rule 36 factual directory, Sandbox/RBI PA payment architecture, DPDP Act 2023 & Google Play compliance. Tap any policy to read or export for your public HTTPS website.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.86f)
+                                        color = semantic.onHeroMuted
                                     )
                                     if (onOpenGrievanceCenter != null) {
                                         Spacer(modifier = Modifier.height(4.dp))
                                         OutlinedButton(
                                             onClick = onOpenGrievanceCenter,
-                                            border = BorderStroke(1.dp, GoldAccent),
+                                            shape = AppDesignTokens.InputShape,
+                                            border = BorderStroke(1.dp, semantic.gold),
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .height(AppDesignTokens.ButtonHeight)
                                                 .testTag("legal_open_grievance_btn")
                                         ) {
-                                            Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Open 3-Track Grievance Redressal Center", color = GoldAccent)
+                                            Text("Open 3-Track Grievance Redressal Center", color = semantic.goldBright, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -306,28 +289,25 @@ fun LegalComplianceCenterScreen(
                                 placeholder = { Text("Search Privacy, BCI Rule 36, Refund, DPDP, Deletion...") },
                                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                 singleLine = true,
+                                shape = AppDesignTokens.InputShape,
+                                colors = AppDesignTokens.outlinedTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
 
                         items(filtered, key = { it.id }) { doc ->
-                            Card(
+                            PremiumSurfaceCard(
+                                contentPadding = PaddingValues(14.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
                                     .clickable { activeDocument = doc }
-                                    .testTag("legal_doc_card_${doc.id}"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                                    .testTag("legal_doc_card_${doc.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        color = NavyPrimary.copy(alpha = 0.1f),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.size(40.dp)
                                     ) {
@@ -336,12 +316,12 @@ fun LegalComplianceCenterScreen(
                                                 text = "${doc.number}",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = NavyPrimary
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
                                             text = doc.title,
                                             style = MaterialTheme.typography.titleSmall,
@@ -354,17 +334,11 @@ fun LegalComplianceCenterScreen(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "${doc.category} • ${doc.version}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
-                                        }
+                                        PremiumStatusPill(
+                                            label = "${doc.category} • ${doc.version}",
+                                            foreground = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            background = MaterialTheme.colorScheme.secondaryContainer
+                                        )
                                     }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -381,29 +355,24 @@ fun LegalComplianceCenterScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = AppSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
                     ) {
                         item {
-                            Surface(
-                                color = EscrowEmeraldBg,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, EscrowEmerald.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
+                            PremiumSurfaceCard(
+                                accentBorder = semantic.escrow.copy(alpha = 0.45f),
+                                contentPadding = PaddingValues(14.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = EscrowEmerald, modifier = Modifier.size(20.dp))
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
                                             text = "Data Minimization & Attorney–Client Privilege (BSA s.132)",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = EscrowEmerald
+                                            color = semantic.escrow
                                         )
                                         Text(
                                             text = "Card numbers, CVV, UPI PINs, and unnecessary Aadhaar numbers are NEVER collected. Private Client–Advocate chats and Case Documents are blocked from default Admin read in Firestore Security Rules.",
@@ -416,16 +385,8 @@ fun LegalComplianceCenterScreen(
                         }
 
                         items(IndiaLegalDocuments.dataRetentionMatrix) { row ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                            PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(row.category, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text("Purpose: ${row.purpose}", style = MaterialTheme.typography.bodySmall)
                                     Text("Security Control: ${row.storageControl}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -438,8 +399,8 @@ fun LegalComplianceCenterScreen(
                                         val isAdminDenied = row.adminAccess.contains("DENIED")
                                         AccessPill(
                                             "Admin: ${row.adminAccess}",
-                                            if (isAdminDenied) VerifiedGreenBg else WarningAmberBg,
-                                            if (isAdminDenied) VerifiedGreen else WarningAmber
+                                            if (isAdminDenied) semantic.successBg else semantic.warningBg,
+                                            if (isAdminDenied) semantic.success else semantic.warning
                                         )
                                     }
                                     Text(
@@ -465,22 +426,21 @@ fun LegalComplianceCenterScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = AppSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
                     ) {
                         item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = WarningAmberBg),
-                                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f))
+                            PremiumSurfaceCard(
+                                accentBorder = semantic.warning.copy(alpha = 0.5f),
+                                contentPadding = PaddingValues(14.dp)
                             ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         text = "DPDP Act, 2023 Phased Gazette Enforcement",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = WarningAmber
+                                        color = semantic.warning
                                     )
                                     Text(
                                         text = "• 13 Nov 2025: Initial institutional provisions commenced.\n• 13 Nov 2026: Subsequent regulatory provisions commenced.\n• 13 May 2027: Core personal data processing & Data Fiduciary obligations take full effect. Until then, IT Act 2000 & IT (SPDI) Rules 2011 remain concurrently applicable.",
@@ -492,14 +452,10 @@ fun LegalComplianceCenterScreen(
                         }
 
                         items(IndiaLegalDocuments.applicableIndianStatutes) { statute ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Filled.Gavel, contentDescription = null, tint = semantic.gold, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(statute.statute, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     }
@@ -515,6 +471,7 @@ fun LegalComplianceCenterScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -525,6 +482,7 @@ private fun DpdpConsentManagerTab(
     onRecordConsent: (scope: String) -> Unit,
     onWithdrawConsent: (consentId: String, scope: String) -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     val consentScopes = listOf(
         Triple("CORE_PLATFORM_AND_DPDP", "Core Account, Terms & DPDP Notice", "Required for authenticated profile, directory discovery, and statutory notices."),
         Triple("LOCATION_DISCOVERY", "Approximate / City Location Processing", "Used solely to calculate distance to Advocates in your city/district."),
@@ -535,24 +493,26 @@ private fun DpdpConsentManagerTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = AppSpacing.md),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+            PremiumSurfaceCard(
+                accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                contentPadding = PaddingValues(14.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "DPDP Act Section 6 — Itemised Consent & Withdrawal",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Every consent decision is durably logged in Firestore (/consents) with policy version $INDIA_LEGAL_POLICY_VERSION and server timestamp. You can grant or withdraw any scope below anytime.",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -560,13 +520,15 @@ private fun DpdpConsentManagerTab(
 
         when (consentsState) {
             is UiState.Loading -> item {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                PremiumShimmerLoadingList(itemCount = 3)
             }
 
             is UiState.Error -> item {
-                EmptyStateCard(title = "Consent ledger unavailable", subtitle = consentsState.message)
+                EmptyStateCard(
+                    title = "Consent ledger unavailable",
+                    subtitle = consentsState.message,
+                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                )
             }
 
             is UiState.Success -> {
@@ -574,32 +536,23 @@ private fun DpdpConsentManagerTab(
                 items(consentScopes) { (scopeKey, title, subtitle) ->
                     val latest = records.firstOrNull { it.consentScope == scopeKey }
                     val isAccepted = latest?.status == "ACCEPTED"
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isAccepted) VerifiedGreen.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                        )
+                    PremiumSurfaceCard(
+                        accentBorder = if (isAccepted) semantic.success.copy(alpha = 0.5f) else semantic.cardBorder,
+                        contentPadding = PaddingValues(14.dp)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Surface(
-                                    color = if (isAccepted) VerifiedGreenBg else WarningAmberBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = latest?.status ?: "NOT RECORDED",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isAccepted) VerifiedGreen else WarningAmber,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
+                                Spacer(Modifier.width(8.dp))
+                                PremiumStatusPill(
+                                    label = latest?.status ?: "NOT RECORDED",
+                                    foreground = if (isAccepted) semantic.success else semantic.warning,
+                                    background = if (isAccepted) semantic.successBg else semantic.warningBg
+                                )
                             }
                             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (latest != null) {
@@ -612,25 +565,26 @@ private fun DpdpConsentManagerTab(
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 if (!isAccepted) {
-                                    Button(
+                                    PremiumPrimaryButton(
+                                        text = "Record Informed Consent",
+                                        icon = Icons.Filled.CheckCircle,
                                         onClick = { onRecordConsent(scopeKey) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("grant_consent_$scopeKey")
-                                    ) {
-                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Record Informed Consent")
-                                    }
+                                    )
                                 } else {
                                     OutlinedButton(
                                         onClick = { onWithdrawConsent(latest.id, scopeKey) },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorCrimson),
+                                        shape = AppDesignTokens.InputShape,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.error),
+                                        border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.5f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .height(AppDesignTokens.ButtonHeight)
                                             .testTag("withdraw_consent_$scopeKey")
                                     ) {
-                                        Text("Withdraw Consent (DPDP s.6(4))")
+                                        Text("Withdraw Consent (DPDP s.6(4))", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -650,98 +604,75 @@ private fun LegalDocumentReaderScreen(
     onShareText: () -> Unit,
     onBack: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = document.shortTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${document.version} • Effective ${document.effectiveDate}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                },
+            PremiumSubScreenTopBar(
+                title = document.shortTitle,
+                subtitle = "${document.version} • Effective ${document.effectiveDate}",
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = onCopyText) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy policy text", tint = GoldAccent)
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy policy text", tint = semantic.goldBright)
                     }
                     IconButton(onClick = onShareText) {
-                        Icon(Icons.Filled.Share, contentDescription = "Export policy text", tint = GoldAccent)
+                        Icon(Icons.Filled.Share, contentDescription = "Export policy text", tint = semantic.goldBright)
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+                }
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Text(document.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(document.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = AppDesignTokens.MaxContentWidth)
+                    .verticalScroll(rememberScrollState())
+                    .padding(AppSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                document.applicableLaws.forEach { law ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = law,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                Text(document.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(document.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    document.applicableLaws.forEach { law ->
+                        PremiumStatusPill(
+                            label = law,
+                            foreground = MaterialTheme.colorScheme.onSecondaryContainer,
+                            background = MaterialTheme.colorScheme.secondaryContainer
                         )
                     }
                 }
-            }
 
-            HorizontalDivider()
+                HorizontalDivider(color = semantic.cardBorder)
 
-            document.sections.forEach { (heading, body) ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
-                        Text(body, style = MaterialTheme.typography.bodyMedium)
+                document.sections.forEach { (heading, body) ->
+                    PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(heading, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(body, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
-            }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Designated Grievance & Privacy Officer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text("$GRIEVANCE_OFFICER_NAME • $GRIEVANCE_OFFICER_EMAIL • $GRIEVANCE_OFFICE_JURISDICTION", style = MaterialTheme.typography.bodySmall)
+                PremiumSurfaceCard(elevated = true, contentPadding = PaddingValues(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Designated Grievance & Privacy Officer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("$GRIEVANCE_OFFICER_NAME • $GRIEVANCE_OFFICER_EMAIL • $GRIEVANCE_OFFICE_JURISDICTION", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -782,201 +713,179 @@ fun GrievanceRedressalScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val semantic = MaterialTheme.appColors
     var showNewDialog by remember { mutableStateOf(false) }
     var trackFilter by remember { mutableStateOf("ALL") }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Grievance Redressal Center",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "IT Rules 2026 (24h/7d) • Consumer E-Commerce (48h/30d)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NavyPrimary)
+            PremiumSubScreenTopBar(
+                title = "Grievance Redressal Center",
+                subtitle = "IT Rules 2026 (24h/7d) • Consumer E-Commerce (48h/30d)",
+                onBack = onBack
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
-                .padding(horizontal = 16.dp)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Grievance Officer & CERT-In Disclosure Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = AppDesignTokens.MaxContentWidth)
+                    .padding(horizontal = AppSpacing.md)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.linearGradient(listOf(NavyElevated, NavyPrimary, NavyDark)))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Spacer(modifier = Modifier.height(AppSpacing.sm))
+
+                // Grievance Officer & CERT-In Disclosure Card
+                PremiumHeroCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = GoldAccent)
+                        Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = semantic.goldBright)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = GRIEVANCE_OFFICER_NAME,
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = semantic.onHero,
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Email: $GRIEVANCE_OFFICER_EMAIL • $GRIEVANCE_OFFICE_JURISDICTION\n• IT Rules 2026: 24-Hr Acknowledgement & 7-Day Resolution\n• Consumer E-Commerce: 48-Hr Ack & 30-Day Redressal\n• Cyber Security Incidents: $CERT_IN_REPORTING_WINDOW",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.86f)
+                        color = semantic.onHeroMuted
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PremiumPrimaryButton(
+                        text = "File New Statutory Grievance",
                         onClick = { showNewDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyDark),
+                        icon = Icons.Filled.Add,
+                        containerColor = semantic.gold,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("file_new_grievance_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("File New Statutory Grievance", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    "ALL" to "All Tickets",
-                    GrievanceTrack.CLIENT_COMPLAINT.wireValue to "Client",
-                    GrievanceTrack.ADVOCATE_COMPLAINT.wireValue to "Advocate",
-                    GrievanceTrack.DATA_PRIVACY_SECURITY.wireValue to "Privacy & Security"
-                ).forEach { (key, lbl) ->
-                    FilterChip(
-                        selected = trackFilter == key,
-                        onClick = { trackFilter = key },
-                        label = { Text(lbl) }
                     )
                 }
-            }
 
-            when (complaintsState) {
-                is UiState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                is UiState.Error -> EmptyStateCard(title = "Grievances unavailable", subtitle = complaintsState.message)
-                is UiState.Success -> {
-                    val filtered = complaintsState.data.filter { rec ->
-                        trackFilter == "ALL" || (rec.grievanceTrack ?: GrievanceTrack.CLIENT_COMPLAINT.wireValue) == trackFilter
-                    }
-                    if (filtered.isEmpty()) {
-                        EmptyStateCard(
-                            icon = Icons.Filled.VerifiedUser,
-                            title = "No grievances filed yet",
-                            subtitle = "Use 'File New Statutory Grievance' above for Client, Advocate, or DPDP Data Privacy / Cyber Security escalations."
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "ALL" to "All Tickets",
+                        GrievanceTrack.CLIENT_COMPLAINT.wireValue to "Client",
+                        GrievanceTrack.ADVOCATE_COMPLAINT.wireValue to "Advocate",
+                        GrievanceTrack.DATA_PRIVACY_SECURITY.wireValue to "Privacy & Security"
+                    ).forEach { (key, lbl) ->
+                        FilterChip(
+                            selected = trackFilter == key,
+                            onClick = { trackFilter = key },
+                            label = { Text(lbl) }
                         )
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp)
-                        ) {
-                            items(filtered, key = { it.id }) { item ->
-                                val st = ComplaintStatus.fromWire(item.status)
-                                val track = GrievanceTrack.fromWire(item.grievanceTrack)
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "Ticket #${item.id}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = NavyPrimary
-                                            )
-                                            Surface(
-                                                color = when (st) {
-                                                    ComplaintStatus.RESOLVED -> VerifiedGreenBg
-                                                    ComplaintStatus.OPEN -> ErrorCrimsonBg
-                                                    else -> WarningAmberBg
-                                                },
-                                                shape = RoundedCornerShape(6.dp)
+                    }
+                }
+
+                when (complaintsState) {
+                    is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
+                    is UiState.Error -> EmptyStateCard(
+                        title = "Grievances unavailable",
+                        subtitle = complaintsState.message,
+                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                    )
+                    is UiState.Success -> {
+                        val filtered = complaintsState.data.filter { rec ->
+                            trackFilter == "ALL" || (rec.grievanceTrack ?: GrievanceTrack.CLIENT_COMPLAINT.wireValue) == trackFilter
+                        }
+                        if (filtered.isEmpty()) {
+                            EmptyStateCard(
+                                icon = Icons.Filled.VerifiedUser,
+                                title = "No grievances filed yet",
+                                subtitle = "Use 'File New Statutory Grievance' above for Client, Advocate, or DPDP Data Privacy / Cyber Security escalations.",
+                                illustrationRes = R.drawable.img_empty_chambers_1797421712140
+                            )
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp)
+                            ) {
+                                items(filtered, key = { it.id }) { item ->
+                                    val st = ComplaintStatus.fromWire(item.status)
+                                    val track = GrievanceTrack.fromWire(item.grievanceTrack)
+                                    val (stFg, stBg) = when (st) {
+                                        ComplaintStatus.RESOLVED -> semantic.success to semantic.successBg
+                                        ComplaintStatus.OPEN -> semantic.error to semantic.errorBg
+                                        else -> semantic.warning to semantic.warningBg
+                                    }
+                                    PremiumSurfaceCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = st.label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = when (st) {
-                                                        ComplaintStatus.RESOLVED -> VerifiedGreen
-                                                        ComplaintStatus.OPEN -> ErrorCrimson
-                                                        else -> WarningAmber
-                                                    },
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    text = "Ticket #${item.id}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                PremiumStatusPill(
+                                                    label = st.label,
+                                                    foreground = stFg,
+                                                    background = stBg
                                                 )
                                             }
-                                        }
-                                        Text(
-                                            text = "${track.label} • ${item.category.replace("_", " ")}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text("Subject: ${item.targetName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                        Text(item.description, style = MaterialTheme.typography.bodyMedium)
-                                        Text(
-                                            text = "Officer: ${item.assignedOfficer ?: GRIEVANCE_OFFICER_NAME}\nSLA: Ack ${item.slaAcknowledgementTarget ?: track.ackSla} • Resolve ${item.slaResolutionTarget ?: track.resolutionSla}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = "Submitted: ${formatTimestamp(item.createdAt)}" +
-                                                (if (item.resolvedAt != null) " • Resolved: ${formatTimestamp(item.resolvedAt)}" else ""),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (!item.actionTaken.isNullOrBlank() || !item.adminNote.isNullOrBlank()) {
-                                            Surface(
-                                                color = VerifiedGreenBg.copy(alpha = 0.65f),
-                                                shape = RoundedCornerShape(8.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    text = "Officer Action: ${item.actionTaken ?: item.adminNote}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = VerifiedGreen,
-                                                    modifier = Modifier.padding(8.dp)
-                                                )
+                                            Text(
+                                                text = "${track.label} • ${item.category.replace("_", " ")}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                "Subject: ${item.targetName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                item.description,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Officer: ${item.assignedOfficer ?: GRIEVANCE_OFFICER_NAME}\nSLA: Ack ${item.slaAcknowledgementTarget ?: track.ackSla} • Resolve ${item.slaResolutionTarget ?: track.resolutionSla}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Submitted: ${formatTimestamp(item.createdAt)}" +
+                                                    (if (item.resolvedAt != null) " • Resolved: ${formatTimestamp(item.resolvedAt)}" else ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (!item.actionTaken.isNullOrBlank() || !item.adminNote.isNullOrBlank()) {
+                                                Surface(
+                                                    color = semantic.successBg,
+                                                    shape = AppDesignTokens.InputShape,
+                                                    border = BorderStroke(0.8.dp, semantic.success.copy(alpha = 0.28f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "Officer Action: ${item.actionTaken ?: item.adminNote}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = semantic.success,
+                                                        modifier = Modifier.padding(10.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1011,7 +920,8 @@ fun GrievanceRedressalScreen(
 
         AlertDialog(
             onDismissRequest = { showNewDialog = false },
-            title = { Text("File Statutory Grievance") },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("File Statutory Grievance", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1058,6 +968,8 @@ fun GrievanceRedressalScreen(
                         onValueChange = { subjectTarget = it },
                         label = { Text("Subject / Account / Invoice Ref") },
                         singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1065,6 +977,8 @@ fun GrievanceRedressalScreen(
                         onValueChange = { description = it },
                         label = { Text("Describe Grievance & Relief Requested *") },
                         minLines = 3,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1075,13 +989,18 @@ fun GrievanceRedressalScreen(
                         onFileGrievance(selectedTrack, selectedCategory, subjectTarget.trim().ifBlank { "Platform" }, description.trim())
                         showNewDialog = false
                     },
-                    enabled = description.trim().length >= 5
+                    enabled = description.trim().length >= 5,
+                    shape = AppDesignTokens.InputShape,
+                    modifier = Modifier.height(48.dp)
                 ) {
-                    Text("Submit Ticket")
+                    Text("Submit Ticket", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showNewDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showNewDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
