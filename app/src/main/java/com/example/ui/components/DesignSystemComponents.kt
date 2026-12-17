@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,22 +46,33 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.appColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Shared design system shapes & field defaults so inputs, cards, and CTAs stay
@@ -75,16 +89,56 @@ object AppDesignTokens {
     @Composable
     fun outlinedTextFieldColors(): TextFieldColors {
         val c = MaterialTheme.appColors
+        val cs = MaterialTheme.colorScheme
+        val focusAccent = if (c.isDark) c.goldBright else cs.primary
         return OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = c.gold,
-            unfocusedBorderColor = c.cardBorder,
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = c.cardSurface,
-            unfocusedContainerColor = c.cardSurface,
-            cursorColor = MaterialTheme.colorScheme.primary
+            focusedTextColor = cs.onSurface,
+            unfocusedTextColor = cs.onSurface,
+            disabledTextColor = cs.onSurface.copy(alpha = 0.55f),
+            focusedBorderColor = focusAccent,
+            unfocusedBorderColor = cs.outline.copy(alpha = if (c.isDark) 0.78f else 0.85f),
+            disabledBorderColor = c.cardBorder.copy(alpha = 0.55f),
+            errorBorderColor = c.error,
+            focusedLabelColor = focusAccent,
+            unfocusedLabelColor = cs.onSurfaceVariant,
+            errorLabelColor = c.error,
+            focusedPlaceholderColor = cs.onSurfaceVariant.copy(alpha = 0.75f),
+            unfocusedPlaceholderColor = cs.onSurfaceVariant.copy(alpha = 0.65f),
+            focusedLeadingIconColor = focusAccent,
+            unfocusedLeadingIconColor = cs.onSurfaceVariant,
+            focusedTrailingIconColor = focusAccent,
+            unfocusedTrailingIconColor = cs.onSurfaceVariant,
+            focusedContainerColor = if (c.isDark) Color(0xFF15253E) else Color.White,
+            unfocusedContainerColor = if (c.isDark) Color(0xFF101E34) else Color(0xFFFCF9F2),
+            disabledContainerColor = c.cardElevated.copy(alpha = 0.7f),
+            errorContainerColor = if (c.isDark) Color(0xFF1E1722) else Color(0xFFFFF8F7),
+            cursorColor = focusAccent
         )
     }
+}
+
+/**
+ * Ensures focused input fields smoothly scroll into clear view above the soft keyboard
+ * with extra breathing room below so the field, helper text, and CTA remain visible.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.bringIntoViewOnFocus(extraBottomPx: Float = 140f): Modifier = composed {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+    this
+        .bringIntoViewRequester(requester)
+        .onGloballyPositioned { coords -> fieldSize = coords.size }
+        .onFocusEvent { state ->
+            if (state.isFocused) {
+                scope.launch {
+                    delay(180)
+                    val w = fieldSize.width.toFloat().coerceAtLeast(1f)
+                    val h = fieldSize.height.toFloat().coerceAtLeast(1f)
+                    requester.bringIntoView(Rect(0f, 0f, w, h + extraBottomPx))
+                }
+            }
+        }
 }
 
 /**

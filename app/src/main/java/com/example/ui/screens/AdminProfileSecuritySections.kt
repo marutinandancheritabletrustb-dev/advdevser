@@ -8,16 +8,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -41,18 +49,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.auth.isValidEmailAddress
 import com.example.data.AdminAuthSecurityState
 import com.example.data.AdminRoleDoc
 import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.PremiumSectionHeader
 import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.appColors
 
 @Composable
@@ -60,19 +75,31 @@ internal fun AdminChangeLoginEmailCard(
     effectiveEmail: String,
     isCurrentPrimary: Boolean,
     authSecurityState: AdminAuthSecurityState,
+    pendingEmailChangeTarget: String?,
+    sessionReloginRequiredMessage: String?,
     isBusy: Boolean,
-    onRequestEmailChange: (newEmail: String, currentPassword: String?) -> Unit
+    onSendCurrentEmailVerification: () -> Unit,
+    onVerifyAndSyncEmail: () -> Unit,
+    onClearPendingEmailChange: () -> Unit,
+    onSignOutAndRelogin: () -> Unit,
+    onRequestEmailChange: (newEmail: String, currentPassword: String?, onSuccess: () -> Unit) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
+    val focusManager = LocalFocusManager.current
     var newEmailInput by remember { mutableStateOf("") }
     var emailReauthPassword by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
 
+    val trimmedNewEmail = newEmailInput.trim()
+    val isSameAsCurrent = trimmedNewEmail.isNotEmpty() && trimmedNewEmail.equals(effectiveEmail, ignoreCase = true)
+    val emailLooksValid = isValidEmailAddress(trimmedNewEmail) && !isSameAsCurrent
+    val showEmailError = trimmedNewEmail.isNotEmpty() && !emailLooksValid
+
     PremiumSurfaceCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PremiumSectionHeader(
                 title = "Change Current Login Email",
-                subtitle = "Firebase sends a verification link to your new email. Click the link, then tap Sync Auth above."
+                subtitle = "Firebase sends a verification link to your new email. Open the link, then tap Verify & Sync."
             )
             Surface(
                 color = semantic.cardElevated,
@@ -80,24 +107,122 @@ internal fun AdminChangeLoginEmailCard(
                 border = BorderStroke(1.dp, semantic.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Current Login Email",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Current Login Email",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(effectiveEmail, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        }
+                        PremiumStatusPill(
+                            label = if (authSecurityState.isEmailVerified) "Verified" else "Unverified",
+                            foreground = if (authSecurityState.isEmailVerified) semantic.success else semantic.warning,
+                            background = if (authSecurityState.isEmailVerified) semantic.successBg else semantic.warningBg
                         )
-                        Text(effectiveEmail, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                     }
-                    PremiumStatusPill(
-                        label = if (authSecurityState.isEmailVerified) "Verified" else "Unverified",
-                        foreground = if (authSecurityState.isEmailVerified) semantic.success else semantic.warning,
-                        background = if (authSecurityState.isEmailVerified) semantic.successBg else semantic.warningBg
-                    )
+                    if (!authSecurityState.isEmailVerified) {
+                        OutlinedButton(
+                            onClick = onSendCurrentEmailVerification,
+                            enabled = !isBusy,
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_send_current_email_verification_btn")
+                        ) {
+                            Icon(Icons.Filled.MarkEmailRead, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Send Verification Link to Current Email", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            if (!sessionReloginRequiredMessage.isNullOrBlank()) {
+                Surface(
+                    color = semantic.errorBg,
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_relogin_required_banner")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Re-Login Required After Verification",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.error
+                        )
+                        Text(
+                            text = sessionReloginRequiredMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.error
+                        )
+                        Button(
+                            onClick = onSignOutAndRelogin,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.error),
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_sign_out_relogin_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign Out & Sign In with Updated Email", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            if (!pendingEmailChangeTarget.isNullOrBlank()) {
+                Surface(
+                    color = semantic.infoBg,
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.info.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_pending_email_change_banner")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Verification Pending: $pendingEmailChangeTarget",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.info
+                        )
+                        Text(
+                            text = "1. Open the verification email sent to $pendingEmailChangeTarget (check Spam/Promotions).\n2. Tap the link inside it.\n3. Return here and tap 'Verify & Sync Now'.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.info
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onVerifyAndSyncEmail,
+                                enabled = !isBusy,
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_verify_sync_email_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Verify & Sync Now", fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = onClearPendingEmailChange,
+                                enabled = !isBusy,
+                                modifier = Modifier.height(48.dp)
+                            ) { Text("Dismiss") }
+                        }
+                    }
                 }
             }
             if (isCurrentPrimary) {
@@ -114,17 +239,58 @@ internal fun AdminChangeLoginEmailCard(
                     )
                 }
             }
+            if (!authSecurityState.isPasswordLinked) {
+                Surface(
+                    color = semantic.infoBg,
+                    shape = AppDesignTokens.InputShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Tip: Link an Email & Password below before changing email so you can sign in with your new email address and password after verification.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.info,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
             OutlinedTextField(
                 value = newEmailInput,
                 onValueChange = { newEmailInput = it.take(150) },
                 label = { Text("New Login Email Address *") },
+                placeholder = { Text("new.admin@example.com") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                isError = showEmailError,
+                supportingText = {
+                    Text(
+                        text = when {
+                            isSameAsCurrent -> "New email must differ from your current login email."
+                            showEmailError -> "Enter a valid email address (e.g., admin@domain.com)."
+                            else -> "A verification link will be sent to this address."
+                        }
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    autoCorrectEnabled = false,
+                    imeAction = if (authSecurityState.isPasswordLinked) ImeAction.Next else ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    onDone = { focusManager.clearFocus() }
+                ),
                 leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                trailingIcon = if (newEmailInput.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { newEmailInput = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear email")
+                        }
+                    }
+                } else null,
                 shape = AppDesignTokens.InputShape,
                 colors = AppDesignTokens.outlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus(180f)
                     .testTag("admin_new_email_input")
             )
             if (authSecurityState.isPasswordLinked) {
@@ -132,7 +298,16 @@ internal fun AdminChangeLoginEmailCard(
                     value = emailReauthPassword,
                     onValueChange = { emailReauthPassword = it.take(64) },
                     label = { Text("Current Password (Recommended)") },
+                    placeholder = { Text("Enter current password") },
                     singleLine = true,
+                    supportingText = { Text("Verifies your active session before changing email.") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                     visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPass = !showPass }) {
@@ -144,17 +319,23 @@ internal fun AdminChangeLoginEmailCard(
                     },
                     shape = AppDesignTokens.InputShape,
                     colors = AppDesignTokens.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus(180f)
                 )
             }
             Button(
                 onClick = {
+                    focusManager.clearFocus()
                     onRequestEmailChange(
-                        newEmailInput.trim(),
+                        trimmedNewEmail,
                         emailReauthPassword.ifBlank { null }
-                    )
+                    ) {
+                        newEmailInput = ""
+                        emailReauthPassword = ""
+                    }
                 },
-                enabled = !isBusy && newEmailInput.trim().contains("@") && newEmailInput.trim().length >= 5,
+                enabled = !isBusy && emailLooksValid,
                 shape = AppDesignTokens.InputShape,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -174,20 +355,28 @@ internal fun AdminPasswordSecurityCard(
     effectiveEmail: String,
     authSecurityState: AdminAuthSecurityState,
     isBusy: Boolean,
-    onLinkPassword: (newPassword: String) -> Unit,
-    onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
+    onLinkPassword: (newPassword: String, onSuccess: () -> Unit) -> Unit,
+    onChangePassword: (currentPassword: String, newPassword: String, onSuccess: () -> Unit) -> Unit,
     onSendPasswordReset: (targetEmail: String) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
+    val focusManager = LocalFocusManager.current
     var currentPasswordInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
     var confirmPasswordInput by remember { mutableStateOf("") }
     var showPasswords by remember { mutableStateOf(false) }
 
-    val passwordsMatch = newPasswordInput.length >= 6 && newPasswordInput == confirmPasswordInput
+    val sameAsCurrent = authSecurityState.isPasswordLinked &&
+        currentPasswordInput.isNotEmpty() &&
+        newPasswordInput == currentPasswordInput
+    val showNewPassTooShort = newPasswordInput.isNotEmpty() && newPasswordInput.length < 8
+    val passwordsMatch = newPasswordInput.length >= 8 &&
+        newPasswordInput == confirmPasswordInput &&
+        !sameAsCurrent
+    val showMismatchError = confirmPasswordInput.isNotEmpty() && newPasswordInput != confirmPasswordInput
 
     PremiumSurfaceCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PremiumSectionHeader(
                 title = if (authSecurityState.isPasswordLinked) "Change Login Password" else "Link Email & Password Login",
                 subtitle = if (authSecurityState.isPasswordLinked)
@@ -200,7 +389,15 @@ internal fun AdminPasswordSecurityCard(
                     value = currentPasswordInput,
                     onValueChange = { currentPasswordInput = it.take(64) },
                     label = { Text("Current Password *") },
+                    placeholder = { Text("Enter current password") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                     visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPasswords = !showPasswords }) {
@@ -214,56 +411,103 @@ internal fun AdminPasswordSecurityCard(
                     colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewOnFocus(180f)
                         .testTag("admin_current_password_input")
                 )
             }
             OutlinedTextField(
                 value = newPasswordInput,
                 onValueChange = { newPasswordInput = it.take(64) },
-                label = { Text("New Password (min 6 chars) *") },
+                label = { Text("New Password *") },
+                placeholder = { Text("Minimum 8 characters") },
                 singleLine = true,
-                visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = if (!authSecurityState.isPasswordLinked) {
-                    {
-                        IconButton(onClick = { showPasswords = !showPasswords }) {
-                            Icon(
-                                imageVector = if (showPasswords) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (showPasswords) "Hide password" else "Show password"
-                            )
+                isError = showNewPassTooShort || sameAsCurrent,
+                supportingText = {
+                    Text(
+                        when {
+                            sameAsCurrent -> "New password must differ from your current password."
+                            showNewPassTooShort -> "Password must be at least 8 characters."
+                            else -> "Minimum 8 characters recommended with letters & digits."
                         }
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPasswords = !showPasswords }) {
+                        Icon(
+                            imageVector = if (showPasswords) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showPasswords) "Hide password" else "Show password"
+                        )
                     }
-                } else null,
+                },
                 shape = AppDesignTokens.InputShape,
                 colors = AppDesignTokens.outlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus(180f)
                     .testTag("admin_new_password_input")
             )
             OutlinedTextField(
                 value = confirmPasswordInput,
                 onValueChange = { confirmPasswordInput = it.take(64) },
                 label = { Text("Confirm New Password *") },
+                placeholder = { Text("Re-enter new password") },
                 singleLine = true,
+                isError = showMismatchError,
+                supportingText = when {
+                    confirmPasswordInput.isEmpty() -> null
+                    showMismatchError -> {
+                        { Text("Passwords do not match.") }
+                    }
+                    newPasswordInput.length < 8 -> {
+                        { Text("Use at least 8 characters for the new password.") }
+                    }
+                    sameAsCurrent -> {
+                        { Text("Choose a new password different from your current one.") }
+                    }
+                    passwordsMatch -> {
+                        { Text("Passwords match.", color = semantic.success) }
+                    }
+                    else -> null
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                 visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPasswords = !showPasswords }) {
+                        Icon(
+                            imageVector = if (showPasswords) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showPasswords) "Hide password" else "Show password"
+                        )
+                    }
+                },
                 shape = AppDesignTokens.InputShape,
                 colors = AppDesignTokens.outlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus(200f)
                     .testTag("admin_confirm_password_input")
             )
-            if (confirmPasswordInput.isNotEmpty() && !passwordsMatch) {
-                Text(
-                    text = if (newPasswordInput.length < 6) "Password must be at least 6 characters." else "Passwords do not match.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = semantic.error
-                )
-            }
             if (!authSecurityState.isPasswordLinked) {
                 Button(
                     onClick = {
-                        onLinkPassword(newPasswordInput)
-                        newPasswordInput = ""
-                        confirmPasswordInput = ""
+                        focusManager.clearFocus()
+                        onLinkPassword(newPasswordInput) {
+                            newPasswordInput = ""
+                            confirmPasswordInput = ""
+                        }
                     },
                     enabled = !isBusy && passwordsMatch,
                     shape = AppDesignTokens.InputShape,
@@ -279,10 +523,12 @@ internal fun AdminPasswordSecurityCard(
             } else {
                 Button(
                     onClick = {
-                        onChangePassword(currentPasswordInput, newPasswordInput)
-                        currentPasswordInput = ""
-                        newPasswordInput = ""
-                        confirmPasswordInput = ""
+                        focusManager.clearFocus()
+                        onChangePassword(currentPasswordInput, newPasswordInput) {
+                            currentPasswordInput = ""
+                            newPasswordInput = ""
+                            confirmPasswordInput = ""
+                        }
                     },
                     enabled = !isBusy && currentPasswordInput.isNotBlank() && passwordsMatch,
                     shape = AppDesignTokens.InputShape,
@@ -366,31 +612,103 @@ internal fun AdminRevokeRoleDialog(
 internal fun AdminReauthenticateDialog(
     reason: String,
     isPasswordLinked: Boolean,
+    isGoogleLinked: Boolean,
     isBusy: Boolean,
+    reauthError: String?,
+    onClearReauthError: () -> Unit,
     onReauthWithPassword: (String) -> Unit,
     onReauthWithGoogle: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val semantic = MaterialTheme.appColors
+    val focusManager = LocalFocusManager.current
     var reauthPass by remember { mutableStateOf("") }
     var showReauthPass by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = AppDesignTokens.CardShape,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Verify Admin Identity", fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(reason, style = MaterialTheme.typography.bodySmall)
+
+    Dialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = AppDesignTokens.CardShape,
+            color = semantic.cardSurface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .widthIn(max = 480.dp)
+                .imePadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Verify Admin Identity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!reauthError.isNullOrBlank()) {
+                    Surface(
+                        color = semantic.errorBg,
+                        shape = AppDesignTokens.InputShape,
+                        border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_reauth_error_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = "Re-authentication error",
+                                tint = semantic.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = reauthError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onClearReauthError) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = semantic.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 if (isPasswordLinked) {
                     OutlinedTextField(
                         value = reauthPass,
-                        onValueChange = { reauthPass = it.take(64) },
+                        onValueChange = {
+                            if (reauthError != null) onClearReauthError()
+                            reauthPass = it.take(64)
+                        },
                         label = { Text("Enter Current Password") },
+                        placeholder = { Text("Current password") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         singleLine = true,
+                        isError = !reauthError.isNullOrBlank(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            focusManager.clearFocus()
+                            if (reauthPass.isNotBlank() && !isBusy) onReauthWithPassword(reauthPass)
+                        }),
                         visualTransformation = if (showReauthPass) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showReauthPass = !showReauthPass }) {
@@ -402,42 +720,60 @@ internal fun AdminReauthenticateDialog(
                         },
                         shape = AppDesignTokens.InputShape,
                         colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewOnFocus()
+                            .testTag("admin_reauth_password_input")
                     )
                 }
-                OutlinedButton(
-                    onClick = onReauthWithGoogle,
-                    enabled = !isBusy,
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Text("Re-Verify with Google Account", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        },
-        confirmButton = {
-            if (isPasswordLinked) {
-                Button(
-                    enabled = !isBusy && reauthPass.isNotBlank(),
-                    shape = AppDesignTokens.InputShape,
-                    onClick = { onReauthWithPassword(reauthPass) },
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
+                if (isGoogleLinked) {
+                    OutlinedButton(
+                        onClick = {
+                            if (reauthError != null) onClearReauthError()
+                            onReauthWithGoogle()
+                        },
+                        enabled = !isBusy,
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_reauth_google_btn")
+                    ) {
+                        Text("Re-Verify with Google Account", fontWeight = FontWeight.SemiBold)
                     }
-                    Text("Verify Password", fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isBusy,
+                        modifier = Modifier.height(48.dp)
+                    ) { Text("Cancel") }
+                    if (isPasswordLinked) {
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            enabled = !isBusy && reauthPass.isNotBlank(),
+                            shape = AppDesignTokens.InputShape,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onReauthWithPassword(reauthPass)
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("admin_reauth_verify_password_btn")
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text("Verify Password", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.height(48.dp)
-            ) { Text("Cancel") }
         }
-    )
+    }
 }

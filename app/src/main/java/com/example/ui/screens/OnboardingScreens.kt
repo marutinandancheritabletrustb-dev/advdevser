@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -64,13 +65,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -88,6 +92,7 @@ import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.PremiumHeroCard
 import com.example.ui.components.PremiumSectionHeader
 import com.example.ui.components.PremiumSurfaceCard
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.appColors
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.launch
@@ -310,6 +315,7 @@ fun AuthScreen(
     val strings = LocalAppStrings.current
     val semantic = MaterialTheme.appColors
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     var consentChecked by remember { mutableStateOf(true) }
     var authError by remember { mutableStateOf<String?>(null) }
     var authInfo by remember { mutableStateOf<String?>(null) }
@@ -606,20 +612,34 @@ fun AuthScreen(
                             value = loginEmail,
                             onValueChange = { loginEmail = it.take(150) },
                             label = { Text("Registered Email Address") },
+                            placeholder = { Text("name@example.com") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                             leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
                             shape = AppDesignTokens.InputShape,
                             colors = AppDesignTokens.outlinedTextFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewOnFocus(180f)
                                 .testTag("auth_email_input")
                         )
                         OutlinedTextField(
                             value = loginPassword,
                             onValueChange = { loginPassword = it.take(64) },
                             label = { Text("Password") },
+                            placeholder = { Text("Enter password") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
@@ -634,6 +654,7 @@ fun AuthScreen(
                             colors = AppDesignTokens.outlinedTextFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewOnFocus(200f)
                                 .testTag("auth_password_input")
                         )
                         Row(

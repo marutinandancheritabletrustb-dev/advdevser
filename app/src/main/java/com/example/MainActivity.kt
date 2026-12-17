@@ -568,6 +568,9 @@ private fun AuthenticatedHireAdvocateShell(
     val adminProfileBusy by vm.adminProfileBusy.collectAsStateWithLifecycle()
     val adminSecurityFeedback by vm.adminSecurityFeedback.collectAsStateWithLifecycle()
     val pendingReauthReason by vm.pendingReauthReason.collectAsStateWithLifecycle()
+    val pendingReauthError by vm.pendingReauthError.collectAsStateWithLifecycle()
+    val pendingEmailChangeTarget by vm.pendingEmailChangeTarget.collectAsStateWithLifecycle()
+    val sessionReloginRequiredMessage by vm.sessionReloginRequiredMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
         if (isAdmin && adminModeActive && backupSchedule.enabled) {
@@ -900,23 +903,30 @@ private fun AuthenticatedHireAdvocateShell(
                         adminProfileBusy = adminProfileBusy,
                         adminSecurityFeedback = adminSecurityFeedback,
                         pendingReauthReason = pendingReauthReason,
+                        pendingReauthError = pendingReauthError,
+                        pendingEmailChangeTarget = pendingEmailChangeTarget,
+                        sessionReloginRequiredMessage = sessionReloginRequiredMessage,
                         onClearAdminSecurityFeedback = { vm.clearAdminSecurityFeedback() },
                         onSaveAdminProfile = { displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage ->
                             vm.saveAdminProfile(displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage)
                         },
                         onRefreshAdminAuthSecurity = { syncEmail -> vm.refreshAdminAuthSecurity(syncEmail) },
-                        onRequestAdminLoginEmailChange = { newEmail, currentPassword ->
-                            vm.requestAdminLoginEmailChange(newEmail, currentPassword)
+                        onSendCurrentAdminEmailVerification = { vm.sendCurrentAdminEmailVerification() },
+                        onClearPendingEmailChange = { vm.clearPendingEmailChangeTarget() },
+                        onSignOutAndRelogin = performSignOut,
+                        onRequestAdminLoginEmailChange = { newEmail, currentPassword, onSuccess ->
+                            vm.requestAdminLoginEmailChange(newEmail, currentPassword, onSuccess)
                         },
-                        onLinkAdminPasswordCredential = { newPassword ->
-                            vm.linkAdminPasswordCredential(newPassword)
+                        onLinkAdminPasswordCredential = { newPassword, onSuccess ->
+                            vm.linkAdminPasswordCredential(newPassword, onSuccess)
                         },
-                        onChangeAdminPassword = { currentPassword, newPassword ->
-                            vm.changeAdminPassword(currentPassword, newPassword)
+                        onChangeAdminPassword = { currentPassword, newPassword, onSuccess ->
+                            vm.changeAdminPassword(currentPassword, newPassword, onSuccess)
                         },
                         onSendAdminPasswordReset = { targetEmail ->
                             vm.sendAdminPasswordReset(targetEmail)
                         },
+                        onClearPendingReauthError = { vm.clearPendingReauthError() },
                         onReauthenticateAdminWithPassword = { pass ->
                             vm.reauthenticateAdminWithPassword(pass)
                         },
@@ -924,7 +934,7 @@ private fun AuthenticatedHireAdvocateShell(
                             vm.reauthenticateAdminWithGoogle(context, credentialManager)
                         },
                         onDismissAdminReauthPrompt = { vm.dismissAdminReauthPrompt() },
-                        onAdminCreateUserOrAdmin = { displayName, email, phone, role, accountStatus, designation, city, district, state, preferredLanguage, onboardingMode, tempPass, onSuccessNotice ->
+                        onAdminCreateUserOrAdmin = { displayName, email, phone, role, accountStatus, designation, city, district, state, preferredLanguage, onboardingMode, tempPass, onSuccessNotice, onErrorNotice ->
                             vm.adminCreateUserOrAdmin(
                                 context = context,
                                 displayName = displayName,
@@ -939,7 +949,8 @@ private fun AuthenticatedHireAdvocateShell(
                                 preferredLanguage = preferredLanguage,
                                 onboardingMode = onboardingMode,
                                 temporaryPassword = tempPass,
-                                onSuccessNotice = onSuccessNotice
+                                onSuccessNotice = onSuccessNotice,
+                                onErrorNotice = onErrorNotice
                             )
                         },
                         onAdminPromoteUserToAdmin = { targetUser ->

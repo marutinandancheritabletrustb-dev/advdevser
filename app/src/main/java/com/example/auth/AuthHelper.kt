@@ -44,9 +44,12 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.example.data.AdminAuthSecurityState
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthActionCodeException
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
@@ -348,9 +351,46 @@ fun signOut(
 
 class RecentLoginRequiredException(message: String) : IllegalStateException(message)
 
-fun mapFirebaseAuthException(error: Throwable, fallback: String = "Authentication operation failed."): String {
+class SessionExpiredAfterSecurityChangeException(message: String) : IllegalStateException(message)
+
+data class EmailVerificationDispatchResult(
+    val email: String,
+    val alreadyVerified: Boolean
+)
+
+private val STRICT_EMAIL_REGEX = Regex("^[A-Za-z0-9+_.\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$")
+
+fun isValidEmailAddress(email: String): Boolean {
+    val clean = email.trim()
+    return clean.length in 5..150 && STRICT_EMAIL_REGEX.matches(clean)
+}
+
+fun isTokenInvalidatedAuthException(error: Throwable): Boolean {
+    if (error is SessionExpiredAfterSecurityChangeException) return true
+    val authCode = (error as? FirebaseAuthException)?.errorCode.orEmpty()
+    if (authCode.equals("ERROR_USER_TOKEN_EXPIRED", ignoreCase = true) ||
+        authCode.equals("ERROR_INVALID_USER_TOKEN", ignoreCase = true) ||
+        authCode.equals("ERROR_USER_NOT_FOUND", ignoreCase = true)
+    ) {
+        return true
+    }
+    return error is FirebaseAuthInvalidUserException &&
+        error.errorCode.equals("ERROR_USER_TOKEN_EXPIRED", ignoreCase = true)
+}
+
+fun mapFirebaseAuthException(
+    error: Throwable,
+    fallback: String = "Authentication operation failed.",
+    duringCurrentPasswordCheck: Boolean = false
+): String {
     if (error is RecentLoginRequiredException || error is FirebaseAuthRecentLoginRequiredException) {
         return "For your security, please re-authenticate before changing email or password."
+    }
+    if (error is SessionExpiredAfterSecurityChangeException || isTokenInvalidatedAuthException(error)) {
+        return "Your email verification or security change expired the current session token. Please sign out and sign back in with your updated email."
+    }
+    if (error is FirebaseTooManyRequestsException) {
+        return "Too many verification or sign-in attempts. Please wait a few minutes and try again."
     }
     val authEx = error as? FirebaseAuthException
     val code = authEx?.errorCode.orEmpty()
@@ -358,12 +398,18 @@ fun mapFirebaseAuthException(error: Throwable, fallback: String = "Authenticatio
     return when {
         code.equals("ERROR_OPERATION_NOT_ALLOWED", ignoreCase = true) ||
             raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
-            "Email/Password provider is not enabled yet in Firebase Console → Authentication → Sign-in method. Enable it there or use Google Sign-In."
+            "Email/Password login or update is disabled in Firebase Console → Authentication → Sign-in method."
         code.equals("ERROR_WRONG_PASSWORD", ignoreCase = true) ||
             code.equals("ERROR_INVALID_CREDENTIAL", ignoreCase = true) ->
-            "Incorrect email or password. Please verify your credentials or tap Forgot Password."
+            if (duringCurrentPasswordCheck) {
+                "Current password is incorrect. Please check and try again."
+            } else {
+                "Incorrect email or password. Please verify your credentials or tap Forgot Password."
+            }
         code.equals("ERROR_USER_NOT_FOUND", ignoreCase = true) ->
             "No password login exists for this email yet. Try Sign in with Google or ask an Admin to provision your account."
+        code.equals("ERROR_USER_DISABLED", ignoreCase = true) ->
+            "This Firebase account has been disabled by an administrator."
         code.equals("ERROR_EMAIL_ALREADY_IN_USE", ignoreCase = true) ||
             error is FirebaseAuthUserCollisionException ->
             "An account with this email already exists in Firebase Authentication."
@@ -375,6 +421,15 @@ fun mapFirebaseAuthException(error: Throwable, fallback: String = "Authenticatio
             "This credential is already linked to another Firebase account."
         code.equals("ERROR_PROVIDER_ALREADY_LINKED", ignoreCase = true) ->
             "Email/Password login is already linked to your account."
+        code.equals("ERROR_TOO_MANY_REQUESTS", ignoreCase = true) ->
+            "Too many requests sent to Firebase Auth. Wait a few minutes before retrying."
+        code.equals("ERROR_INVALID_ACTION_CODE", ignoreCase = true) ||
+            code.equals("ERROR_EXPIRED_ACTION_CODE", ignoreCase = true) ||
+            error is FirebaseAuthActionCodeException ->
+            "This verification link is invalid or has expired. Send a fresh verification link and try again."
+        code.equals("ERROR_CREDENTIAL_TOO_OLD_LOGIN_AGAIN", ignoreCase = true) ||
+            code.equals("ERROR_REQUIRES_RECENT_LOGIN", ignoreCase = true) ->
+            "For your security, please re-authenticate before changing email or password."
         else -> raw
     }
 }
@@ -398,7 +453,7 @@ fun readCurrentAdminSecurityState(user: FirebaseUser? = Firebase.auth.currentUse
 suspend fun signInWithEmailPassword(email: String, password: String): Result<FirebaseUser> {
     return try {
         val cleanEmail = email.trim()
-        require(cleanEmail.contains("@")) { "Enter a valid email address." }
+        require(isValidEmailAddress(cleanEmail)) { "Enter a valid email address." }
         require(password.length >= 6) { "Enter your password (at least 6 characters)." }
         val result = withContext(NonCancellable) {
             Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
@@ -416,7 +471,7 @@ suspend fun signInWithEmailPassword(email: String, password: String): Result<Fir
 suspend fun sendPasswordResetEmailTo(email: String): Result<Unit> {
     return try {
         val cleanEmail = email.trim()
-        require(cleanEmail.contains("@")) { "Enter a valid email address." }
+        require(isValidEmailAddress(cleanEmail)) { "Enter a valid email address." }
         Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -426,15 +481,53 @@ suspend fun sendPasswordResetEmailTo(email: String): Result<Unit> {
     }
 }
 
+suspend fun sendCurrentEmailVerification(): Result<EmailVerificationDispatchResult> {
+    return try {
+        val user = Firebase.auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        user.reload().await()
+        val refreshed = Firebase.auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        runCatching { refreshed.getIdToken(true).await() }
+        val email = refreshed.email?.trim().orEmpty()
+        if (email.isBlank()) {
+            return Result.failure(IllegalStateException("No email address attached to your current login."))
+        }
+        if (refreshed.isEmailVerified) {
+            return Result.success(EmailVerificationDispatchResult(email = email, alreadyVerified = true))
+        }
+        refreshed.sendEmailVerification().await()
+        Result.success(EmailVerificationDispatchResult(email = email, alreadyVerified = false))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (isTokenInvalidatedAuthException(e)) {
+            Result.failure(SessionExpiredAfterSecurityChangeException(mapFirebaseAuthException(e)))
+        } else {
+            Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Failed to send verification email."), e))
+        }
+    }
+}
+
 suspend fun refreshCurrentFirebaseUser(): Result<AdminAuthSecurityState> {
     return try {
         val user = Firebase.auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
         user.reload().await()
-        Result.success(readCurrentAdminSecurityState(Firebase.auth.currentUser))
+        val refreshed = Firebase.auth.currentUser
+            ?: return Result.failure(IllegalStateException("Not signed in."))
+        // Force-refresh JWT ID token so Firestore Security Rules see updated token.email & token.email_verified claims immediately
+        refreshed.getIdToken(true).await()
+        Result.success(readCurrentAdminSecurityState(refreshed))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Failed to refresh auth session."), e))
+        if (isTokenInvalidatedAuthException(e)) {
+            Result.failure(
+                SessionExpiredAfterSecurityChangeException(
+                    "Your email verification completed on Firebase and invalidated the old session token. Sign out and sign back in with your new email address to finish syncing."
+                )
+            )
+        } else {
+            Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Failed to refresh auth session."), e))
+        }
     }
 }
 
@@ -445,11 +538,21 @@ suspend fun reauthenticateCurrentUserWithPassword(currentPassword: String): Resu
             ?: return Result.failure(IllegalStateException("Account has no email attached."))
         val credential = EmailAuthProvider.getCredential(email, currentPassword)
         user.reauthenticate(credential).await()
+        runCatching { user.getIdToken(true).await() }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Password re-authentication failed."), e))
+        Result.failure(
+            IllegalStateException(
+                mapFirebaseAuthException(
+                    error = e,
+                    fallback = "Password re-authentication failed.",
+                    duringCurrentPasswordCheck = true
+                ),
+                e
+            )
+        )
     }
 }
 
@@ -516,13 +619,15 @@ suspend fun linkPasswordToCurrentAccount(
 ): Result<AdminAuthSecurityState> {
     return try {
         val user = Firebase.auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
-        val email = (emailOverride ?: user.email)?.trim()?.takeIf { it.contains("@") }
+        val email = (emailOverride ?: user.email)?.trim()?.takeIf { isValidEmailAddress(it) }
             ?: return Result.failure(IllegalStateException("Valid account email is required to link password."))
         require(newPassword.length >= 8) { "Password must be at least 8 characters." }
         val cred = EmailAuthProvider.getCredential(email, newPassword)
         user.linkWithCredential(cred).await()
         user.reload().await()
-        Result.success(readCurrentAdminSecurityState(Firebase.auth.currentUser))
+        val refreshed = Firebase.auth.currentUser ?: user
+        runCatching { refreshed.getIdToken(true).await() }
+        Result.success(readCurrentAdminSecurityState(refreshed))
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthRecentLoginRequiredException) {
@@ -541,12 +646,30 @@ suspend fun changeCurrentAccountPassword(
         require(newPassword.length >= 8) { "New password must be at least 8 characters." }
         val isPasswordLinked = user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
         if (isPasswordLinked && !currentPassword.isNullOrBlank()) {
+            require(currentPassword != newPassword) { "New password must be different from your current password." }
             val email = user.email ?: return Result.failure(IllegalStateException("Missing account email."))
-            user.reauthenticate(EmailAuthProvider.getCredential(email, currentPassword)).await()
+            try {
+                user.reauthenticate(EmailAuthProvider.getCredential(email, currentPassword)).await()
+            } catch (reauthErr: CancellationException) {
+                throw reauthErr
+            } catch (reauthErr: Exception) {
+                return Result.failure(
+                    IllegalStateException(
+                        mapFirebaseAuthException(
+                            error = reauthErr,
+                            fallback = "Current password verification failed.",
+                            duringCurrentPasswordCheck = true
+                        ),
+                        reauthErr
+                    )
+                )
+            }
         }
         user.updatePassword(newPassword).await()
         user.reload().await()
-        Result.success(readCurrentAdminSecurityState(Firebase.auth.currentUser))
+        val refreshed = Firebase.auth.currentUser ?: user
+        runCatching { refreshed.getIdToken(true).await() }
+        Result.success(readCurrentAdminSecurityState(refreshed))
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthRecentLoginRequiredException) {
@@ -563,21 +686,42 @@ suspend fun requestVerifiedEmailChange(
     return try {
         val user = Firebase.auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
         val cleanNewEmail = newEmail.trim().lowercase()
-        require(cleanNewEmail.contains("@") && cleanNewEmail.contains(".")) { "Enter a valid new email address." }
+        require(isValidEmailAddress(cleanNewEmail)) { "Enter a valid new email address." }
         require(!cleanNewEmail.equals(user.email, ignoreCase = true)) { "New email must differ from your current email." }
         val isPasswordLinked = user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
         if (isPasswordLinked && !currentPassword.isNullOrBlank()) {
             val existingEmail = user.email ?: return Result.failure(IllegalStateException("Missing current email."))
-            user.reauthenticate(EmailAuthProvider.getCredential(existingEmail, currentPassword)).await()
+            try {
+                user.reauthenticate(EmailAuthProvider.getCredential(existingEmail, currentPassword)).await()
+            } catch (reauthErr: CancellationException) {
+                throw reauthErr
+            } catch (reauthErr: Exception) {
+                return Result.failure(
+                    IllegalStateException(
+                        mapFirebaseAuthException(
+                            error = reauthErr,
+                            fallback = "Current password verification failed.",
+                            duringCurrentPasswordCheck = true
+                        ),
+                        reauthErr
+                    )
+                )
+            }
         }
         user.verifyBeforeUpdateEmail(cleanNewEmail).await()
-        Result.success("Verification email sent to $cleanNewEmail. Click the verification link in that inbox, then tap 'Refresh & Sync Email'.")
+        Result.success(
+            "Verification link sent to $cleanNewEmail. Open the link in that email (check Spam/Promotions too), then tap 'Verify & Sync Now'."
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirebaseAuthRecentLoginRequiredException) {
         Result.failure(RecentLoginRequiredException(mapFirebaseAuthException(e)))
     } catch (e: Exception) {
-        Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Failed to request email change."), e))
+        if (isTokenInvalidatedAuthException(e)) {
+            Result.failure(SessionExpiredAfterSecurityChangeException(mapFirebaseAuthException(e)))
+        } else {
+            Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Failed to request email change."), e))
+        }
     }
 }
 

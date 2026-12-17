@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -275,6 +278,9 @@ fun SuperAdminConsoleScreen(
     adminProfileBusy: Boolean = false,
     adminSecurityFeedback: Pair<Boolean, String>? = null,
     pendingReauthReason: String? = null,
+    pendingReauthError: String? = null,
+    pendingEmailChangeTarget: String? = null,
+    sessionReloginRequiredMessage: String? = null,
     onClearAdminSecurityFeedback: () -> Unit = {},
     onSaveAdminProfile: (
         displayName: String,
@@ -289,10 +295,14 @@ fun SuperAdminConsoleScreen(
         preferredLanguage: String
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onRefreshAdminAuthSecurity: (syncEmailToFirestore: Boolean) -> Unit = {},
-    onRequestAdminLoginEmailChange: (newEmail: String, currentPassword: String?) -> Unit = { _, _ -> },
-    onLinkAdminPasswordCredential: (newPassword: String) -> Unit = {},
-    onChangeAdminPassword: (currentPassword: String, newPassword: String) -> Unit = { _, _ -> },
+    onSendCurrentAdminEmailVerification: () -> Unit = {},
+    onClearPendingEmailChange: () -> Unit = {},
+    onSignOutAndRelogin: () -> Unit = {},
+    onRequestAdminLoginEmailChange: (newEmail: String, currentPassword: String?, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
+    onLinkAdminPasswordCredential: (newPassword: String, onSuccess: () -> Unit) -> Unit = { _, _ -> },
+    onChangeAdminPassword: (currentPassword: String, newPassword: String, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onSendAdminPasswordReset: (targetEmail: String) -> Unit = {},
+    onClearPendingReauthError: () -> Unit = {},
     onReauthenticateAdminWithPassword: (String) -> Unit = {},
     onReauthenticateAdminWithGoogle: () -> Unit = {},
     onDismissAdminReauthPrompt: () -> Unit = {},
@@ -309,8 +319,9 @@ fun SuperAdminConsoleScreen(
         preferredLanguage: String,
         onboardingMode: AdminAccountOnboardingMode,
         temporaryPassword: String?,
-        onSuccessNotice: ((String) -> Unit)?
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+        onSuccessNotice: ((String) -> Unit)?,
+        onErrorNotice: ((String) -> Unit)?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onAdminPromoteUserToAdmin: (UserProfile) -> Unit = {},
     onAdminRevokeAdminAccess: (AdminRoleDoc, fallbackRole: String) -> Unit = { _, _ -> },
     onAdminRevokeInvite: (AdminInviteRecord) -> Unit = {},
@@ -332,6 +343,7 @@ fun SuperAdminConsoleScreen(
     var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
     var showCreateUserDialog by remember { mutableStateOf(false) }
     var createUserInitialRole by remember { mutableStateOf(ProvisionableRole.CLIENT) }
+    var createUserDialogError by remember { mutableStateOf<String?>(null) }
     var createdNoticeSummary by remember { mutableStateOf<Triple<String, String, String?>?>(null) } // title, email, tempPassword?
     var createdNoticeMessage by remember { mutableStateOf("") }
 
@@ -350,7 +362,7 @@ fun SuperAdminConsoleScreen(
     if (showOnboardForm || editingAdvocate != null) {
         val targetEdit = editingAdvocate
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
             topBar = {
                 PremiumSubScreenTopBar(
                     title = if (targetEdit != null) "Edit Advocate Profile" else "Onboard Verified Advocate",
@@ -366,6 +378,7 @@ fun SuperAdminConsoleScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .imePadding(),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -395,7 +408,7 @@ fun SuperAdminConsoleScreen(
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
         topBar = {
             Column {
                 TopAppBar(
@@ -488,6 +501,7 @@ fun SuperAdminConsoleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
             // Section Navigation Strip
@@ -571,18 +585,26 @@ fun SuperAdminConsoleScreen(
                             isBusy = adminProfileBusy,
                             feedback = adminSecurityFeedback,
                             pendingReauthReason = pendingReauthReason,
+                            pendingReauthError = pendingReauthError,
+                            pendingEmailChangeTarget = pendingEmailChangeTarget,
+                            sessionReloginRequiredMessage = sessionReloginRequiredMessage,
                             onClearFeedback = onClearAdminSecurityFeedback,
                             onSaveProfile = onSaveAdminProfile,
                             onRefreshSecurity = onRefreshAdminAuthSecurity,
+                            onSendCurrentEmailVerification = onSendCurrentAdminEmailVerification,
+                            onClearPendingEmailChange = onClearPendingEmailChange,
+                            onSignOutAndRelogin = onSignOutAndRelogin,
                             onRequestEmailChange = onRequestAdminLoginEmailChange,
                             onLinkPassword = onLinkAdminPasswordCredential,
                             onChangePassword = onChangeAdminPassword,
                             onSendPasswordReset = onSendAdminPasswordReset,
+                            onClearReauthError = onClearPendingReauthError,
                             onReauthWithPassword = onReauthenticateAdminWithPassword,
                             onReauthWithGoogle = onReauthenticateAdminWithGoogle,
                             onDismissReauth = onDismissAdminReauthPrompt,
                             onOpenCreateUserOrAdmin = { role ->
                                 createUserInitialRole = role
+                                createUserDialogError = null
                                 showCreateUserDialog = true
                             },
                             onRevokeAdmin = onAdminRevokeAdminAccess,
@@ -603,6 +625,7 @@ fun SuperAdminConsoleScreen(
                             onOpenOnboardAdvocate = { showOnboardForm = true },
                             onOpenCreateAuthUser = {
                                 createUserInitialRole = ProvisionableRole.CLIENT
+                                createUserDialogError = null
                                 showCreateUserDialog = true
                             },
                             onEditAdvocate = { adv -> editingAdvocate = adv },
@@ -661,6 +684,7 @@ fun SuperAdminConsoleScreen(
                             onToggleUserStatus = onToggleUserStatus,
                             onOpenCreateUserOrAdmin = { role ->
                                 createUserInitialRole = role
+                                createUserDialogError = null
                                 showCreateUserDialog = true
                             },
                             onPromoteToAdmin = onAdminPromoteUserToAdmin
@@ -769,19 +793,30 @@ fun SuperAdminConsoleScreen(
         AdminCreateUserOrAdminDialog(
             initialRole = createUserInitialRole,
             isBusy = adminProfileBusy,
-            onDismiss = { showCreateUserDialog = false },
+            errorMessage = createUserDialogError,
+            onClearError = { createUserDialogError = null },
+            onDismiss = {
+                createUserDialogError = null
+                showCreateUserDialog = false
+            },
             onSubmit = { displayName, email, phone, role, status, designation, city, district, state, lang, mode, tempPass ->
+                createUserDialogError = null
                 onAdminCreateUserOrAdmin(
-                    displayName, email, phone, role, status, designation, city, district, state, lang, mode, tempPass
-                ) { noticeMsg ->
-                    showCreateUserDialog = false
-                    createdNoticeMessage = noticeMsg
-                    createdNoticeSummary = Triple(
-                        if (role == ProvisionableRole.ADMIN) "Super Admin Provisioned" else "Account Created",
-                        email,
-                        tempPass
-                    )
-                }
+                    displayName, email, phone, role, status, designation, city, district, state, lang, mode, tempPass,
+                    { noticeMsg ->
+                        createUserDialogError = null
+                        showCreateUserDialog = false
+                        createdNoticeMessage = noticeMsg
+                        createdNoticeSummary = Triple(
+                            if (role == ProvisionableRole.ADMIN) "Super Admin Provisioned" else "Account Created",
+                            email,
+                            tempPass
+                        )
+                    },
+                    { errMsg ->
+                        createUserDialogError = errMsg
+                    }
+                )
             }
         )
     }

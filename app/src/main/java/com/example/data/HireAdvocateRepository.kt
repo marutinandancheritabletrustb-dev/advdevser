@@ -3,6 +3,10 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
+import com.example.auth.SessionExpiredAfterSecurityChangeException
+import com.example.auth.isTokenInvalidatedAuthException
+import com.example.auth.isValidEmailAddress
+import com.example.auth.mapFirebaseAuthException
 import com.example.auth.provisionUserLoginViaSecondaryApp
 import com.example.auth.updateAuthDisplayName
 import com.example.core.BackupEngine
@@ -7667,6 +7671,15 @@ class HireAdvocateRepository(
      * profile provisioned by an Admin, and to sync verified Firebase Auth email changes.
      */
     suspend fun claimPendingOnboardingAndSyncEmail(): Result<String?> {
+        val initialUser = auth.currentUser ?: return Result.success(null)
+        try {
+            initialUser.reload().await()
+            auth.currentUser?.getIdToken(true)?.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Continue safely if offline; Firestore rules still validate verified JWT claims server-side
+        }
         val user = auth.currentUser ?: return Result.success(null)
         val uid = user.uid
         val normalizedEmail = user.email?.trim()?.lowercase().orEmpty()
@@ -7835,7 +7848,7 @@ class HireAdvocateRepository(
             val cleanDesignation = designation.trim().ifBlank { "Super Administrator" }.take(100)
             val cleanAlertEmail = alertEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
             if (cleanAlertEmail != null) {
-                require(cleanAlertEmail.contains("@") && cleanAlertEmail.length <= 150) {
+                require(isValidEmailAddress(cleanAlertEmail)) {
                     "Operational alert email must be a valid email address."
                 }
             }
@@ -7843,21 +7856,33 @@ class HireAdvocateRepository(
             // Update Firebase Auth displayName
             updateAuthDisplayName(cleanName)
 
+            val authUser = auth.currentUser
             val authEmail = currentUserEmail().trim().lowercase().take(150)
+            val isVerifiedSession = authUser?.isEmailVerified == true
+            val cleanPhone = phone?.trim()?.takeIf { it.isNotBlank() }?.take(25)
+            val cleanBio = bio?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+            val cleanCity = city?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+            val cleanDistrict = district?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+            val cleanState = state?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+            val cleanPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
+
             val adminRef = db.collection("admins").document(uid)
             val adminSnap = adminRef.get().await()
             if (adminSnap.exists()) {
                 val updates = LinkedHashMap<String, Any>()
+                val existingDocEmail = adminSnap.getString("email").orEmpty()
                 updates["displayName"] = cleanName.take(100)
-                updates["email"] = authEmail
+                if (isVerifiedSession || existingDocEmail.isBlank()) {
+                    updates["email"] = authEmail
+                }
                 updates["designation"] = cleanDesignation
-                phone?.trim()?.let { updates["phone"] = it.take(25) }
-                bio?.trim()?.let { updates["bio"] = it.take(500) }
-                cleanAlertEmail?.let { updates["alertEmail"] = it }
-                city?.trim()?.let { updates["city"] = it.take(80) }
-                district?.trim()?.let { updates["district"] = it.take(80) }
-                state?.trim()?.let { updates["state"] = it.take(80) }
-                photoUrl?.trim()?.takeIf { it.isNotBlank() }?.let { updates["photoUrl"] = it.take(140000) }
+                if (cleanPhone != null) updates["phone"] = cleanPhone else if (adminSnap.contains("phone")) updates["phone"] = FieldValue.delete()
+                if (cleanBio != null) updates["bio"] = cleanBio else if (adminSnap.contains("bio")) updates["bio"] = FieldValue.delete()
+                if (cleanAlertEmail != null) updates["alertEmail"] = cleanAlertEmail else if (adminSnap.contains("alertEmail")) updates["alertEmail"] = FieldValue.delete()
+                if (cleanCity != null) updates["city"] = cleanCity else if (adminSnap.contains("city")) updates["city"] = FieldValue.delete()
+                if (cleanDistrict != null) updates["district"] = cleanDistrict else if (adminSnap.contains("district")) updates["district"] = FieldValue.delete()
+                if (cleanState != null) updates["state"] = cleanState else if (adminSnap.contains("state")) updates["state"] = FieldValue.delete()
+                if (cleanPhoto != null) updates["photoUrl"] = cleanPhoto else if (adminSnap.contains("photoUrl")) updates["photoUrl"] = FieldValue.delete()
                 updates["updatedAt"] = FieldValue.serverTimestamp()
                 adminRef.update(updates).await()
             } else {
@@ -7867,14 +7892,14 @@ class HireAdvocateRepository(
                         "userId" to uid,
                         "email" to authEmail,
                         "displayName" to cleanName.take(100),
-                        "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                        "phone" to cleanPhone,
                         "designation" to cleanDesignation,
-                        "bio" to bio?.trim()?.takeIf { it.isNotBlank() }?.take(500),
+                        "bio" to cleanBio,
                         "alertEmail" to (cleanAlertEmail ?: authEmail),
-                        "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                        "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                        "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                        "photoUrl" to photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000),
+                        "city" to cleanCity,
+                        "district" to cleanDistrict,
+                        "state" to cleanState,
+                        "photoUrl" to cleanPhoto,
                         "grantedBy" to BOOTSTRAPPED_ADMIN_EMAIL,
                         "isPrimary" to isPrimary,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -7891,14 +7916,17 @@ class HireAdvocateRepository(
                 val safeLang = preferredLanguage.takeIf { it in listOf("EN", "GU", "HI") } ?: "EN"
                 if (userSnap.exists()) {
                     val userUpdates = LinkedHashMap<String, Any>()
+                    val existingUserEmail = userSnap.getString("email").orEmpty()
                     userUpdates["displayName"] = cleanName.take(100)
-                    userUpdates["email"] = authEmail
+                    if (isVerifiedSession || existingUserEmail.isBlank()) {
+                        userUpdates["email"] = authEmail
+                    }
                     userUpdates["preferredLanguage"] = safeLang
-                    phone?.trim()?.let { userUpdates["phone"] = it.take(25) }
-                    city?.trim()?.let { userUpdates["city"] = it.take(80) }
-                    district?.trim()?.let { userUpdates["district"] = it.take(80) }
-                    state?.trim()?.let { userUpdates["state"] = it.take(80) }
-                    photoUrl?.trim()?.takeIf { it.isNotBlank() }?.let { userUpdates["photoUrl"] = it.take(140000) }
+                    if (cleanPhone != null) userUpdates["phone"] = cleanPhone else if (userSnap.contains("phone")) userUpdates["phone"] = FieldValue.delete()
+                    if (cleanCity != null) userUpdates["city"] = cleanCity else if (userSnap.contains("city")) userUpdates["city"] = FieldValue.delete()
+                    if (cleanDistrict != null) userUpdates["district"] = cleanDistrict else if (userSnap.contains("district")) userUpdates["district"] = FieldValue.delete()
+                    if (cleanState != null) userUpdates["state"] = cleanState else if (userSnap.contains("state")) userUpdates["state"] = FieldValue.delete()
+                    if (cleanPhoto != null) userUpdates["photoUrl"] = cleanPhoto else if (userSnap.contains("photoUrl")) userUpdates["photoUrl"] = FieldValue.delete()
                     userUpdates["updatedAt"] = FieldValue.serverTimestamp()
                     userRef.update(userUpdates).await()
                 } else {
@@ -7908,14 +7936,14 @@ class HireAdvocateRepository(
                                 "userId" to uid,
                                 "displayName" to cleanName.take(100),
                                 "email" to authEmail,
-                                "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                                "phone" to cleanPhone,
                                 "role" to "ADMIN",
                                 "accountStatus" to "ACTIVE",
                                 "preferredLanguage" to safeLang,
-                                "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                                "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                                "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                                "photoUrl" to photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000),
+                                "city" to cleanCity,
+                                "district" to cleanDistrict,
+                                "state" to cleanState,
+                                "photoUrl" to cleanPhoto,
                                 "consentAccepted" to true,
                                 "blockedUserIds" to emptyList<String>(),
                                 "favoriteAdvocateIds" to emptyList<String>(),
@@ -7943,46 +7971,79 @@ class HireAdvocateRepository(
         }
     }
 
-    suspend fun syncVerifiedAuthEmailToProfile(): Result<String> {
+    suspend fun syncVerifiedAuthEmailToProfile(expectedPendingEmail: String? = null): Result<String> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
         val uid = user.uid
         return try {
-            user.reload().await()
-            val refreshed = auth.currentUser ?: user
-            val latestEmail = refreshed.email?.trim()?.lowercase().orEmpty()
-            require(latestEmail.contains("@")) { "No valid email found on current session." }
-            if (refreshed.isEmailVerified) {
-                runCatching {
-                    val adminRef = db.collection("admins").document(uid)
-                    if (adminRef.get().await().exists()) {
-                        adminRef.update(
-                            mapOf(
-                                "email" to latestEmail.take(150),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                    }
+            try {
+                user.reload().await()
+                val current = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+                current.getIdToken(true).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (authErr: Exception) {
+                if (isTokenInvalidatedAuthException(authErr)) {
+                    return Result.failure(
+                        SessionExpiredAfterSecurityChangeException(
+                            "Firebase verified your email change and expired the old session token. Sign out and sign back in with your new email address."
+                        )
+                    )
                 }
-                runCatching {
-                    val userRef = db.collection("users").document(uid)
-                    if (userRef.get().await().exists()) {
-                        userRef.update(
-                            mapOf(
-                                "email" to latestEmail.take(150),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                    }
-                }
-                recordAuditLog(
-                    actorRole = "ADMIN",
-                    action = "ADMIN_EMAIL_SYNCED",
-                    category = "SECURITY",
-                    severity = "HIGH",
-                    targetId = uid,
-                    details = "Synced verified Auth email ($latestEmail) to Admin & User profiles."
+                return Result.failure(
+                    IllegalStateException(mapFirebaseAuthException(authErr, "Failed to reload Firebase Auth session."), authErr)
                 )
             }
+
+            val refreshed = auth.currentUser ?: user
+            val latestEmail = refreshed.email?.trim()?.lowercase().orEmpty()
+            require(isValidEmailAddress(latestEmail)) { "No valid email found on current session." }
+            val cleanExpected = expectedPendingEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+
+            if (!refreshed.isEmailVerified) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Email '$latestEmail' is not verified yet. Open the verification link sent to your inbox (check Spam/Promotions), then tap 'Verify & Sync'."
+                    )
+                )
+            }
+            if (cleanExpected != null && !latestEmail.equals(cleanExpected, ignoreCase = true)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Verification pending for '$cleanExpected' — active email is still '$latestEmail'. Click the link in '$cleanExpected' first, then tap 'Verify & Sync Now'."
+                    )
+                )
+            }
+
+            val adminRef = db.collection("admins").document(uid)
+            val adminSnap = adminRef.get().await()
+            if (adminSnap.exists() && !adminSnap.getString("email").orEmpty().equals(latestEmail, ignoreCase = true)) {
+                adminRef.update(
+                    mapOf(
+                        "email" to latestEmail.take(150),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            if (userSnap.exists() && !userSnap.getString("email").orEmpty().equals(latestEmail, ignoreCase = true)) {
+                userRef.update(
+                    mapOf(
+                        "email" to latestEmail.take(150),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EMAIL_SYNCED",
+                category = "SECURITY",
+                severity = "HIGH",
+                targetId = uid,
+                details = "Synced verified Auth email ($latestEmail) to Admin & User profiles."
+            )
             Result.success(latestEmail)
         } catch (e: CancellationException) {
             throw e
@@ -8104,6 +8165,7 @@ class HireAdvocateRepository(
                     .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 val existingRealUser = existingMatches.firstOrNull { !it.userId.startsWith("usr_") && it.userId.isNotBlank() }
                 if (existingRealUser != null) {
+                    val targetUid = existingRealUser.id.ifBlank { existingRealUser.userId }
                     adminUpdateUser(
                         user = existingRealUser,
                         displayName = cleanName,
@@ -8114,7 +8176,78 @@ class HireAdvocateRepository(
                         district = district,
                         state = state
                     ).getOrElse { return Result.failure(it) }
+                    if (role == ProvisionableRole.ADMIN) {
+                        val cleanDesig = designation?.trim()?.takeIf { it.isNotBlank() }?.take(100) ?: "Super Administrator"
+                        val adminRef = db.collection("admins").document(targetUid)
+                        val existingAdminSnap = adminRef.get().await()
+                        if (existingAdminSnap.exists()) {
+                            val adminUpdates = LinkedHashMap<String, Any>()
+                            adminUpdates["displayName"] = cleanName.take(100)
+                            adminUpdates["designation"] = cleanDesig
+                            phone?.trim()?.takeIf { it.isNotBlank() }?.let { adminUpdates["phone"] = it.take(25) }
+                            city?.trim()?.takeIf { it.isNotBlank() }?.let { adminUpdates["city"] = it.take(80) }
+                            district?.trim()?.takeIf { it.isNotBlank() }?.let { adminUpdates["district"] = it.take(80) }
+                            state?.trim()?.takeIf { it.isNotBlank() }?.let { adminUpdates["state"] = it.take(80) }
+                            adminUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                            adminRef.update(adminUpdates).await()
+                        } else {
+                            adminRef.set(
+                                sanitizeMap(
+                                    mapOf(
+                                        "userId" to targetUid,
+                                        "email" to cleanEmail.take(150),
+                                        "displayName" to cleanName.take(100),
+                                        "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                                        "designation" to cleanDesig,
+                                        "alertEmail" to cleanEmail.take(150),
+                                        "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                        "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                        "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                        "grantedBy" to actorEmail.take(150),
+                                        "isPrimary" to cleanEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true),
+                                        "createdAt" to FieldValue.serverTimestamp(),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            ).await()
+                        }
+                    } else {
+                        runCatching {
+                            val pendingInvites = db.collection("admin_invites")
+                                .whereEqualTo("email", cleanEmail)
+                                .get()
+                                .await()
+                                .documents
+                                .filter { it.getString("status") == "PENDING" }
+                            pendingInvites.forEach { doc ->
+                                doc.reference.update(
+                                    mapOf("status" to "REVOKED", "updatedAt" to FieldValue.serverTimestamp())
+                                ).await()
+                            }
+                        }
+                    }
                     return Result.success("Updated existing account ($cleanEmail) with role ${role.label}.")
+                }
+
+                val duplicatePendingPreReg = db.collection("pre_registered_users")
+                    .whereEqualTo("email", cleanEmail)
+                    .get()
+                    .await()
+                    .documents
+                    .any { it.getString("status") == "PENDING" }
+                if (duplicatePendingPreReg) {
+                    return Result.failure(IllegalArgumentException("A pending pre-registration already exists for $cleanEmail."))
+                }
+                if (role == ProvisionableRole.ADMIN) {
+                    val duplicatePendingInvite = db.collection("admin_invites")
+                        .whereEqualTo("email", cleanEmail)
+                        .get()
+                        .await()
+                        .documents
+                        .any { it.getString("status") == "PENDING" }
+                    if (duplicatePendingInvite) {
+                        return Result.failure(IllegalArgumentException("A pending Super Admin invitation already exists for $cleanEmail."))
+                    }
                 }
 
                 val preRegId = "pre_${UUID.randomUUID().toString().replace("-", "").take(18)}"
@@ -8328,6 +8461,21 @@ class HireAdvocateRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+            }
+            if (targetEmail.isNotBlank()) {
+                runCatching {
+                    val leftoverInvites = db.collection("admin_invites")
+                        .whereEqualTo("email", targetEmail)
+                        .get()
+                        .await()
+                        .documents
+                        .filter { it.getString("status") == "PENDING" }
+                    leftoverInvites.forEach { doc ->
+                        doc.reference.update(
+                            mapOf("status" to "REVOKED", "updatedAt" to FieldValue.serverTimestamp())
+                        ).await()
+                    }
                 }
             }
             sendNotification(

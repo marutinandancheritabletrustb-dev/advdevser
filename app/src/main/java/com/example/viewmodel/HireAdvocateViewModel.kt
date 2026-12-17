@@ -70,6 +70,7 @@ import com.example.data.VerificationStatus
 import com.example.data.WithdrawalStatus
 import androidx.credentials.CredentialManager
 import com.example.auth.RecentLoginRequiredException
+import com.example.auth.SessionExpiredAfterSecurityChangeException
 import com.example.auth.changeCurrentAccountPassword
 import com.example.auth.linkPasswordToCurrentAccount
 import com.example.auth.readCurrentAdminSecurityState
@@ -77,6 +78,7 @@ import com.example.auth.reauthenticateCurrentUserWithGoogle
 import com.example.auth.reauthenticateCurrentUserWithPassword
 import com.example.auth.refreshCurrentFirebaseUser
 import com.example.auth.requestVerifiedEmailChange
+import com.example.auth.sendCurrentEmailVerification
 import com.example.auth.sendPasswordResetEmailTo
 import com.example.data.AdminAccountOnboardingMode
 import com.example.data.AdminAuthSecurityState
@@ -154,6 +156,12 @@ class HireAdvocateViewModel(
 
     private val _pendingReauthReason = MutableStateFlow<String?>(null)
     val pendingReauthReason: StateFlow<String?> = _pendingReauthReason.asStateFlow()
+    private val _pendingReauthError = MutableStateFlow<String?>(null)
+    val pendingReauthError: StateFlow<String?> = _pendingReauthError.asStateFlow()
+    private val _pendingEmailChangeTarget = MutableStateFlow<String?>(null)
+    val pendingEmailChangeTarget: StateFlow<String?> = _pendingEmailChangeTarget.asStateFlow()
+    private val _sessionReloginRequiredMessage = MutableStateFlow<String?>(null)
+    val sessionReloginRequiredMessage: StateFlow<String?> = _sessionReloginRequiredMessage.asStateFlow()
     private var pendingReauthRetryAction: (() -> Unit)? = null
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
@@ -2606,32 +2614,86 @@ class HireAdvocateViewModel(
         _adminSecurityFeedback.value = null
     }
 
+    fun clearPendingEmailChangeTarget() {
+        _pendingEmailChangeTarget.value = null
+    }
+
+    fun clearPendingReauthError() {
+        _pendingReauthError.value = null
+    }
+
     fun dismissAdminReauthPrompt() {
         _pendingReauthReason.value = null
+        _pendingReauthError.value = null
         pendingReauthRetryAction = null
+    }
+
+    fun sendCurrentAdminEmailVerification() {
+        viewModelScope.launch {
+            _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
+            sendCurrentEmailVerification()
+                .onSuccess { res ->
+                    _sessionReloginRequiredMessage.value = null
+                    _adminAuthSecurityState.value = readCurrentAdminSecurityState()
+                    val msg = if (res.alreadyVerified) {
+                        "Your login email (${res.email}) is already verified."
+                    } else {
+                        "Verification link sent to ${res.email}. Open the link in your inbox (check Spam), then tap Sync Auth."
+                    }
+                    _adminSecurityFeedback.value = true to msg
+                    showMessage(msg)
+                }
+                .onFailure { err ->
+                    if (err is SessionExpiredAfterSecurityChangeException) {
+                        _sessionReloginRequiredMessage.value = err.message
+                    }
+                    val msg = err.localizedMessage ?: "Could not send verification email."
+                    _adminSecurityFeedback.value = false to msg
+                    showMessage(msg)
+                }
+            _adminProfileBusy.value = false
+        }
     }
 
     fun refreshAdminAuthSecurity(syncEmailToFirestore: Boolean = false) {
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
             refreshCurrentFirebaseUser()
                 .onSuccess { fresh ->
                     _adminAuthSecurityState.value = fresh
+                    _sessionReloginRequiredMessage.value = null
                     if (syncEmailToFirestore) {
-                        repository.syncVerifiedAuthEmailToProfile()
+                        val expectedTarget = _pendingEmailChangeTarget.value
+                        repository.syncVerifiedAuthEmailToProfile(expectedPendingEmail = expectedTarget)
                             .onSuccess { syncedEmail ->
+                                _pendingEmailChangeTarget.value = null
+                                _adminAuthSecurityState.value = readCurrentAdminSecurityState()
                                 val msg = "Verified login email synced ($syncedEmail)."
                                 _adminSecurityFeedback.value = true to msg
                                 showMessage(msg)
                             }
                             .onFailure { err ->
+                                if (err is SessionExpiredAfterSecurityChangeException) {
+                                    _sessionReloginRequiredMessage.value = err.message
+                                }
                                 val msg = err.localizedMessage ?: "Failed to sync verified email."
                                 _adminSecurityFeedback.value = false to msg
                                 showMessage(msg)
                             }
+                    } else {
+                        if (fresh.isEmailVerified &&
+                            _pendingEmailChangeTarget.value?.equals(fresh.authEmail, ignoreCase = true) == true
+                        ) {
+                            _pendingEmailChangeTarget.value = null
+                        }
                     }
                 }
                 .onFailure { err ->
+                    if (err is SessionExpiredAfterSecurityChangeException) {
+                        _sessionReloginRequiredMessage.value = err.message
+                    }
                     val msg = err.localizedMessage ?: "Could not refresh authentication session."
                     _adminSecurityFeedback.value = false to msg
                     showMessage(msg)
@@ -2655,6 +2717,7 @@ class HireAdvocateViewModel(
         if (!_isAdmin.value) return
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
             repository.saveMyAdminProfile(
                 displayName = displayName,
                 phone = phone,
@@ -2680,10 +2743,11 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun linkAdminPasswordCredential(newPassword: String) {
+    fun linkAdminPasswordCredential(newPassword: String, onSuccess: () -> Unit = {}) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
             linkPasswordToCurrentAccount(newPassword = newPassword)
                 .onSuccess { updatedState ->
                     _adminAuthSecurityState.value = updatedState
@@ -2698,10 +2762,12 @@ class HireAdvocateViewModel(
                     val msg = "Password login linked! You can now sign in with Email/Password or Google."
                     _adminSecurityFeedback.value = true to msg
                     showMessage(msg)
+                    onSuccess()
                 }
                 .onFailure { err ->
                     if (err is RecentLoginRequiredException) {
-                        pendingReauthRetryAction = { linkAdminPasswordCredential(newPassword) }
+                        _pendingReauthError.value = null
+                        pendingReauthRetryAction = { linkAdminPasswordCredential(newPassword, onSuccess) }
                         _pendingReauthReason.value = "Verify your identity to link a new password login."
                     } else {
                         val msg = err.localizedMessage ?: "Could not link password login."
@@ -2713,10 +2779,11 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun changeAdminPassword(currentPassword: String, newPassword: String) {
+    fun changeAdminPassword(currentPassword: String, newPassword: String, onSuccess: () -> Unit = {}) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
             changeCurrentAccountPassword(currentPassword = currentPassword, newPassword = newPassword)
                 .onSuccess { updatedState ->
                     _adminAuthSecurityState.value = updatedState
@@ -2731,10 +2798,12 @@ class HireAdvocateViewModel(
                     val msg = "Password changed successfully."
                     _adminSecurityFeedback.value = true to msg
                     showMessage(msg)
+                    onSuccess()
                 }
                 .onFailure { err ->
                     if (err is RecentLoginRequiredException) {
-                        pendingReauthRetryAction = { changeAdminPassword(currentPassword, newPassword) }
+                        _pendingReauthError.value = null
+                        pendingReauthRetryAction = { changeAdminPassword(currentPassword, newPassword, onSuccess) }
                         _pendingReauthReason.value = "Re-authenticate to complete your password change."
                     } else {
                         val msg = err.localizedMessage ?: "Password update failed."
@@ -2749,6 +2818,7 @@ class HireAdvocateViewModel(
     fun sendAdminPasswordReset(targetEmail: String = _adminAuthSecurityState.value.authEmail.ifBlank { currentUserEmail }) {
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _adminSecurityFeedback.value = null
             sendPasswordResetEmailTo(targetEmail)
                 .onSuccess {
                     val msg = "Password reset link sent to $targetEmail."
@@ -2764,28 +2834,43 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun requestAdminLoginEmailChange(newEmail: String, currentPassword: String?) {
+    fun requestAdminLoginEmailChange(
+        newEmail: String,
+        currentPassword: String?,
+        onSuccess: () -> Unit = {}
+    ) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
             _adminProfileBusy.value = true
-            requestVerifiedEmailChange(newEmail = newEmail, currentPassword = currentPassword)
+            _adminSecurityFeedback.value = null
+            val targetEmailClean = newEmail.trim().lowercase()
+            requestVerifiedEmailChange(newEmail = targetEmailClean, currentPassword = currentPassword)
                 .onSuccess { msg ->
+                    _pendingEmailChangeTarget.value = targetEmailClean
+                    _sessionReloginRequiredMessage.value = null
                     repository.recordAuditLog(
                         actorRole = "ADMIN",
                         action = "ADMIN_REQUESTED_EMAIL_CHANGE",
                         category = "SECURITY",
                         severity = "HIGH",
                         targetId = currentUserId,
-                        details = "Requested email change verification to ${newEmail.trim().lowercase()}."
+                        details = "Requested email change verification to $targetEmailClean."
                     )
                     _adminSecurityFeedback.value = true to msg
                     showMessage(msg)
+                    onSuccess()
                 }
                 .onFailure { err ->
                     if (err is RecentLoginRequiredException) {
-                        pendingReauthRetryAction = { requestAdminLoginEmailChange(newEmail, currentPassword) }
+                        _pendingReauthError.value = null
+                        pendingReauthRetryAction = {
+                            requestAdminLoginEmailChange(newEmail, currentPassword, onSuccess)
+                        }
                         _pendingReauthReason.value = "Re-authenticate before sending verification to ${newEmail.trim()}."
                     } else {
+                        if (err is SessionExpiredAfterSecurityChangeException) {
+                            _sessionReloginRequiredMessage.value = err.message
+                        }
                         val msg = err.localizedMessage ?: "Could not send email change verification."
                         _adminSecurityFeedback.value = false to msg
                         showMessage(msg)
@@ -2798,9 +2883,11 @@ class HireAdvocateViewModel(
     fun reauthenticateAdminWithPassword(password: String) {
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _pendingReauthError.value = null
             reauthenticateCurrentUserWithPassword(password)
                 .onSuccess {
                     _pendingReauthReason.value = null
+                    _pendingReauthError.value = null
                     val retry = pendingReauthRetryAction
                     pendingReauthRetryAction = null
                     _adminProfileBusy.value = false
@@ -2809,8 +2896,7 @@ class HireAdvocateViewModel(
                 .onFailure { err ->
                     _adminProfileBusy.value = false
                     val msg = err.localizedMessage ?: "Re-authentication failed."
-                    _adminSecurityFeedback.value = false to msg
-                    showMessage(msg)
+                    _pendingReauthError.value = msg
                 }
         }
     }
@@ -2818,9 +2904,11 @@ class HireAdvocateViewModel(
     fun reauthenticateAdminWithGoogle(context: Context, credentialManager: CredentialManager) {
         viewModelScope.launch {
             _adminProfileBusy.value = true
+            _pendingReauthError.value = null
             reauthenticateCurrentUserWithGoogle(context, credentialManager)
                 .onSuccess {
                     _pendingReauthReason.value = null
+                    _pendingReauthError.value = null
                     val retry = pendingReauthRetryAction
                     pendingReauthRetryAction = null
                     _adminProfileBusy.value = false
@@ -2829,8 +2917,7 @@ class HireAdvocateViewModel(
                 .onFailure { err ->
                     _adminProfileBusy.value = false
                     val msg = err.localizedMessage ?: "Google re-verification failed."
-                    _adminSecurityFeedback.value = false to msg
-                    showMessage(msg)
+                    _pendingReauthError.value = msg
                 }
         }
     }
@@ -2849,7 +2936,8 @@ class HireAdvocateViewModel(
         preferredLanguage: String = "EN",
         onboardingMode: AdminAccountOnboardingMode,
         temporaryPassword: String?,
-        onSuccessNotice: ((String) -> Unit)? = null
+        onSuccessNotice: ((String) -> Unit)? = null,
+        onErrorNotice: ((String) -> Unit)? = null
     ) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
@@ -2874,8 +2962,12 @@ class HireAdvocateViewModel(
                 onSuccessNotice?.invoke(msg)
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Failed to create account."
-                _adminSecurityFeedback.value = false to msg
-                showMessage(msg)
+                if (onErrorNotice != null) {
+                    onErrorNotice.invoke(msg)
+                } else {
+                    _adminSecurityFeedback.value = false to msg
+                    showMessage(msg)
+                }
             }
             _adminProfileBusy.value = false
         }
