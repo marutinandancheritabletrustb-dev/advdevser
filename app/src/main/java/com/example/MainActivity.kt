@@ -113,6 +113,7 @@ import com.example.ui.components.PremiumPrimaryButton
 import com.example.ui.components.PremiumSubScreenTopBar
 import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.theme.appColors
+import com.example.ui.screens.AdminSection
 import com.example.ui.screens.AdvocateDashboardScreen
 import com.example.ui.screens.AdvocateDetailScreen
 import com.example.ui.screens.AdvocateProfileFormScreen
@@ -552,6 +553,7 @@ private fun AuthenticatedHireAdvocateShell(
     val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
     val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
     val selectedRequirementId by vm.selectedRequirementId.collectAsStateWithLifecycle()
+    val advocateMarketSubTabHint by vm.advocateMarketSubTabHint.collectAsStateWithLifecycle()
     val openCaseRequirementsState by vm.openCaseRequirementsState.collectAsStateWithLifecycle()
     val myCaseRequirementsState by vm.myCaseRequirementsState.collectAsStateWithLifecycle()
     val myCaseBidsState by vm.myCaseBidsState.collectAsStateWithLifecycle()
@@ -642,6 +644,7 @@ private fun AuthenticatedHireAdvocateShell(
     var showAdminLegalCenter by remember { mutableStateOf(false) }
     var showAdminNotifications by remember { mutableStateOf(false) }
     var showAdminUserManual by remember { mutableStateOf(false) }
+    var requestedAdminSection by remember { mutableStateOf<AdminSection?>(null) }
 
     // Vault Lock & Payment Confirmation PIN gate states
     var sessionUnlocked by remember { mutableStateOf(false) }
@@ -729,7 +732,22 @@ private fun AuthenticatedHireAdvocateShell(
                         onMarkRead = { vm.markNotificationRead(it) },
                         onMarkAllRead = { vm.markAllNotificationsRead(it) },
                         onDeleteNotification = { vm.deleteNotification(it) },
-                        onOpenNotificationTarget = { showAdminNotifications = false },
+                        onOpenNotificationTarget = { notif ->
+                            requestedAdminSection = when (NotificationCategory.fromWire(notif.category)) {
+                                NotificationCategory.CASE_MARKET -> AdminSection.CASE_MARKET
+                                NotificationCategory.DISPUTE -> AdminSection.DISPUTES
+                                NotificationCategory.PAYMENT -> AdminSection.PAYMENTS
+                                NotificationCategory.VERIFICATION -> AdminSection.VERIFICATIONS
+                                NotificationCategory.GRIEVANCE -> AdminSection.COMPLAINTS
+                                NotificationCategory.ACCOUNT -> AdminSection.USERS
+                                NotificationCategory.ENQUIRY,
+                                NotificationCategory.MILESTONE,
+                                NotificationCategory.AGREEMENT,
+                                NotificationCategory.CHAT,
+                                NotificationCategory.DOCUMENT -> AdminSection.DATA_MANAGER
+                            }
+                            showAdminNotifications = false
+                        },
                         onBack = { showAdminNotifications = false }
                     )
                 }
@@ -862,6 +880,8 @@ private fun AuthenticatedHireAdvocateShell(
                         onAdminDeleteRequirement = { req ->
                             vm.adminDeleteCaseRequirement(req)
                         },
+                        requestedSection = requestedAdminSection,
+                        onConsumeRequestedSection = { requestedAdminSection = null },
                         onShowMessage = { vm.showMessage(it) },
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
@@ -1477,9 +1497,19 @@ private fun AuthenticatedHireAdvocateShell(
                                                 }
                                             }
                                             NotificationCategory.CASE_MARKET -> {
-                                                notif.requirementId?.let { vm.selectCaseRequirement(it) }
-                                                subScreen = ActiveSubScreen.None
-                                                activeTab = MainTab.MARKET
+                                                if (profile.role == UserRole.ADVOCATE.wireValue) {
+                                                    if (matchedEnq != null) {
+                                                        openMatterWorkspace(matchedEnq)
+                                                    } else {
+                                                        vm.requestAdvocateMarketTab(if (!notif.bidId.isNullOrBlank()) "MY_BIDS" else "FEED")
+                                                        subScreen = ActiveSubScreen.None
+                                                        activeTab = MainTab.MARKET
+                                                    }
+                                                } else {
+                                                    notif.requirementId?.let { vm.selectCaseRequirement(it) }
+                                                    subScreen = ActiveSubScreen.None
+                                                    activeTab = MainTab.MARKET
+                                                }
                                             }
                                             NotificationCategory.GRIEVANCE -> {
                                                 subScreen = ActiveSubScreen.GrievanceCenter
@@ -1839,6 +1869,8 @@ private fun AuthenticatedHireAdvocateShell(
                             myEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
                             selectedRequirementId = selectedRequirementId,
                             selectedRequirementBidsState = selectedRequirementBidsState,
+                            requestedAdvocateSubTab = advocateMarketSubTabHint,
+                            onConsumeRequestedAdvocateSubTab = { vm.requestAdvocateMarketTab(null) },
                             onSelectRequirement = { vm.selectCaseRequirement(it) },
                             onPostOrUpdateRequirement = { editId, title, area, court, desc, urg, bt, minB, maxB, city, dist, st, lat, lon, sealed ->
                                 vm.postOrUpdateCaseRequirement(

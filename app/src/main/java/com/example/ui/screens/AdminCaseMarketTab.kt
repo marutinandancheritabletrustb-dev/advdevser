@@ -193,7 +193,7 @@ fun AdminCaseMarketTab(
                         OutlinedTextField(
                             value = maxReqsText,
                             onValueChange = { maxReqsText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Max Open/Client") },
+                            label = { Text("Max Open/Client (1–50)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = AppDesignTokens.InputShape,
@@ -202,7 +202,7 @@ fun AdminCaseMarketTab(
                         OutlinedTextField(
                             value = maxBidsText,
                             onValueChange = { maxBidsText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Max Bids/Advocate") },
+                            label = { Text("Max Bids/Adv (1–100)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = AppDesignTokens.InputShape,
@@ -217,8 +217,8 @@ fun AdminCaseMarketTab(
                                     requireVerifiedAdvocateToBid = requireVerified,
                                     sealedBidsEnabled = sealedEnabled,
                                     revealBidderContactBeforeAward = revealContact,
-                                    maxOpenRequirementsPerClient = (maxReqsText.toLongOrNull() ?: 10L).coerceIn(1L, 100L),
-                                    maxActiveBidsPerAdvocate = (maxBidsText.toLongOrNull() ?: 25L).coerceIn(1L, 200L)
+                                    maxOpenRequirementsPerClient = (maxReqsText.toLongOrNull() ?: 10L).coerceIn(1L, 50L),
+                                    maxActiveBidsPerAdvocate = (maxBidsText.toLongOrNull() ?: 25L).coerceIn(1L, 100L)
                                 )
                             )
                         },

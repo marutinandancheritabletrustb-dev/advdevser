@@ -2937,7 +2937,66 @@ test("13. Case Market enforces verified-advocate bidding gate, sealed-bid isolat
       updatedAt: pastDate(4000),
     })
   );
+
+  // Non-admin Advocate CANNOT submit a new bid onto an AWARDED requirement (req_001)
+  await assertFails(
+    advDb.collection("case_bids").doc("bid_late_after_award").set({
+      ...validBidUnverified,
+      requirementId: "req_001",
+    })
+  );
+
+  // Super Admin backup restore CAN create/restore a bid on an AWARDED requirement
+  await assertSucceeds(
+    adminDb.collection("case_bids").doc("bid_restored_1").set({
+      ...validCompetitorBid,
+      requirementId: "req_001",
+      status: "AWARDED",
+    })
+  );
+
+  // Agent can post a Case Market requirement (postedByRole=AGENT, agentId=AGENT_UID), receive bids, shortlist, & award
+  const AGENT_UID = "agent_market_01";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(AGENT_UID).set({
+      userId: AGENT_UID,
+      displayName: "Karan Legal Desk",
+      email: "karan.agent@example.com",
+      role: "AGENT",
+      accountStatus: "ACTIVE",
+      preferredLanguage: "EN",
+      agencyName: "Karan Paralegal Services",
+      consentAccepted: true,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+  const agentDb = testEnv.authenticatedContext(AGENT_UID).firestore();
+  const agentReq = {
+    ...validReq,
+    clientId: AGENT_UID,
+    clientDisplayName: "Karan Legal Desk",
+    postedByRole: "AGENT",
+    agentId: AGENT_UID,
+    agentName: "Karan Paralegal Services",
+    title: "Agent Brief: NCLT Insolvency Filing — Ahmedabad",
+  };
+  await assertSucceeds(agentDb.collection("case_requirements").doc("req_agent_1").set(agentReq));
+  await assertSucceeds(
+    competitorDb.collection("case_bids").doc("bid_agent_1").set({
+      ...validCompetitorBid,
+      requirementId: "req_agent_1",
+      clientId: AGENT_UID,
+    })
+  );
+  await assertSucceeds(
+    agentDb.collection("case_bids").doc("bid_agent_1").update({
+      status: "SHORTLISTED",
+      updatedAt: pastDate(3000),
+    })
+  );
 });
+
 
 
 

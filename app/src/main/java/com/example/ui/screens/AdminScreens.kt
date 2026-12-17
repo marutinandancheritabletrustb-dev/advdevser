@@ -73,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,7 +143,7 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 
-private enum class AdminSection(val label: String, val icon: ImageVector) {
+enum class AdminSection(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
     DATA_MANAGER("Data CRUD", Icons.Filled.Storage),
     BACKUP("Backup", Icons.Filled.CloudUpload),
@@ -254,11 +255,19 @@ fun SuperAdminConsoleScreen(
     caseBidsState: UiState<List<CaseBid>> = UiState.Success(emptyList()),
     onAdminModerateRequirement: (CaseRequirement, RequirementStatus, String) -> Unit = { _, _, _ -> },
     onAdminDeleteRequirement: (CaseRequirement) -> Unit = {},
+    requestedSection: AdminSection? = null,
+    onConsumeRequestedSection: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onExitAdminConsole: () -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     var selectedSection by remember { mutableStateOf(AdminSection.OVERVIEW) }
+    LaunchedEffect(requestedSection) {
+        if (requestedSection != null) {
+            selectedSection = requestedSection
+            onConsumeRequestedSection()
+        }
+    }
     var showOnboardForm by remember { mutableStateOf(false) }
     var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
 

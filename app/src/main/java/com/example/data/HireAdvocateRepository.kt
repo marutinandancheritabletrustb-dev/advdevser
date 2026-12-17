@@ -6712,6 +6712,15 @@ class HireAdvocateRepository(
         }
         val safeMin = budgetMinInr.coerceIn(500L, 50_000_000L)
         val safeMax = if (budgetType == RequirementBudgetType.FIXED) safeMin else budgetMaxInr.coerceIn(safeMin, 50_000_000L)
+        val cleanArea = practiceArea.trim().let { if (it.length < 2) "Civil" else it }.take(80)
+        val cleanCity = city.trim().let { if (it.length < 2) "Surat" else it }.take(80)
+        val cleanDistrict = district.trim().let { if (it.length < 2) cleanCity else it }.take(80)
+        val cleanState = state.trim().let { if (it.length < 2) "Gujarat" else it }.take(80)
+        val (safeLat, safeLon) = if (latitude == 0.0 && longitude == 0.0) {
+            IndiaLegalDirectoryData.resolveCityCoords(cleanCity, cleanState)
+        } else {
+            latitude.coerceIn(-90.0, 90.0) to longitude.coerceIn(-180.0, 180.0)
+        }
         val reqId = editingRequirementId?.takeIf { it.isNotBlank() }
             ?: "req_${UUID.randomUUID().toString().replace("-", "").take(18)}"
         val path = "case_requirements/$reqId"
@@ -6742,18 +6751,18 @@ class HireAdvocateRepository(
                         "agentId" to if (roleStr == UserRole.AGENT.wireValue) uid else null,
                         "agentName" to if (roleStr == UserRole.AGENT.wireValue) (posterProfile?.agencyName?.takeIf { it.isNotBlank() } ?: displayName).take(120) else null,
                         "title" to cleanTitle,
-                        "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                        "practiceArea" to cleanArea,
                         "courtType" to courtType?.trim()?.takeIf { it.isNotBlank() }?.take(140),
                         "description" to cleanDesc,
                         "urgency" to urgency.wireValue,
                         "budgetType" to budgetType.wireValue,
                         "budgetMinInr" to safeMin,
                         "budgetMaxInr" to safeMax,
-                        "city" to city.trim().ifBlank { "Surat" }.take(80),
-                        "district" to district.trim().ifBlank { "Surat" }.take(80),
-                        "state" to state.trim().ifBlank { "Gujarat" }.take(80),
-                        "latitude" to latitude.coerceIn(-90.0, 90.0),
-                        "longitude" to longitude.coerceIn(-180.0, 180.0),
+                        "city" to cleanCity,
+                        "district" to cleanDistrict,
+                        "state" to cleanState,
+                        "latitude" to safeLat,
+                        "longitude" to safeLon,
                         "sealAllBids" to (sealAllBids && complianceConfig.sealedBidsEnabled),
                         "status" to RequirementStatus.OPEN.wireValue,
                         "bidCount" to 0L,
@@ -6768,7 +6777,7 @@ class HireAdvocateRepository(
                     recipientRole = "ADMIN",
                     category = NotificationCategory.CASE_MARKET,
                     title = "New Case Requirement Posted",
-                    body = "$cleanTitle (${practiceArea.trim()}) posted from ${city.trim()}, ${state.trim()}.",
+                    body = "$cleanTitle ($cleanArea) posted from $cleanCity, $cleanState.",
                     senderNameOverride = displayName,
                     requirementId = reqId
                 )
@@ -6781,8 +6790,8 @@ class HireAdvocateRepository(
                     introLine = "Your legal brief is now open on Case Market for verified Advocates to submit proposals. Platform posting fee: Rs. 0.",
                     details = listOf(
                         "Requirement Title" to cleanTitle,
-                        "Practice Area" to practiceArea,
-                        "Jurisdiction" to "${city.trim()}, ${state.trim()}",
+                        "Practice Area" to cleanArea,
+                        "Jurisdiction" to "$cleanCity, $cleanState",
                         "Estimated Fee" to if (safeMin == safeMax) "Rs. $safeMin" else "Rs. $safeMin - Rs. $safeMax",
                         "Bid Privacy" to if (sealAllBids) "Sealed Bids Enabled" else "Open Merit Proposals"
                     ),
@@ -6793,24 +6802,24 @@ class HireAdvocateRepository(
                     action = "CASE_REQUIREMENT_POSTED",
                     category = "CASE_MARKET",
                     targetId = reqId,
-                    details = "Published Case Market brief '$cleanTitle' ($practiceArea, $city)"
+                    details = "Published Case Market brief '$cleanTitle' ($cleanArea, $cleanCity)"
                 )
             } else {
                 val updates = sanitizeMap(
                     mapOf(
                         "title" to cleanTitle,
-                        "practiceArea" to practiceArea.trim().ifBlank { "Civil" }.take(80),
+                        "practiceArea" to cleanArea,
                         "courtType" to courtType?.trim()?.takeIf { it.isNotBlank() }?.take(140),
                         "description" to cleanDesc,
                         "urgency" to urgency.wireValue,
                         "budgetType" to budgetType.wireValue,
                         "budgetMinInr" to safeMin,
                         "budgetMaxInr" to safeMax,
-                        "city" to city.trim().ifBlank { "Surat" }.take(80),
-                        "district" to district.trim().ifBlank { "Surat" }.take(80),
-                        "state" to state.trim().ifBlank { "Gujarat" }.take(80),
-                        "latitude" to latitude.coerceIn(-90.0, 90.0),
-                        "longitude" to longitude.coerceIn(-180.0, 180.0),
+                        "city" to cleanCity,
+                        "district" to cleanDistrict,
+                        "state" to cleanState,
+                        "latitude" to safeLat,
+                        "longitude" to safeLon,
                         "sealAllBids" to (sealAllBids && complianceConfig.sealedBidsEnabled),
                         "closingAtMillis" to closingAtMillis,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -6956,17 +6965,21 @@ class HireAdvocateRepository(
             } else {
                 proposedMilestones.take(8)
             }).mapIndexed { index, m ->
+                val cleanMsTitle = m.title.trim().let { if (it.length < 3) "Stage ${index + 1} Deliverable" else it }.take(120)
+                val cleanMsScope = m.scopeDescription.trim().let { if (it.length < 5) cleanSummary.take(300) else it }.take(500)
                 sanitizeMap(
                     mapOf(
                         "orderIndex" to (index + 1L),
-                        "title" to m.title.trim().ifBlank { "Milestone ${index + 1}" }.take(120),
-                        "scopeDescription" to m.scopeDescription.trim().ifBlank { cleanSummary.take(300) }.take(500),
+                        "title" to cleanMsTitle,
+                        "scopeDescription" to cleanMsScope,
                         "amountInr" to m.amountInr.coerceIn(500L, 50_000_000L),
                         "dueLabel" to m.dueLabel?.trim()?.takeIf { it.isNotBlank() }?.take(60)
                     )
                 )
             }
 
+            val safeAdvName = adv.fullName.trim().let { if (it.length < 2) "Enrolled Advocate" else it }.take(120)
+            val safeChamber = chamberAddress.trim().let { if (it.length < 2) "${adv.city}, ${adv.state}" else it }.take(320)
             val sealedFinal = complianceConfig.sealedBidsEnabled && (isSealed || requirement.sealAllBids)
             val reqRef = db.collection("case_requirements").document(requirement.id)
             val bidRef = db.collection("case_bids").document(bidId)
@@ -6985,13 +6998,13 @@ class HireAdvocateRepository(
                             "requirementId" to requirement.id,
                             "clientId" to requirement.clientId,
                             "advocateId" to uid,
-                            "advocateName" to adv.fullName.trim().ifBlank { "Advocate" }.take(120),
+                            "advocateName" to safeAdvName,
                             "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
                             "advocateEnrollmentNumber" to adv.enrollmentNumber.trim().ifBlank { "PENDING" }.take(60),
                             "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
                             "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
                             "advocateVerified" to isVerified,
-                            "advocateChamberAddress" to chamberAddress,
+                            "advocateChamberAddress" to safeChamber,
                             "advocateCity" to adv.city.trim().ifBlank { "Surat" }.take(80),
                             "advocateDistrict" to adv.district.trim().ifBlank { "Surat" }.take(80),
                             "advocateState" to adv.state.trim().ifBlank { "Gujarat" }.take(80),
@@ -7014,12 +7027,12 @@ class HireAdvocateRepository(
                 } else {
                     val updatePayload = sanitizeMap(
                         mapOf(
-                            "advocateName" to adv.fullName.trim().ifBlank { "Advocate" }.take(120),
+                            "advocateName" to safeAdvName,
                             "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
                             "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
                             "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
                             "advocateVerified" to isVerified,
-                            "advocateChamberAddress" to chamberAddress,
+                            "advocateChamberAddress" to safeChamber,
                             "advocateCity" to adv.city.trim().ifBlank { "Surat" }.take(80),
                             "advocateDistrict" to adv.district.trim().ifBlank { "Surat" }.take(80),
                             "advocateState" to adv.state.trim().ifBlank { "Gujarat" }.take(80),
@@ -7234,6 +7247,11 @@ class HireAdvocateRepository(
             }
             val milestoneSummaryText = "${effectiveMilestones.size} milestone(s) scheduled • Est. ${winningBid.estimatedDays} days (Case Market Award)".take(800)
 
+            val safeEnqSubject = requirement.title.trim().let { if (it.length < 3) "Case Market Engagement" else it }.take(180)
+            val safeEnqArea = requirement.practiceArea.trim().let { if (it.length < 2) "Civil" else it }.take(80)
+            val safeEnqState = requirement.state.trim().let { if (it.length < 2) "Gujarat" else it }.take(80)
+            val safeEnqDistrict = requirement.district.trim().let { if (it.length < 2) requirement.city.trim().let { c -> if (c.length < 2) "Surat" else c } else it }.take(80)
+
             val batch = db.batch()
             val enqPayload = sanitizeMap(
                 mapOf(
@@ -7241,15 +7259,15 @@ class HireAdvocateRepository(
                     "clientName" to requirement.clientDisplayName.ifBlank { actorProfile?.displayName ?: "Client" }.take(120),
                     "clientPhotoUrl" to actorProfile?.photoUrl?.takeIf { it.isNotBlank() },
                     "advocateId" to winningBid.advocateId,
-                    "advocateName" to winningBid.advocateName.take(120),
+                    "advocateName" to winningBid.advocateName.ifBlank { "Advocate" }.take(120),
                     "advocatePhotoUrl" to winningBid.advocatePhotoUrl?.takeIf { it.isNotBlank() },
                     "agentId" to requirement.agentId?.takeIf { it.isNotBlank() },
                     "agentName" to requirement.agentName?.takeIf { it.isNotBlank() },
-                    "subject" to requirement.title.take(180),
-                    "practiceArea" to requirement.practiceArea.take(80),
+                    "subject" to safeEnqSubject,
+                    "practiceArea" to safeEnqArea,
                     "description" to "${requirement.description}\n\n[Awarded Proposal Summary]\n${winningBid.proposalSummary}".take(2500),
-                    "state" to requirement.state.take(80),
-                    "district" to requirement.district.take(80),
+                    "state" to safeEnqState,
+                    "district" to safeEnqDistrict,
                     "courtName" to requirement.courtType?.takeIf { it.isNotBlank() }?.take(150),
                     "preferredChannel" to "IN_APP_CHAT",
                     "status" to EnquiryStatus.CONFIRMED.wireValue,
@@ -7257,7 +7275,7 @@ class HireAdvocateRepository(
                     "milestoneSummary" to milestoneSummaryText,
                     "feeEstimateInr" to winningBid.proposedFeeInr.coerceIn(500L, 50_000_000L),
                     "agreementStatus" to AgreementStatus.DRAFT.wireValue,
-                    "agreementTerms" to "DIGITAL LEGAL ENGAGEMENT AGREEMENT (IT Act 2000 & BCI Rule 36)\nMatter: ${requirement.title}\nClient: ${requirement.clientDisplayName}\nAdvocate: ${winningBid.advocateName} (${winningBid.advocateEnrollmentNumber})\nAgreed Total Estimate: Rs. ${winningBid.proposedFeeInr} across ${effectiveMilestones.size} milestone(s).",
+                    "agreementTerms" to "DIGITAL LEGAL ENGAGEMENT AGREEMENT (IT Act 2000 & BCI Rule 36)\nMatter: $safeEnqSubject\nClient: ${requirement.clientDisplayName}\nAdvocate: ${winningBid.advocateName} (${winningBid.advocateEnrollmentNumber})\nAgreed Total Estimate: Rs. ${winningBid.proposedFeeInr} across ${effectiveMilestones.size} milestone(s).",
                     "maxRevisions" to 2L,
                     "consentDeclared" to true,
                     "participantUids" to participantList,
@@ -7273,14 +7291,18 @@ class HireAdvocateRepository(
             effectiveMilestones.take(8).forEachIndexed { idx, m ->
                 val msId = "ms_${UUID.randomUUID().toString().replace("-", "").take(16)}"
                 val msRef = enqRef.collection("milestones").document(msId)
+                val safeMsTitle = m.title.trim().let { if (it.length < 3) "Stage ${idx + 1} Deliverable" else it }.take(140)
+                val safeMsScope = m.scopeDescription.trim().let {
+                    if (it.length < 5) winningBid.proposalSummary.trim().let { s -> if (s.length < 5) "Legal milestone execution deliverable" else s }.take(400) else it
+                }.take(1500)
                 val msPayload = sanitizeMap(
                     mapOf(
                         "enquiryId" to enquiryId,
                         "clientId" to requirement.clientId,
                         "advocateId" to winningBid.advocateId,
                         "orderIndex" to (idx + 1L),
-                        "title" to m.title.trim().ifBlank { "Milestone ${idx + 1}" }.take(140),
-                        "scopeDescription" to m.scopeDescription.trim().ifBlank { winningBid.proposalSummary.take(400) }.take(1500),
+                        "title" to safeMsTitle,
+                        "scopeDescription" to safeMsScope,
                         "amountInr" to m.amountInr.coerceIn(500L, 50_000_000L),
                         "dueLabel" to m.dueLabel?.trim()?.takeIf { it.isNotBlank() }?.take(80),
                         "status" to MilestoneStatus.PROPOSED.wireValue,

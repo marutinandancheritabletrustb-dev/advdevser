@@ -88,6 +88,8 @@ fun CaseMarketHubScreen(
     myEnquiries: List<LegalEnquiry>,
     selectedRequirementId: String?,
     selectedRequirementBidsState: UiState<List<EnrichedCaseBid>>,
+    requestedAdvocateSubTab: String? = null,
+    onConsumeRequestedAdvocateSubTab: () -> Unit = {},
     onSelectRequirement: (String?) -> Unit,
     onPostOrUpdateRequirement: (
         editingRequirementId: String?,
@@ -133,6 +135,8 @@ fun CaseMarketHubScreen(
             myBidsState = myBidsState,
             myEnquiries = myEnquiries,
             complianceConfig = complianceConfig,
+            requestedSubTab = requestedAdvocateSubTab,
+            onConsumeRequestedSubTab = onConsumeRequestedAdvocateSubTab,
             onOpenVerification = onOpenVerification,
             onSubmitOrUpdateBid = onSubmitOrUpdateBid,
             onWithdrawBid = onWithdrawBid,
@@ -151,8 +155,8 @@ fun CaseMarketHubScreen(
             onUpdateRequirementStatus = onUpdateRequirementStatus,
             onShortlistBid = onShortlistBid,
             onAwardBid = onAwardBid,
-            onViewAdvocateProfile = { enriched ->
-                onViewAdvocateProfile(enriched.toFallbackAdvocateProfile())
+            onViewAdvocateProfile = { enriched, req ->
+                onViewAdvocateProfile(enriched.toFallbackAdvocateProfile(req))
             },
             onOpenWorkspace = onOpenWorkspace,
             onShowMessage = onShowMessage
@@ -189,7 +193,7 @@ private fun ClientAgentCaseMarketView(
     onUpdateRequirementStatus: (CaseRequirement, RequirementStatus) -> Unit,
     onShortlistBid: (CaseBid, CaseRequirement, Boolean) -> Unit,
     onAwardBid: (CaseRequirement, CaseBid, List<CaseBid>) -> Unit,
-    onViewAdvocateProfile: (EnrichedCaseBid) -> Unit,
+    onViewAdvocateProfile: (EnrichedCaseBid, CaseRequirement) -> Unit,
     onOpenWorkspace: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -214,7 +218,7 @@ private fun ClientAgentCaseMarketView(
             onUpdateStatus = { next -> onUpdateRequirementStatus(selectedRequirement, next) },
             onShortlistBid = { bid, shortlist -> onShortlistBid(bid, selectedRequirement, shortlist) },
             onAwardBid = { bid, allBids -> onAwardBid(selectedRequirement, bid, allBids) },
-            onViewAdvocateProfile = onViewAdvocateProfile,
+            onViewAdvocateProfile = { enriched -> onViewAdvocateProfile(enriched, selectedRequirement) },
             onOpenWorkspace = onOpenWorkspace,
             onShowMessage = onShowMessage
         )
@@ -577,15 +581,23 @@ private fun RequirementBidsInspector(
     }
 }
 
-private fun EnrichedCaseBid.toFallbackAdvocateProfile(): AdvocateProfile =
-    advocateProfile ?: AdvocateProfile(
+private fun EnrichedCaseBid.toFallbackAdvocateProfile(requirement: CaseRequirement): AdvocateProfile {
+    val fallbackAddr = liveChamberAddress.ifBlank { "${bid.advocateCity}, ${bid.advocateState}" }
+    return advocateProfile ?: AdvocateProfile(
         id = bid.advocateId,
         userId = bid.advocateId,
-        fullName = bid.advocateName.ifBlank { "Advocate" },
-        enrollmentNumber = bid.advocateEnrollmentNumber,
+        fullName = bid.advocateName.ifBlank { "Enrolled Advocate" },
+        enrollmentNumber = bid.advocateEnrollmentNumber.ifBlank { "Listed" },
+        enrollmentDate = "Verified Roll",
+        stateBarCouncil = "Bar Council of ${bid.advocateState.ifBlank { "India" }}",
+        qualifications = "Enrolled Advocate",
+        practiceAreas = listOfNotNull(requirement.practiceArea.takeIf { it.isNotBlank() }).ifEmpty { listOf("Civil") },
+        courts = listOfNotNull(requirement.courtType?.takeIf { it.isNotBlank() }).ifEmpty { listOf("${bid.advocateCity.ifBlank { "District" }} Court") },
+        languages = listOf("English", "Hindi"),
+        yearsOfPractice = 1L,
         photoUrl = bid.advocatePhotoUrl,
-        officeAddress = liveChamberAddress,
-        chamberAddress = liveChamberAddress,
+        officeAddress = fallbackAddr,
+        chamberAddress = fallbackAddr,
         city = bid.advocateCity,
         district = bid.advocateDistrict,
         state = bid.advocateState,
@@ -597,3 +609,4 @@ private fun EnrichedCaseBid.toFallbackAdvocateProfile(): AdvocateProfile =
         ).joinToString(" | ").ifBlank { null },
         verificationStatus = if (liveVerified) VerificationStatus.VERIFIED.wireValue else VerificationStatus.PENDING.wireValue
     )
+}

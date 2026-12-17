@@ -497,6 +497,9 @@ class HireAdvocateViewModel(
     private val _selectedRequirementId = MutableStateFlow<String?>(null)
     val selectedRequirementId: StateFlow<String?> = _selectedRequirementId.asStateFlow()
 
+    private val _advocateMarketSubTabHint = MutableStateFlow<String?>(null)
+    val advocateMarketSubTabHint: StateFlow<String?> = _advocateMarketSubTabHint.asStateFlow()
+
     val openCaseRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
         repository.observeOpenCaseRequirements().toSafeUiState("open case requirements")
 
@@ -2374,6 +2377,10 @@ class HireAdvocateViewModel(
 
     fun selectCaseRequirement(requirementId: String?) {
         _selectedRequirementId.value = requirementId
+    }
+
+    fun requestAdvocateMarketTab(subTab: String?) {
+        _advocateMarketSubTabHint.value = subTab
     }
 
     fun postOrUpdateCaseRequirement(

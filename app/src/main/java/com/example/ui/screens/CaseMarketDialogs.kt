@@ -326,9 +326,9 @@ fun PostOrEditRequirementDialog(
                     when {
                         cleanTitle.length < 5 -> errorMsg = "Please enter a clear title (min 5 characters)."
                         cleanDesc.length < 15 -> errorMsg = "Please add at least 15 characters describing the legal scope."
-                        minVal <= 0L -> errorMsg = "Please enter a valid positive budget in INR."
+                        minVal < 500L -> errorMsg = "Minimum legal fee budget is ₹500."
                         maxVal < minVal -> errorMsg = "Maximum budget cannot be less than minimum budget."
-                        city.isBlank() || state.isBlank() -> errorMsg = "City and State are required."
+                        city.trim().length < 2 || state.trim().length < 2 -> errorMsg = "City and State must be at least 2 characters."
                         else -> {
                             onSave(
                                 cleanTitle,
@@ -596,13 +596,19 @@ fun SubmitOrEditBidDialog(
                     val days = daysText.toLongOrNull() ?: 0L
                     val cleanSummary = summary.trim()
                     val cleanMilestones = milestones.mapIndexed { i, m ->
-                        m.copy(orderIndex = (i + 1).toLong(), title = m.title.trim().ifBlank { "Stage ${i + 1}" })
+                        m.copy(
+                            orderIndex = (i + 1).toLong(),
+                            title = m.title.trim().let { if (it.length < 3) "Stage ${i + 1} Deliverable" else it }
+                        )
                     }.filter { it.amountInr > 0L }
                     when {
-                        fee <= 0L -> errorMsg = "Proposed fee must be greater than ₹0."
+                        fee < 500L -> errorMsg = "Minimum proposed fee is ₹500."
                         days <= 0L -> errorMsg = "Estimated timeline must be at least 1 day."
                         cleanSummary.length < 15 -> errorMsg = "Please provide at least 15 characters describing your factual scope."
-                        cleanMilestones.isEmpty() -> errorMsg = "At least one milestone with ₹ amount > 0 is required."
+                        cleanMilestones.isEmpty() -> errorMsg = "At least one milestone with ₹ amount ≥ ₹500 is required."
+                        cleanMilestones.any { it.amountInr < 500L } -> errorMsg = "Each active milestone must be at least ₹500."
+                        milestones.any { it.title.trim().isNotEmpty() && it.title.trim().length < 3 } ->
+                            errorMsg = "Each milestone title needs at least 3 characters."
                         else -> onSubmit(fee, days, cleanSummary, cleanMilestones, isSealed || requirement.sealAllBids)
                     }
                 },

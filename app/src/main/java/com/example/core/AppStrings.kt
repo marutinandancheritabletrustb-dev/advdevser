@@ -95,6 +95,15 @@ object IndiaLegalDirectoryData {
         val c = 2 * atan2(sqrt(a), sqrt(1 - a))
         return earthRadiusKm * c
     }
+
+    fun resolveCityCoords(city: String, state: String): Pair<Double, Double> {
+        val cNorm = city.trim().lowercase()
+        val sNorm = state.trim().lowercase()
+        val match = majorCities.firstOrNull { it.city.lowercase() == cNorm }
+            ?: majorCities.firstOrNull { it.state.lowercase() == sNorm }
+            ?: majorCities.first()
+        return match.latitude to match.longitude
+    }
 }
 
 data class AppStrings(
