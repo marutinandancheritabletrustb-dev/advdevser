@@ -560,6 +560,14 @@ private fun AuthenticatedHireAdvocateShell(
     val selectedRequirementBidsState by vm.selectedRequirementBidsState.collectAsStateWithLifecycle()
     val adminAllRequirementsState by vm.adminAllRequirementsState.collectAsStateWithLifecycle()
     val adminAllBidsState by vm.adminAllBidsState.collectAsStateWithLifecycle()
+    val myAdminProfileState by vm.myAdminProfileState.collectAsStateWithLifecycle()
+    val adminAuthSecurityState by vm.adminAuthSecurityState.collectAsStateWithLifecycle()
+    val adminTeamListState by vm.adminTeamListState.collectAsStateWithLifecycle()
+    val adminInvitesState by vm.adminInvitesState.collectAsStateWithLifecycle()
+    val preRegisteredUsersState by vm.preRegisteredUsersState.collectAsStateWithLifecycle()
+    val adminProfileBusy by vm.adminProfileBusy.collectAsStateWithLifecycle()
+    val adminSecurityFeedback by vm.adminSecurityFeedback.collectAsStateWithLifecycle()
+    val pendingReauthReason by vm.pendingReauthReason.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
         if (isAdmin && adminModeActive && backupSchedule.enabled) {
@@ -771,11 +779,14 @@ private fun AuthenticatedHireAdvocateShell(
                 }
 
                 else -> {
+                    val liveAdminDoc = (myAdminProfileState as? UiState.Success)?.data
+                    val liveUserProfile = (userProfileState as? UiState.Success)?.data
                     SuperAdminConsoleScreen(
-                        adminEmail = vm.currentUserEmail,
+                        adminEmail = adminAuthSecurityState.authEmail.ifBlank { liveAdminDoc?.email.orEmpty().ifBlank { vm.currentUserEmail } },
                         currentAdminUid = vm.currentUserId,
-                        adminDisplayName = (userProfileState as? UiState.Success)?.data?.displayName
-                            ?.takeIf { it.isNotBlank() } ?: vm.currentUserDisplayName,
+                        adminDisplayName = liveAdminDoc?.displayName?.takeIf { it.isNotBlank() }
+                            ?: liveUserProfile?.displayName?.takeIf { it.isNotBlank() }
+                            ?: vm.currentUserDisplayName,
                         usersState = adminUsersState,
                         advocatesState = adminAdvocatesState,
                         enquiriesState = adminEnquiriesState,
@@ -879,6 +890,69 @@ private fun AuthenticatedHireAdvocateShell(
                         },
                         onAdminDeleteRequirement = { req ->
                             vm.adminDeleteCaseRequirement(req)
+                        },
+                        myAdminProfileState = myAdminProfileState,
+                        currentUserProfile = liveUserProfile,
+                        adminAuthSecurityState = adminAuthSecurityState,
+                        adminTeamListState = adminTeamListState,
+                        adminInvitesState = adminInvitesState,
+                        preRegisteredUsersState = preRegisteredUsersState,
+                        adminProfileBusy = adminProfileBusy,
+                        adminSecurityFeedback = adminSecurityFeedback,
+                        pendingReauthReason = pendingReauthReason,
+                        onClearAdminSecurityFeedback = { vm.clearAdminSecurityFeedback() },
+                        onSaveAdminProfile = { displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage ->
+                            vm.saveAdminProfile(displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage)
+                        },
+                        onRefreshAdminAuthSecurity = { syncEmail -> vm.refreshAdminAuthSecurity(syncEmail) },
+                        onRequestAdminLoginEmailChange = { newEmail, currentPassword ->
+                            vm.requestAdminLoginEmailChange(newEmail, currentPassword)
+                        },
+                        onLinkAdminPasswordCredential = { newPassword ->
+                            vm.linkAdminPasswordCredential(newPassword)
+                        },
+                        onChangeAdminPassword = { currentPassword, newPassword ->
+                            vm.changeAdminPassword(currentPassword, newPassword)
+                        },
+                        onSendAdminPasswordReset = { targetEmail ->
+                            vm.sendAdminPasswordReset(targetEmail)
+                        },
+                        onReauthenticateAdminWithPassword = { pass ->
+                            vm.reauthenticateAdminWithPassword(pass)
+                        },
+                        onReauthenticateAdminWithGoogle = {
+                            vm.reauthenticateAdminWithGoogle(context, credentialManager)
+                        },
+                        onDismissAdminReauthPrompt = { vm.dismissAdminReauthPrompt() },
+                        onAdminCreateUserOrAdmin = { displayName, email, phone, role, accountStatus, designation, city, district, state, preferredLanguage, onboardingMode, tempPass, onSuccessNotice ->
+                            vm.adminCreateUserOrAdmin(
+                                context = context,
+                                displayName = displayName,
+                                email = email,
+                                phone = phone,
+                                role = role,
+                                accountStatus = accountStatus,
+                                designation = designation,
+                                city = city,
+                                district = district,
+                                state = state,
+                                preferredLanguage = preferredLanguage,
+                                onboardingMode = onboardingMode,
+                                temporaryPassword = tempPass,
+                                onSuccessNotice = onSuccessNotice
+                            )
+                        },
+                        onAdminPromoteUserToAdmin = { targetUser ->
+                            vm.adminPromoteUserToAdmin(targetUser)
+                        },
+                        onAdminRevokeAdminAccess = { adminDoc, fallbackRole ->
+                            vm.adminRevokeAdminAccess(adminDoc, fallbackRole)
+                        },
+                        onAdminRevokeInvite = { inv ->
+                            vm.adminRevokeInvite(inv)
+                        },
+                        onAdminCancelPreRegistration = { pre ->
+                            vm.adminCancelPreRegistration(pre)
                         },
                         requestedSection = requestedAdminSection,
                         onConsumeRequestedSection = { requestedAdminSection = null },
@@ -1592,7 +1666,7 @@ private fun AuthenticatedHireAdvocateShell(
                                                                     fontWeight = FontWeight.Bold
                                                                 )
                                                                 Text(
-                                                                    text = "${role.name} • ${activeLocation.city}",
+                                                                    text = "${if (profile.role == "ADMIN") "SUPER ADMIN" else role.name} • ${activeLocation.city}",
                                                                     style = MaterialTheme.typography.labelSmall,
                                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                                 )

@@ -1393,6 +1393,108 @@ data class EnrichedCaseBid(
     val liveContactEmail: String?
 )
 
+// ==================== ADMIN PROFILE, ROLE ASSIGNMENT & USER ONBOARDING ====================
+
+enum class AdminAccountOnboardingMode(val wireValue: String, val label: String) {
+    GOOGLE_PRE_REG("GOOGLE_PRE_REG", "Google Sign-In Pre-Registration"),
+    TEMP_PASSWORD("TEMP_PASSWORD", "Create Login with Temp Password");
+
+    companion object {
+        fun fromWire(raw: String?): AdminAccountOnboardingMode =
+            entries.firstOrNull { it.wireValue == raw } ?: GOOGLE_PRE_REG
+    }
+}
+
+enum class ProvisionableRole(val wireValue: String, val label: String, val subtitle: String) {
+    CLIENT("CLIENT", "Client", "Search nearby advocates, post Case Market briefs & track matters"),
+    ADVOCATE("ADVOCATE", "Advocate", "Receive enquiries, submit bids & withdraw cleared fees"),
+    AGENT("AGENT", "Authorized Agent", "Coordinate client matters & post Agent Case briefs"),
+    ADMIN("ADMIN", "Super Admin", "Full Super Admin Console access (revocable by Primary Admin)");
+
+    companion object {
+        fun fromWire(raw: String?): ProvisionableRole =
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: CLIENT
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRoleDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "Super Admin",
+    val phone: String? = null,
+    val designation: String = "Super Administrator",
+    val bio: String? = null,
+    val alertEmail: String? = null,
+    val city: String? = null,
+    val district: String? = null,
+    val state: String? = null,
+    val photoUrl: String? = null,
+    val grantedBy: String = "",
+    val inviteId: String? = null,
+    val isPrimary: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminInviteRecord(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val phone: String? = null,
+    val designation: String = "Super Administrator",
+    val city: String? = null,
+    val district: String? = null,
+    val state: String? = null,
+    val onboardingMode: String = "GOOGLE_PRE_REG",
+    val status: String = "PENDING", // PENDING, CLAIMED, REVOKED
+    val grantedByUid: String = "",
+    val grantedByEmail: String = "",
+    val claimedUid: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val claimedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PreRegisteredUserRecord(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val phone: String? = null,
+    val role: String = "CLIENT",
+    val accountStatus: String = "ACTIVE",
+    val preferredLanguage: String = "EN",
+    val city: String? = null,
+    val district: String? = null,
+    val state: String? = null,
+    val onboardingMode: String = "GOOGLE_PRE_REG",
+    val status: String = "PENDING", // PENDING, CLAIMED, CANCELLED
+    val createdByUid: String = "",
+    val createdByEmail: String = "",
+    val claimedUid: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val claimedAt: Timestamp? = null
+)
+
+data class AdminAuthSecurityState(
+    val uid: String = "",
+    val authEmail: String = "",
+    val displayName: String = "",
+    val isEmailVerified: Boolean = false,
+    val isGoogleLinked: Boolean = false,
+    val isPasswordLinked: Boolean = false,
+    val isPrimaryAdmin: Boolean = false,
+    val lastAuthSyncAtMillis: Long = System.currentTimeMillis()
+)
+
+
 
 
 

@@ -9,7 +9,7 @@
         "displayName": { "type": "string", "description": "Full display name of the user." },
         "email": { "type": "string", "description": "Verified account email address." },
         "phone": { "type": "string", "description": "Optional mobile number." },
-        "role": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT"] },
+        "role": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
         "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
         "preferredLanguage": { "type": "string", "enum": ["EN", "GU", "HI"] },
         "city": { "type": "string", "description": "User city." },
@@ -673,6 +673,78 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["requirementId", "clientId", "advocateId", "advocateName", "advocateEnrollmentNumber", "advocateRating", "advocateTotalReviews", "advocateVerified", "advocateChamberAddress", "advocateCity", "advocateDistrict", "advocateState", "advocateLatitude", "advocateLongitude", "distanceKmSnapshot", "proposedFeeInr", "estimatedDays", "proposalSummary", "proposedMilestones", "isSealed", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRoleDoc": {
+      "title": "AdminRoleDoc",
+      "description": "Authorized Super Admin registry and editable executive profile metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "designation": { "type": "string" },
+        "bio": { "type": "string" },
+        "alertEmail": { "type": "string" },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "inviteId": { "type": "string" },
+        "isPrimary": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "grantedBy", "createdAt"]
+    },
+    "AdminInviteRecord": {
+      "title": "AdminInviteRecord",
+      "description": "Email-verified Super Admin pre-registration invite claimed automatically on first verified sign-in.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "designation": { "type": "string" },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "onboardingMode": { "type": "string", "enum": ["GOOGLE_PRE_REG", "TEMP_PASSWORD"] },
+        "status": { "type": "string", "enum": ["PENDING", "CLAIMED", "REVOKED"] },
+        "grantedByUid": { "type": "string" },
+        "grantedByEmail": { "type": "string" },
+        "claimedUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "onboardingMode", "status", "grantedByUid", "grantedByEmail", "createdAt", "updatedAt"]
+    },
+    "PreRegisteredUserRecord": {
+      "title": "PreRegisteredUserRecord",
+      "description": "Admin pre-provisioned user account metadata linked automatically when the user signs in for the first time.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["CLIENT", "ADVOCATE", "AGENT", "ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "preferredLanguage": { "type": "string", "enum": ["EN", "GU", "HI"] },
+        "city": { "type": "string" },
+        "district": { "type": "string" },
+        "state": { "type": "string" },
+        "onboardingMode": { "type": "string", "enum": ["GOOGLE_PRE_REG", "TEMP_PASSWORD"] },
+        "status": { "type": "string", "enum": ["PENDING", "CLAIMED", "CANCELLED"] },
+        "createdByUid": { "type": "string" },
+        "createdByEmail": { "type": "string" },
+        "claimedUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "accountStatus", "preferredLanguage", "onboardingMode", "status", "createdByUid", "createdByEmail", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -734,7 +806,15 @@
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRoleDoc" },
-      "description": "Authorized Super Admin registry."
+      "description": "Authorized Super Admin registry and executive profile records."
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInviteRecord" },
+      "description": "Pre-registered Super Admin invites bound strictly to verified email addresses."
+    },
+    "/pre_registered_users/{preRegId}": {
+      "schema": { "$ref": "#/entities/PreRegisteredUserRecord" },
+      "description": "Admin-created user pre-registrations linked automatically on first verified sign-in."
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },

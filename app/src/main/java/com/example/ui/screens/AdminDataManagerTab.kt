@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.ProDocumentPrintEngine
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
@@ -121,6 +122,7 @@ fun AdminDataManagerTab(
     complaints: List<ComplaintRecord>,
     reviews: List<AdvocateReview>,
     onOpenOnboardAdvocate: () -> Unit,
+    onOpenCreateAuthUser: () -> Unit = {},
     onEditAdvocate: (AdvocateProfile) -> Unit,
     onToggleUserStatus: (UserProfile, Boolean) -> Unit,
     onInsertUser: (name: String, email: String, phone: String?, role: String, status: String, city: String?, district: String?, state: String?) -> Unit,
@@ -216,10 +218,7 @@ fun AdminDataManagerTab(
                                 Button(
                                     onClick = {
                                         when (activeEntity) {
-                                            AdminCrudEntity.USERS -> {
-                                                editingUser = null
-                                                showUserDialog = true
-                                            }
+                                            AdminCrudEntity.USERS -> onOpenCreateAuthUser()
                                             AdminCrudEntity.ADVOCATES -> onOpenOnboardAdvocate()
                                             AdminCrudEntity.ENQUIRIES -> {
                                                 if (users.isEmpty() || advocates.isEmpty()) {
@@ -252,7 +251,7 @@ fun AdminDataManagerTab(
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = "Insert", modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Add", fontWeight = FontWeight.Bold)
+                                    Text(if (activeEntity == AdminCrudEntity.USERS) "New User / Admin" else "Add", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -340,7 +339,7 @@ fun AdminDataManagerTab(
                                 )
                             }
                             if (activeEntity == AdminCrudEntity.USERS) {
-                                listOf("ALL", "CLIENT", "ADVOCATE", "AGENT").forEach { r ->
+                                listOf("ALL", "CLIENT", "ADVOCATE", "AGENT", "ADMIN").forEach { r ->
                                     FilterChip(
                                         selected = roleFilter == r,
                                         onClick = { roleFilter = r },
@@ -416,6 +415,7 @@ fun AdminDataManagerTab(
                             val uid = user.id.ifBlank { user.userId }
                             val isActive = user.accountStatus != "SUSPENDED"
                             val isSelf = uid == currentAdminUid
+                            val isProtectedPrimary = user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
                             PremiumSurfaceCard {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -452,7 +452,7 @@ fun AdminDataManagerTab(
                                             )
                                             Switch(
                                                 checked = isActive,
-                                                enabled = !isSelf,
+                                                enabled = !isSelf && !isProtectedPrimary,
                                                 onCheckedChange = { checked ->
                                                     onToggleUserStatus(user, !checked)
                                                 },
@@ -479,7 +479,7 @@ fun AdminDataManagerTab(
                                             Spacer(Modifier.width(4.dp))
                                             Text("Edit")
                                         }
-                                        if (!isSelf) {
+                                        if (!isSelf && !isProtectedPrimary) {
                                             TextButton(
                                                 onClick = {
                                                     pendingDeleteLabel = "Delete user '${user.displayName}' (${user.email})?"
@@ -1117,9 +1117,20 @@ private fun AdminUserCrudDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Role", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("CLIENT", "ADVOCATE", "AGENT").forEach { r ->
-                        FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r) })
+                val isPrimaryExisting = existing?.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN").forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            enabled = !isPrimaryExisting || r == "ADMIN",
+                            onClick = { role = r },
+                            label = { Text(r) }
+                        )
                     }
                 }
                 Text("Account Status", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)

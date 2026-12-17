@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Report
@@ -88,11 +90,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.IndiaLegalDocuments
 import com.example.core.ProDocumentPrintEngine
+import com.example.data.AdminAccountOnboardingMode
+import com.example.data.AdminAuthSecurityState
 import com.example.data.AdminDatabaseTable
+import com.example.data.AdminInviteRecord
+import com.example.data.AdminRoleDoc
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AuditLog
@@ -121,6 +128,8 @@ import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
+import com.example.data.PreRegisteredUserRecord
+import com.example.data.ProvisionableRole
 import com.example.data.RequirementStatus
 import com.example.data.UserProfile
 import com.example.data.VerificationStatus
@@ -145,6 +154,7 @@ import com.example.viewmodel.UiState
 
 enum class AdminSection(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
+    PROFILE("My Profile", Icons.Filled.AccountCircle),
     DATA_MANAGER("Data CRUD", Icons.Filled.Storage),
     BACKUP("Backup", Icons.Filled.CloudUpload),
     REPORTS("Reports", Icons.Filled.Assessment),
@@ -255,6 +265,56 @@ fun SuperAdminConsoleScreen(
     caseBidsState: UiState<List<CaseBid>> = UiState.Success(emptyList()),
     onAdminModerateRequirement: (CaseRequirement, RequirementStatus, String) -> Unit = { _, _, _ -> },
     onAdminDeleteRequirement: (CaseRequirement) -> Unit = {},
+    // Admin Profile, Credential Security & User/Admin Provisioning callbacks
+    myAdminProfileState: UiState<AdminRoleDoc?> = UiState.Success(null),
+    currentUserProfile: UserProfile? = null,
+    adminAuthSecurityState: AdminAuthSecurityState = AdminAuthSecurityState(),
+    adminTeamListState: UiState<List<AdminRoleDoc>> = UiState.Success(emptyList()),
+    adminInvitesState: UiState<List<AdminInviteRecord>> = UiState.Success(emptyList()),
+    preRegisteredUsersState: UiState<List<PreRegisteredUserRecord>> = UiState.Success(emptyList()),
+    adminProfileBusy: Boolean = false,
+    adminSecurityFeedback: Pair<Boolean, String>? = null,
+    pendingReauthReason: String? = null,
+    onClearAdminSecurityFeedback: () -> Unit = {},
+    onSaveAdminProfile: (
+        displayName: String,
+        phone: String?,
+        designation: String,
+        bio: String?,
+        alertEmail: String?,
+        city: String?,
+        district: String?,
+        state: String?,
+        photoUrl: String?,
+        preferredLanguage: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onRefreshAdminAuthSecurity: (syncEmailToFirestore: Boolean) -> Unit = {},
+    onRequestAdminLoginEmailChange: (newEmail: String, currentPassword: String?) -> Unit = { _, _ -> },
+    onLinkAdminPasswordCredential: (newPassword: String) -> Unit = {},
+    onChangeAdminPassword: (currentPassword: String, newPassword: String) -> Unit = { _, _ -> },
+    onSendAdminPasswordReset: (targetEmail: String) -> Unit = {},
+    onReauthenticateAdminWithPassword: (String) -> Unit = {},
+    onReauthenticateAdminWithGoogle: () -> Unit = {},
+    onDismissAdminReauthPrompt: () -> Unit = {},
+    onAdminCreateUserOrAdmin: (
+        displayName: String,
+        email: String,
+        phone: String?,
+        role: ProvisionableRole,
+        accountStatus: String,
+        designation: String?,
+        city: String?,
+        district: String?,
+        state: String?,
+        preferredLanguage: String,
+        onboardingMode: AdminAccountOnboardingMode,
+        temporaryPassword: String?,
+        onSuccessNotice: ((String) -> Unit)?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onAdminPromoteUserToAdmin: (UserProfile) -> Unit = {},
+    onAdminRevokeAdminAccess: (AdminRoleDoc, fallbackRole: String) -> Unit = { _, _ -> },
+    onAdminRevokeInvite: (AdminInviteRecord) -> Unit = {},
+    onAdminCancelPreRegistration: (PreRegisteredUserRecord) -> Unit = {},
     requestedSection: AdminSection? = null,
     onConsumeRequestedSection: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
@@ -270,6 +330,10 @@ fun SuperAdminConsoleScreen(
     }
     var showOnboardForm by remember { mutableStateOf(false) }
     var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
+    var showCreateUserDialog by remember { mutableStateOf(false) }
+    var createUserInitialRole by remember { mutableStateOf(ProvisionableRole.CLIENT) }
+    var createdNoticeSummary by remember { mutableStateOf<Triple<String, String, String?>?>(null) } // title, email, tempPassword?
+    var createdNoticeMessage by remember { mutableStateOf("") }
 
     BackHandler {
         if (editingAdvocate != null) {
@@ -355,6 +419,16 @@ fun SuperAdminConsoleScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { selectedSection = AdminSection.PROFILE },
+                            modifier = Modifier.testTag("admin_topbar_profile_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AccountCircle,
+                                contentDescription = "Open Admin Profile & Account Settings",
+                                tint = if (selectedSection == AdminSection.PROFILE) semantic.goldBright else semantic.onHero
+                            )
+                        }
                         IconButton(
                             onClick = onOpenAdminNotifications,
                             modifier = Modifier.testTag("admin_topbar_notifications_button")
@@ -485,6 +559,38 @@ fun SuperAdminConsoleScreen(
                             onOpenOnboard = { showOnboardForm = true }
                         )
 
+                        AdminSection.PROFILE -> AdminProfileTab(
+                            currentAdminUid = currentAdminUid,
+                            currentAdminEmail = adminEmail,
+                            myAdminProfileState = myAdminProfileState,
+                            userProfile = currentUserProfile,
+                            authSecurityState = adminAuthSecurityState,
+                            adminTeamState = adminTeamListState,
+                            adminInvitesState = adminInvitesState,
+                            preRegisteredUsersState = preRegisteredUsersState,
+                            isBusy = adminProfileBusy,
+                            feedback = adminSecurityFeedback,
+                            pendingReauthReason = pendingReauthReason,
+                            onClearFeedback = onClearAdminSecurityFeedback,
+                            onSaveProfile = onSaveAdminProfile,
+                            onRefreshSecurity = onRefreshAdminAuthSecurity,
+                            onRequestEmailChange = onRequestAdminLoginEmailChange,
+                            onLinkPassword = onLinkAdminPasswordCredential,
+                            onChangePassword = onChangeAdminPassword,
+                            onSendPasswordReset = onSendAdminPasswordReset,
+                            onReauthWithPassword = onReauthenticateAdminWithPassword,
+                            onReauthWithGoogle = onReauthenticateAdminWithGoogle,
+                            onDismissReauth = onDismissAdminReauthPrompt,
+                            onOpenCreateUserOrAdmin = { role ->
+                                createUserInitialRole = role
+                                showCreateUserDialog = true
+                            },
+                            onRevokeAdmin = onAdminRevokeAdminAccess,
+                            onRevokeInvite = onAdminRevokeInvite,
+                            onCancelPreReg = onAdminCancelPreRegistration,
+                            onShowMessage = onShowMessage
+                        )
+
                         AdminSection.DATA_MANAGER -> AdminDataManagerTab(
                             currentAdminUid = currentAdminUid,
                             users = usersList,
@@ -495,6 +601,10 @@ fun SuperAdminConsoleScreen(
                             complaints = complaintsList,
                             reviews = reviews,
                             onOpenOnboardAdvocate = { showOnboardForm = true },
+                            onOpenCreateAuthUser = {
+                                createUserInitialRole = ProvisionableRole.CLIENT
+                                showCreateUserDialog = true
+                            },
                             onEditAdvocate = { adv -> editingAdvocate = adv },
                             onToggleUserStatus = onAdminSetUserSuspended,
                             onInsertUser = onAdminInsertUser,
@@ -546,8 +656,14 @@ fun SuperAdminConsoleScreen(
                         )
 
                         AdminSection.USERS -> AdminUsersTab(
+                            currentAdminUid = currentAdminUid,
                             usersState = usersState,
-                            onToggleUserStatus = onToggleUserStatus
+                            onToggleUserStatus = onToggleUserStatus,
+                            onOpenCreateUserOrAdmin = { role ->
+                                createUserInitialRole = role
+                                showCreateUserDialog = true
+                            },
+                            onPromoteToAdmin = onAdminPromoteUserToAdmin
                         )
 
                         AdminSection.VERIFICATIONS -> AdminVerificationsTab(
@@ -647,6 +763,41 @@ fun SuperAdminConsoleScreen(
                 }
             }
         }
+    }
+
+    if (showCreateUserDialog) {
+        AdminCreateUserOrAdminDialog(
+            initialRole = createUserInitialRole,
+            isBusy = adminProfileBusy,
+            onDismiss = { showCreateUserDialog = false },
+            onSubmit = { displayName, email, phone, role, status, designation, city, district, state, lang, mode, tempPass ->
+                onAdminCreateUserOrAdmin(
+                    displayName, email, phone, role, status, designation, city, district, state, lang, mode, tempPass
+                ) { noticeMsg ->
+                    showCreateUserDialog = false
+                    createdNoticeMessage = noticeMsg
+                    createdNoticeSummary = Triple(
+                        if (role == ProvisionableRole.ADMIN) "Super Admin Provisioned" else "Account Created",
+                        email,
+                        tempPass
+                    )
+                }
+            }
+        )
+    }
+
+    createdNoticeSummary?.let { (title, createdEmail, tempPass) ->
+        AdminProvisionedCredentialDialog(
+            summaryTitle = title,
+            summaryMessage = createdNoticeMessage,
+            email = createdEmail,
+            tempPassword = tempPass,
+            onDismiss = { createdNoticeSummary = null },
+            onCopied = {
+                onShowMessage("Login credentials copied to clipboard.")
+                createdNoticeSummary = null
+            }
+        )
     }
 }
 
@@ -908,8 +1059,11 @@ private fun AdminKpiCard(
 
 @Composable
 private fun AdminUsersTab(
+    currentAdminUid: String,
     usersState: UiState<List<UserProfile>>,
-    onToggleUserStatus: (UserProfile) -> Unit
+    onToggleUserStatus: (UserProfile) -> Unit,
+    onOpenCreateUserOrAdmin: (ProvisionableRole) -> Unit,
+    onPromoteToAdmin: (UserProfile) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     var search by remember { mutableStateOf("") }
@@ -921,6 +1075,36 @@ private fun AdminUsersTab(
             .padding(horizontal = AppSpacing.md)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PremiumPrimaryButton(
+                text = "Create User",
+                onClick = { onOpenCreateUserOrAdmin(ProvisionableRole.CLIENT) },
+                icon = Icons.Filled.PersonAdd,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("admin_users_create_user_btn")
+            )
+            Button(
+                onClick = { onOpenCreateUserOrAdmin(ProvisionableRole.ADMIN) },
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = semantic.gold,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .testTag("admin_users_create_admin_btn")
+            ) {
+                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("New Admin", fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
@@ -938,7 +1122,7 @@ private fun AdminUsersTab(
                 .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("ALL", "CLIENT", "ADVOCATE", "AGENT", "SUSPENDED").forEach { filter ->
+            listOf("ALL", "CLIENT", "ADVOCATE", "AGENT", "ADMIN", "SUSPENDED").forEach { filter ->
                 FilterChip(
                     selected = roleFilter == filter,
                     onClick = { roleFilter = filter },
@@ -972,7 +1156,7 @@ private fun AdminUsersTab(
                     EmptyStateCard(
                         icon = Icons.Filled.People,
                         title = "No matching users",
-                        subtitle = "Registered clients, advocates, and agents appear here in real time.",
+                        subtitle = "Registered clients, advocates, agents, and admins appear here in real time.",
                         illustrationRes = R.drawable.img_empty_chambers_1797421712140
                     )
                 } else {
@@ -981,7 +1165,11 @@ private fun AdminUsersTab(
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         items(filtered, key = { it.id.ifBlank { it.userId } }) { user ->
+                            val uid = user.id.ifBlank { user.userId }
                             val isSuspended = user.accountStatus == "SUSPENDED"
+                            val isSelf = uid == currentAdminUid
+                            val isPrimaryEmail = user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                            val canSuspendToggle = !isSelf && !isPrimaryEmail
                             PremiumSurfaceCard {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
@@ -990,7 +1178,11 @@ private fun AdminUsersTab(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(user.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = user.displayName + if (isSelf) " (You)" else "",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                             Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Spacer(Modifier.width(8.dp))
@@ -1011,17 +1203,38 @@ private fun AdminUsersTab(
                                     if (!user.agencyName.isNullOrBlank()) {
                                         Text("Agency: ${user.agencyName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        OutlinedButton(
-                                            onClick = { onToggleUserStatus(user) },
-                                            shape = AppDesignTokens.InputShape,
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = if (isSuspended) semantic.success else semantic.error
-                                            ),
-                                            border = BorderStroke(1.dp, (if (isSuspended) semantic.success else semantic.error).copy(alpha = 0.5f)),
-                                            modifier = Modifier.height(48.dp)
-                                        ) {
-                                            Text(if (isSuspended) "Reactivate Account" else "Suspend Account", fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                    ) {
+                                        if (user.role != "ADMIN" && !isSuspended) {
+                                            OutlinedButton(
+                                                onClick = { onPromoteToAdmin(user) },
+                                                shape = AppDesignTokens.InputShape,
+                                                border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.7f)),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("admin_users_promote_$uid")
+                                            ) {
+                                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp), tint = semantic.gold)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Make Admin", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                        if (canSuspendToggle) {
+                                            OutlinedButton(
+                                                onClick = { onToggleUserStatus(user) },
+                                                shape = AppDesignTokens.InputShape,
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    contentColor = if (isSuspended) semantic.success else semantic.error
+                                                ),
+                                                border = BorderStroke(1.dp, (if (isSuspended) semantic.success else semantic.error).copy(alpha = 0.5f)),
+                                                modifier = Modifier.height(48.dp)
+                                            ) {
+                                                Text(if (isSuspended) "Reactivate Account" else "Suspend Account", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        } else if (isPrimaryEmail) {
+                                            PremiumStatusPill(label = "Primary Admin", foreground = semantic.gold, background = semantic.goldBg)
                                         }
                                     }
                                 }

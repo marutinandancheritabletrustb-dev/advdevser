@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
+import com.example.auth.provisionUserLoginViaSecondaryApp
+import com.example.auth.updateAuthDisplayName
 import com.example.core.BackupEngine
 import com.example.core.DisputeEngine
 import com.example.core.EmailNotificationEngine
@@ -84,6 +86,28 @@ class HireAdvocateRepository(
     suspend fun checkIsAdmin(uid: String): Boolean {
         val user = auth.currentUser ?: return false
         if (user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified) {
+            // Seed primary /admins/{uid} document if missing so executive profile & team registry stay populated
+            runCatching {
+                val ref = db.collection("admins").document(uid)
+                val snap = ref.get().await()
+                if (!snap.exists()) {
+                    ref.set(
+                        sanitizeMap(
+                            mapOf(
+                                "userId" to uid,
+                                "email" to (user.email ?: BOOTSTRAPPED_ADMIN_EMAIL).trim().lowercase().take(150),
+                                "displayName" to (user.displayName?.takeIf { it.isNotBlank() } ?: "Primary Super Admin").take(100),
+                                "designation" to "Primary Super Administrator",
+                                "alertEmail" to (user.email ?: BOOTSTRAPPED_ADMIN_EMAIL).trim().lowercase().take(150),
+                                "grantedBy" to BOOTSTRAPPED_ADMIN_EMAIL,
+                                "isPrimary" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    ).await()
+                }
+            }
             return true
         }
         return try {
@@ -3925,10 +3949,17 @@ class HireAdvocateRepository(
             val uid = requireUserId()
             val cleanName = displayName.trim()
             require(cleanName.length in 1..100) { "Full name is required." }
-            val safeRole = role.uppercase().takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT") } ?: user.role
+            val safeRole = role.uppercase().takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: user.role
             val safeStatus = accountStatus.uppercase().takeIf { it in listOf("ACTIVE", "SUSPENDED") } ?: user.accountStatus
+            val isTargetPrimary = user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
             if (targetId == uid && safeStatus == "SUSPENDED") {
                 return Result.failure(IllegalArgumentException("You cannot deactivate your own active Super Admin account."))
+            }
+            if (isTargetPrimary && (safeStatus == "SUSPENDED" || safeRole != "ADMIN")) {
+                return Result.failure(IllegalArgumentException("Primary Super Admin account cannot be suspended or demoted."))
+            }
+            if (targetId == uid && user.role == "ADMIN" && safeRole != "ADMIN") {
+                return Result.failure(IllegalArgumentException("You cannot revoke your own Super Admin role while signed in."))
             }
             val updates = LinkedHashMap<String, Any>()
             updates["displayName"] = cleanName.take(100)
@@ -3941,6 +3972,58 @@ class HireAdvocateRepository(
             updates["updatedAt"] = FieldValue.serverTimestamp()
 
             db.collection("users").document(targetId).update(updates).await()
+
+            // Synchronize Super Admin registry when role transitions to/from ADMIN
+            if (safeRole == "ADMIN" && !user.role.equals("ADMIN", ignoreCase = true)) {
+                if (!targetId.startsWith("usr_")) {
+                    val adminPayload = sanitizeMap(
+                        mapOf(
+                            "userId" to targetId,
+                            "email" to user.email.trim().lowercase().take(150),
+                            "displayName" to cleanName.take(100),
+                            "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                            "designation" to "Super Administrator",
+                            "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "grantedBy" to currentUserEmail().take(150),
+                            "isPrimary" to isTargetPrimary,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    db.collection("admins").document(targetId).set(adminPayload).await()
+                } else {
+                    val inviteId = "inv_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+                    db.collection("admin_invites").document(inviteId).set(
+                        sanitizeMap(
+                            mapOf(
+                                "email" to user.email.trim().lowercase().take(150),
+                                "displayName" to cleanName.take(100),
+                                "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                                "designation" to "Super Administrator",
+                                "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "onboardingMode" to AdminAccountOnboardingMode.GOOGLE_PRE_REG.wireValue,
+                                "status" to "PENDING",
+                                "grantedByUid" to uid,
+                                "grantedByEmail" to currentUserEmail().take(150),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    ).await()
+                }
+            } else if (user.role.equals("ADMIN", ignoreCase = true) && safeRole != "ADMIN") {
+                runCatching {
+                    val adminSnap = db.collection("admins").document(targetId).get().await()
+                    if (adminSnap.exists()) {
+                        db.collection("admins").document(targetId).delete().await()
+                    }
+                }
+            }
+
             recordAuditLog(
                 actorRole = "ADMIN",
                 action = "ADMIN_UPDATE_USER",
@@ -7519,4 +7602,823 @@ class HireAdvocateRepository(
             Result.failure(e)
         }
     }
+
+    // ==================== ADMIN PROFILE, ROLE PROMOTION & USER/ADMIN PROVISIONING ====================
+
+    fun observeMyAdminProfile(uid: String): Flow<AdminRoleDoc?> = flow {
+        val currentUid = requireUserId()
+        check(currentUid == uid) { "Refusing cross-admin profile stream." }
+        val path = "admins/$uid"
+        emitAll(
+            db.collection("admins").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AdminRoleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .logFirestoreErrors(currentUid, OperationType.GET, path)
+        )
+    }
+
+    fun observeAllAdmins(): Flow<List<AdminRoleDoc>> = flow {
+        val currentUid = requireUserId()
+        emitAll(
+            db.collection("admins")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdminRoleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareByDescending<AdminRoleDoc> { it.isPrimary }.thenByDescending { it.createdAt?.seconds ?: 0L })
+                }
+                .logFirestoreErrors(currentUid, OperationType.LIST, "admins")
+        )
+    }
+
+    fun observeAdminInvites(): Flow<List<AdminInviteRecord>> = flow {
+        val currentUid = requireUserId()
+        emitAll(
+            db.collection("admin_invites")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AdminInviteRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(currentUid, OperationType.LIST, "admin_invites")
+        )
+    }
+
+    fun observePreRegisteredUsers(): Flow<List<PreRegisteredUserRecord>> = flow {
+        val currentUid = requireUserId()
+        emitAll(
+            db.collection("pre_registered_users")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PreRegisteredUserRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(currentUid, OperationType.LIST, "pre_registered_users")
+        )
+    }
+
+    /**
+     * Runs once after login to claim any verified-email Admin Invite or Pre-Registered User
+     * profile provisioned by an Admin, and to sync verified Firebase Auth email changes.
+     */
+    suspend fun claimPendingOnboardingAndSyncEmail(): Result<String?> {
+        val user = auth.currentUser ?: return Result.success(null)
+        val uid = user.uid
+        val normalizedEmail = user.email?.trim()?.lowercase().orEmpty()
+        if (normalizedEmail.isBlank()) return Result.success(null)
+        val activationNotes = mutableListOf<String>()
+
+        return try {
+            // 1. Sync verified auth email into existing /admins/{uid} and /users/{uid}
+            if (user.isEmailVerified) {
+                runCatching {
+                    val adminRef = db.collection("admins").document(uid)
+                    val adminSnap = adminRef.get().await()
+                    if (adminSnap.exists()) {
+                        val stored = adminSnap.getString("email").orEmpty()
+                        if (!stored.equals(normalizedEmail, ignoreCase = true)) {
+                            adminRef.update(
+                                mapOf(
+                                    "email" to normalizedEmail.take(150),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+                runCatching {
+                    val userRef = db.collection("users").document(uid)
+                    val userSnap = userRef.get().await()
+                    if (userSnap.exists()) {
+                        val stored = userSnap.getString("email").orEmpty()
+                        if (!stored.equals(normalizedEmail, ignoreCase = true)) {
+                            userRef.update(
+                                mapOf(
+                                    "email" to normalizedEmail.take(150),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+
+                // 2. Claim PENDING Super Admin Invite matching verified email
+                val pendingInvites = runCatching {
+                    db.collection("admin_invites")
+                        .whereEqualTo("email", normalizedEmail)
+                        .get()
+                        .await()
+                        .toObjects(AdminInviteRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.status == "PENDING" }
+                }.getOrDefault(emptyList())
+
+                val activeInvite = pendingInvites.firstOrNull()
+                if (activeInvite != null) {
+                    val adminRef = db.collection("admins").document(uid)
+                    val adminExists = runCatching { adminRef.get().await().exists() }.getOrDefault(false)
+                    if (!adminExists) {
+                        val adminPayload = sanitizeMap(
+                            mapOf(
+                                "userId" to uid,
+                                "email" to normalizedEmail.take(150),
+                                "displayName" to activeInvite.displayName.ifBlank { user.displayName ?: "Super Admin" }.take(100),
+                                "phone" to activeInvite.phone?.take(25),
+                                "designation" to activeInvite.designation.ifBlank { "Super Administrator" }.take(100),
+                                "alertEmail" to normalizedEmail.take(150),
+                                "city" to activeInvite.city?.take(80),
+                                "district" to activeInvite.district?.take(80),
+                                "state" to activeInvite.state?.take(80),
+                                "grantedBy" to activeInvite.grantedByEmail.take(150),
+                                "inviteId" to activeInvite.id,
+                                "isPrimary" to false,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        adminRef.set(adminPayload).await()
+                    }
+                    db.collection("admin_invites").document(activeInvite.id).update(
+                        mapOf(
+                            "status" to "CLAIMED",
+                            "claimedUid" to uid,
+                            "claimedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    activationNotes += "Super Admin privileges activated for $normalizedEmail."
+                }
+
+                // 3. Claim PENDING Pre-Registered User profile matching verified email
+                val pendingPreRegs = runCatching {
+                    db.collection("pre_registered_users")
+                        .whereEqualTo("email", normalizedEmail)
+                        .get()
+                        .await()
+                        .toObjects(PreRegisteredUserRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.status == "PENDING" }
+                }.getOrDefault(emptyList())
+
+                val activePreReg = pendingPreRegs.firstOrNull()
+                if (activePreReg != null) {
+                    val userRef = db.collection("users").document(uid)
+                    val userSnap = userRef.get().await()
+                    val isNowAdmin = runCatching { db.collection("admins").document(uid).get().await().exists() }.getOrDefault(false) ||
+                        normalizedEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                    val safeRole = if (activePreReg.role == "ADMIN" && isNowAdmin) "ADMIN"
+                    else activePreReg.role.takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT") } ?: "CLIENT"
+
+                    if (!userSnap.exists()) {
+                        val userPayload = sanitizeMap(
+                            mapOf(
+                                "userId" to uid,
+                                "displayName" to activePreReg.displayName.ifBlank { user.displayName ?: "Hire Advocate User" }.take(100),
+                                "email" to normalizedEmail.take(150),
+                                "phone" to activePreReg.phone?.take(25),
+                                "role" to safeRole,
+                                "accountStatus" to activePreReg.accountStatus.takeIf { it in listOf("ACTIVE", "SUSPENDED") }.orEmpty().ifBlank { "ACTIVE" },
+                                "preferredLanguage" to activePreReg.preferredLanguage.takeIf { it in listOf("EN", "GU", "HI") }.orEmpty().ifBlank { "EN" },
+                                "city" to activePreReg.city?.take(80),
+                                "district" to activePreReg.district?.take(80),
+                                "state" to activePreReg.state?.take(80),
+                                "photoUrl" to user.photoUrl?.toString()?.take(140000),
+                                "consentAccepted" to true,
+                                "blockedUserIds" to emptyList<String>(),
+                                "favoriteAdvocateIds" to emptyList<String>(),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        userRef.set(userPayload).await()
+                    }
+                    db.collection("pre_registered_users").document(activePreReg.id).update(
+                        mapOf(
+                            "status" to "CLAIMED",
+                            "claimedUid" to uid,
+                            "claimedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    activationNotes += "Pre-registered $safeRole profile linked to your account."
+                }
+            }
+            Result.success(activationNotes.takeIf { it.isNotEmpty() }?.joinToString(" "))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveMyAdminProfile(
+        displayName: String,
+        phone: String?,
+        designation: String,
+        bio: String?,
+        alertEmail: String?,
+        city: String?,
+        district: String?,
+        state: String?,
+        photoUrl: String?,
+        preferredLanguage: String = "EN"
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "admins/$uid"
+        return try {
+            val cleanName = displayName.trim()
+            require(cleanName.length in 1..100) { "Admin display name is required (1–100 chars)." }
+            val cleanDesignation = designation.trim().ifBlank { "Super Administrator" }.take(100)
+            val cleanAlertEmail = alertEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (cleanAlertEmail != null) {
+                require(cleanAlertEmail.contains("@") && cleanAlertEmail.length <= 150) {
+                    "Operational alert email must be a valid email address."
+                }
+            }
+
+            // Update Firebase Auth displayName
+            updateAuthDisplayName(cleanName)
+
+            val authEmail = currentUserEmail().trim().lowercase().take(150)
+            val adminRef = db.collection("admins").document(uid)
+            val adminSnap = adminRef.get().await()
+            if (adminSnap.exists()) {
+                val updates = LinkedHashMap<String, Any>()
+                updates["displayName"] = cleanName.take(100)
+                updates["email"] = authEmail
+                updates["designation"] = cleanDesignation
+                phone?.trim()?.let { updates["phone"] = it.take(25) }
+                bio?.trim()?.let { updates["bio"] = it.take(500) }
+                cleanAlertEmail?.let { updates["alertEmail"] = it }
+                city?.trim()?.let { updates["city"] = it.take(80) }
+                district?.trim()?.let { updates["district"] = it.take(80) }
+                state?.trim()?.let { updates["state"] = it.take(80) }
+                photoUrl?.trim()?.takeIf { it.isNotBlank() }?.let { updates["photoUrl"] = it.take(140000) }
+                updates["updatedAt"] = FieldValue.serverTimestamp()
+                adminRef.update(updates).await()
+            } else {
+                val isPrimary = authEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                val payload = sanitizeMap(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to authEmail,
+                        "displayName" to cleanName.take(100),
+                        "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                        "designation" to cleanDesignation,
+                        "bio" to bio?.trim()?.takeIf { it.isNotBlank() }?.take(500),
+                        "alertEmail" to (cleanAlertEmail ?: authEmail),
+                        "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "photoUrl" to photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000),
+                        "grantedBy" to BOOTSTRAPPED_ADMIN_EMAIL,
+                        "isPrimary" to isPrimary,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                adminRef.set(payload).await()
+            }
+
+            // Mirror shared profile details onto /users/{uid} for seamless User View parity
+            runCatching {
+                val userRef = db.collection("users").document(uid)
+                val userSnap = userRef.get().await()
+                val safeLang = preferredLanguage.takeIf { it in listOf("EN", "GU", "HI") } ?: "EN"
+                if (userSnap.exists()) {
+                    val userUpdates = LinkedHashMap<String, Any>()
+                    userUpdates["displayName"] = cleanName.take(100)
+                    userUpdates["email"] = authEmail
+                    userUpdates["preferredLanguage"] = safeLang
+                    phone?.trim()?.let { userUpdates["phone"] = it.take(25) }
+                    city?.trim()?.let { userUpdates["city"] = it.take(80) }
+                    district?.trim()?.let { userUpdates["district"] = it.take(80) }
+                    state?.trim()?.let { userUpdates["state"] = it.take(80) }
+                    photoUrl?.trim()?.takeIf { it.isNotBlank() }?.let { userUpdates["photoUrl"] = it.take(140000) }
+                    userUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                    userRef.update(userUpdates).await()
+                } else {
+                    userRef.set(
+                        sanitizeMap(
+                            mapOf(
+                                "userId" to uid,
+                                "displayName" to cleanName.take(100),
+                                "email" to authEmail,
+                                "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                                "role" to "ADMIN",
+                                "accountStatus" to "ACTIVE",
+                                "preferredLanguage" to safeLang,
+                                "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "photoUrl" to photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000),
+                                "consentAccepted" to true,
+                                "blockedUserIds" to emptyList<String>(),
+                                "favoriteAdvocateIds" to emptyList<String>(),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    ).await()
+                }
+            }
+
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_PROFILE_UPDATED",
+                category = "SECURITY",
+                targetId = uid,
+                details = "Admin updated profile '$cleanName' ($cleanDesignation)."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncVerifiedAuthEmailToProfile(): Result<String> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        val uid = user.uid
+        return try {
+            user.reload().await()
+            val refreshed = auth.currentUser ?: user
+            val latestEmail = refreshed.email?.trim()?.lowercase().orEmpty()
+            require(latestEmail.contains("@")) { "No valid email found on current session." }
+            if (refreshed.isEmailVerified) {
+                runCatching {
+                    val adminRef = db.collection("admins").document(uid)
+                    if (adminRef.get().await().exists()) {
+                        adminRef.update(
+                            mapOf(
+                                "email" to latestEmail.take(150),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                runCatching {
+                    val userRef = db.collection("users").document(uid)
+                    if (userRef.get().await().exists()) {
+                        userRef.update(
+                            mapOf(
+                                "email" to latestEmail.take(150),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = "ADMIN_EMAIL_SYNCED",
+                    category = "SECURITY",
+                    severity = "HIGH",
+                    targetId = uid,
+                    details = "Synced verified Auth email ($latestEmail) to Admin & User profiles."
+                )
+            }
+            Result.success(latestEmail)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "admins/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminCreateUserOrAdmin(
+        context: Context,
+        displayName: String,
+        email: String,
+        phone: String?,
+        role: ProvisionableRole,
+        accountStatus: String,
+        designation: String?,
+        city: String?,
+        district: String?,
+        state: String?,
+        preferredLanguage: String = "EN",
+        onboardingMode: AdminAccountOnboardingMode,
+        temporaryPassword: String?
+    ): Result<String> {
+        val actorUid = requireUserId()
+        val actorEmail = currentUserEmail().trim().lowercase()
+        val cleanName = displayName.trim()
+        val cleanEmail = email.trim().lowercase()
+        val safeStatus = accountStatus.uppercase().takeIf { it in listOf("ACTIVE", "SUSPENDED") } ?: "ACTIVE"
+        val safeLang = preferredLanguage.uppercase().takeIf { it in listOf("EN", "GU", "HI") } ?: "EN"
+
+        return try {
+            require(cleanName.length in 1..100) { "Full name is required (1–100 chars)." }
+            require(cleanEmail.length in 3..150 && cleanEmail.contains("@")) { "Valid email address is required." }
+
+            if (onboardingMode == AdminAccountOnboardingMode.TEMP_PASSWORD) {
+                val pwd = temporaryPassword?.trim().orEmpty()
+                require(pwd.length >= 8) { "Temporary password must be at least 8 characters." }
+                val authCreateResult = provisionUserLoginViaSecondaryApp(
+                    context = context,
+                    email = cleanEmail,
+                    temporaryPassword = pwd,
+                    displayName = cleanName
+                )
+                val newUid = authCreateResult.getOrElse { return Result.failure(it) }
+                val userPayload = sanitizeMap(
+                    mapOf(
+                        "userId" to newUid,
+                        "displayName" to cleanName.take(100),
+                        "email" to cleanEmail.take(150),
+                        "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                        "role" to role.wireValue,
+                        "accountStatus" to safeStatus,
+                        "preferredLanguage" to safeLang,
+                        "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                        "consentAccepted" to true,
+                        "blockedUserIds" to emptyList<String>(),
+                        "favoriteAdvocateIds" to emptyList<String>(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                db.collection("users").document(newUid).set(userPayload).await()
+
+                if (role == ProvisionableRole.ADMIN) {
+                    val adminPayload = sanitizeMap(
+                        mapOf(
+                            "userId" to newUid,
+                            "email" to cleanEmail.take(150),
+                            "displayName" to cleanName.take(100),
+                            "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                            "designation" to designation?.trim()?.takeIf { it.isNotBlank() }?.take(100).orEmpty().ifBlank { "Super Administrator" },
+                            "alertEmail" to cleanEmail.take(150),
+                            "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "grantedBy" to actorEmail.take(150),
+                            "isPrimary" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    db.collection("admins").document(newUid).set(adminPayload).await()
+                }
+
+                queueTransactionalEmail(
+                    eventType = EmailEventType.SECURITY_ALERT,
+                    recipientUid = newUid,
+                    recipientName = cleanName,
+                    recipientRole = role.wireValue,
+                    explicitEmailOverride = cleanEmail,
+                    headline = "New ${role.label} Account Provisioned",
+                    introLine = "A Super Admin created your Hire Advocate login ($cleanEmail) with role ${role.label}. Sign in with your email and temporary password, then update your password in Profile.",
+                    details = listOf(
+                        "Account Email" to cleanEmail,
+                        "Assigned Role" to role.label,
+                        "Status" to safeStatus,
+                        "Provisioned By" to actorEmail
+                    ),
+                    referenceId = newUid
+                )
+                recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = if (role == ProvisionableRole.ADMIN) "ADMIN_CREATED_NEW_ADMIN_AUTH" else "ADMIN_CREATED_USER_AUTH",
+                    category = "SECURITY",
+                    severity = if (role == ProvisionableRole.ADMIN) "HIGH" else "INFO",
+                    targetId = newUid,
+                    details = "Provisioned Firebase Auth + Firestore ${role.wireValue} account for $cleanEmail."
+                )
+                Result.success("Created ${role.label} login for $cleanEmail (UID: ${newUid.take(10)}...).")
+            } else {
+                // GOOGLE_PRE_REG: check if real UID already exists in users by matching email
+                val existingMatches = db.collection("users")
+                    .whereEqualTo("email", cleanEmail)
+                    .get()
+                    .await()
+                    .toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val existingRealUser = existingMatches.firstOrNull { !it.userId.startsWith("usr_") && it.userId.isNotBlank() }
+                if (existingRealUser != null) {
+                    adminUpdateUser(
+                        user = existingRealUser,
+                        displayName = cleanName,
+                        phone = phone,
+                        role = role.wireValue,
+                        accountStatus = safeStatus,
+                        city = city,
+                        district = district,
+                        state = state
+                    ).getOrElse { return Result.failure(it) }
+                    return Result.success("Updated existing account ($cleanEmail) with role ${role.label}.")
+                }
+
+                val preRegId = "pre_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+                db.collection("pre_registered_users").document(preRegId).set(
+                    sanitizeMap(
+                        mapOf(
+                            "email" to cleanEmail.take(150),
+                            "displayName" to cleanName.take(100),
+                            "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                            "role" to role.wireValue,
+                            "accountStatus" to safeStatus,
+                            "preferredLanguage" to safeLang,
+                            "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                            "onboardingMode" to AdminAccountOnboardingMode.GOOGLE_PRE_REG.wireValue,
+                            "status" to "PENDING",
+                            "createdByUid" to actorUid,
+                            "createdByEmail" to actorEmail.take(150),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                ).await()
+
+                if (role == ProvisionableRole.ADMIN) {
+                    val inviteId = "inv_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+                    db.collection("admin_invites").document(inviteId).set(
+                        sanitizeMap(
+                            mapOf(
+                                "email" to cleanEmail.take(150),
+                                "displayName" to cleanName.take(100),
+                                "phone" to phone?.trim()?.takeIf { it.isNotBlank() }?.take(25),
+                                "designation" to designation?.trim()?.takeIf { it.isNotBlank() }?.take(100).orEmpty().ifBlank { "Super Administrator" },
+                                "city" to city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "district" to district?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "state" to state?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                                "onboardingMode" to AdminAccountOnboardingMode.GOOGLE_PRE_REG.wireValue,
+                                "status" to "PENDING",
+                                "grantedByUid" to actorUid,
+                                "grantedByEmail" to actorEmail.take(150),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    ).await()
+                }
+
+                queueTransactionalEmail(
+                    eventType = EmailEventType.SECURITY_ALERT,
+                    recipientUid = preRegId,
+                    recipientName = cleanName,
+                    recipientRole = role.wireValue,
+                    explicitEmailOverride = cleanEmail,
+                    headline = "You Have Been Pre-Registered as ${role.label}",
+                    introLine = "A Super Admin pre-registered $cleanEmail on Hire Advocate as ${role.label}. Sign in with Google using $cleanEmail to activate your profile automatically.",
+                    details = listOf(
+                        "Invited Email" to cleanEmail,
+                        "Assigned Role" to role.label,
+                        "Invited By" to actorEmail
+                    ),
+                    referenceId = preRegId
+                )
+                recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = if (role == ProvisionableRole.ADMIN) "ADMIN_INVITED_NEW_ADMIN" else "ADMIN_PRE_REGISTERED_USER",
+                    category = "SECURITY",
+                    severity = if (role == ProvisionableRole.ADMIN) "HIGH" else "INFO",
+                    targetId = preRegId,
+                    details = "Pre-registered $cleanEmail as ${role.wireValue} for verified Google Sign-In auto-link."
+                )
+                Result.success("Pre-registered $cleanEmail as ${role.label}. Role activates automatically on first verified Google Sign-In.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "pre_registered_users")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminPromoteUserToAdmin(
+        user: UserProfile,
+        designation: String = "Super Administrator"
+    ): Result<String> {
+        val actorUid = requireUserId()
+        val actorEmail = currentUserEmail().trim().lowercase()
+        val targetId = user.id.ifBlank { user.userId }
+        val cleanEmail = user.email.trim().lowercase()
+        return try {
+            require(cleanEmail.contains("@")) { "Target user does not have a valid email address." }
+            if (!targetId.startsWith("usr_")) {
+                val payload = sanitizeMap(
+                    mapOf(
+                        "userId" to targetId,
+                        "email" to cleanEmail.take(150),
+                        "displayName" to user.displayName.ifBlank { "Super Admin" }.take(100),
+                        "phone" to user.phone?.take(25),
+                        "designation" to designation.trim().ifBlank { "Super Administrator" }.take(100),
+                        "alertEmail" to cleanEmail.take(150),
+                        "city" to user.city?.take(80),
+                        "district" to user.district?.take(80),
+                        "state" to user.state?.take(80),
+                        "grantedBy" to actorEmail.take(150),
+                        "isPrimary" to cleanEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                db.collection("admins").document(targetId).set(payload).await()
+                db.collection("users").document(targetId).update(
+                    mapOf("role" to "ADMIN", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+                sendNotification(
+                    recipientId = targetId,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.ACCOUNT,
+                    title = "Super Admin Access Granted",
+                    body = "Your account has been granted full Super Admin access by $actorEmail.",
+                    senderNameOverride = "Primary Security Desk"
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.SECURITY_ALERT,
+                    recipientUid = targetId,
+                    recipientName = user.displayName,
+                    recipientRole = "ADMIN",
+                    explicitEmailOverride = cleanEmail,
+                    headline = "Super Admin Access Granted",
+                    introLine = "Your Hire Advocate account has been promoted to Super Admin by $actorEmail.",
+                    details = listOf(
+                        "Account" to cleanEmail,
+                        "Designation" to designation.ifBlank { "Super Administrator" },
+                        "Granted By" to actorEmail
+                    ),
+                    referenceId = targetId
+                )
+                recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = "ADMIN_GRANTED_ROLE",
+                    category = "SECURITY",
+                    severity = "HIGH",
+                    targetId = targetId,
+                    details = "Promoted ${user.displayName} ($cleanEmail) to Super Admin."
+                )
+                Result.success("${user.displayName} is now a Super Admin.")
+            } else {
+                val inviteId = "inv_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+                db.collection("admin_invites").document(inviteId).set(
+                    sanitizeMap(
+                        mapOf(
+                            "email" to cleanEmail.take(150),
+                            "displayName" to user.displayName.ifBlank { "Super Admin" }.take(100),
+                            "phone" to user.phone?.take(25),
+                            "designation" to designation.trim().ifBlank { "Super Administrator" }.take(100),
+                            "city" to user.city?.take(80),
+                            "district" to user.district?.take(80),
+                            "state" to user.state?.take(80),
+                            "onboardingMode" to AdminAccountOnboardingMode.GOOGLE_PRE_REG.wireValue,
+                            "status" to "PENDING",
+                            "grantedByUid" to actorUid,
+                            "grantedByEmail" to actorEmail.take(150),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                ).await()
+                db.collection("users").document(targetId).update(
+                    mapOf("role" to "ADMIN", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+                recordAuditLog(
+                    actorRole = "ADMIN",
+                    action = "ADMIN_INVITE_FROM_USER",
+                    category = "SECURITY",
+                    severity = "HIGH",
+                    targetId = inviteId,
+                    details = "Created verified-email Super Admin invite for ${user.displayName} ($cleanEmail)."
+                )
+                Result.success("Created verified-email Super Admin invite for $cleanEmail. Access activates on first sign-in.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "admins/$targetId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminRevokeAdminAccess(
+        adminDoc: AdminRoleDoc,
+        fallbackRole: String = "CLIENT"
+    ): Result<Unit> {
+        val actorUid = requireUserId()
+        val actorEmail = currentUserEmail().trim().lowercase()
+        val targetId = adminDoc.id.ifBlank { adminDoc.userId }
+        val targetEmail = adminDoc.email.trim().lowercase()
+        return try {
+            if (adminDoc.isPrimary || targetEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)) {
+                return Result.failure(IllegalArgumentException("Primary Super Admin account is permanently protected and cannot be revoked."))
+            }
+            if (targetId == actorUid) {
+                return Result.failure(IllegalArgumentException("You cannot revoke your own active Super Admin session."))
+            }
+            val safeFallback = fallbackRole.uppercase().takeIf { it in listOf("CLIENT", "ADVOCATE", "AGENT") } ?: "CLIENT"
+            db.collection("admins").document(targetId).delete().await()
+            runCatching {
+                val userRef = db.collection("users").document(targetId)
+                if (userRef.get().await().exists()) {
+                    userRef.update(
+                        mapOf(
+                            "role" to safeFallback,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            sendNotification(
+                recipientId = targetId,
+                recipientRole = safeFallback,
+                category = NotificationCategory.ACCOUNT,
+                title = "Super Admin Access Revoked",
+                body = "Your Super Admin privileges were revoked by $actorEmail. Account role is now $safeFallback.",
+                senderNameOverride = "Primary Security Desk"
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.SECURITY_ALERT,
+                recipientUid = targetId,
+                recipientName = adminDoc.displayName,
+                recipientRole = safeFallback,
+                explicitEmailOverride = targetEmail,
+                headline = "Super Admin Privileges Revoked",
+                introLine = "Your Super Admin access on Hire Advocate was revoked by $actorEmail.",
+                details = listOf(
+                    "Account" to targetEmail,
+                    "Updated Role" to safeFallback,
+                    "Revoked By" to actorEmail
+                ),
+                referenceId = targetId
+            )
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_REVOKED_ROLE",
+                category = "SECURITY",
+                severity = "HIGH",
+                targetId = targetId,
+                details = "Revoked Super Admin rights from ${adminDoc.displayName} ($targetEmail); role set to $safeFallback."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "admins/$targetId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminRevokeInvite(inviteId: String, email: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("admin_invites").document(inviteId).update(
+                mapOf(
+                    "status" to "REVOKED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_INVITE_REVOKED",
+                category = "SECURITY",
+                severity = "WARNING",
+                targetId = inviteId,
+                details = "Revoked pending Super Admin invite for $email."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "admin_invites/$inviteId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminCancelPreRegistration(preRegId: String, email: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("pre_registered_users").document(preRegId).update(
+                mapOf(
+                    "status" to "CANCELLED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_PRE_REG_CANCELLED",
+                category = "USER",
+                targetId = preRegId,
+                details = "Cancelled pending pre-registration for $email."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "pre_registered_users/$preRegId")
+            Result.failure(e)
+        }
+    }
 }
+

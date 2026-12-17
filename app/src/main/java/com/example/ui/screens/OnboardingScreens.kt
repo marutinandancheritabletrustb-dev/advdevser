@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -30,10 +31,14 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,8 +47,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,10 +71,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.auth.sendPasswordResetEmailTo
+import com.example.auth.signInWithEmailPassword
 import com.example.core.LocalAppStrings
 import com.example.data.UserRole
 import com.example.ui.components.AppDesignTokens
@@ -74,8 +87,10 @@ import com.example.ui.components.BciComplianceBanner
 import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.PremiumHeroCard
 import com.example.ui.components.PremiumSectionHeader
+import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.theme.appColors
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 
 @Composable
 fun SplashLoadingScreen() {
@@ -294,8 +309,15 @@ fun AuthScreen(
 ) {
     val strings = LocalAppStrings.current
     val semantic = MaterialTheme.appColors
+    val scope = rememberCoroutineScope()
     var consentChecked by remember { mutableStateOf(true) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var authInfo by remember { mutableStateOf<String?>(null) }
+    var showEmailLogin by remember { mutableStateOf(false) }
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var emailLoginBusy by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -537,13 +559,170 @@ fun AuthScreen(
 
             GoogleSignInButton(
                 label = strings.signInWithGoogle,
-                enabled = consentChecked,
+                enabled = consentChecked && !emailLoginBusy,
                 onAuthSuccess = { user ->
                     authError = null
+                    authInfo = null
                     onAuthSuccess(user)
                 },
-                onAuthError = { msg -> authError = msg }
+                onAuthError = { msg ->
+                    authInfo = null
+                    authError = msg
+                }
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = { showEmailLogin = !showEmailLogin },
+                shape = AppDesignTokens.InputShape,
+                border = BorderStroke(1.dp, semantic.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("auth_toggle_email_login_btn")
+            ) {
+                Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (showEmailLogin) "Hide Email & Password Sign-In" else "Sign in with Email & Password",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            AnimatedVisibility(visible = showEmailLogin, enter = fadeIn()) {
+                PremiumSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Email & Password Sign-In",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = loginEmail,
+                            onValueChange = { loginEmail = it.take(150) },
+                            label = { Text("Registered Email Address") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_email_input")
+                        )
+                        OutlinedTextField(
+                            value = loginPassword,
+                            onValueChange = { loginPassword = it.take(64) },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showPassword) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            shape = AppDesignTokens.InputShape,
+                            colors = AppDesignTokens.outlinedTextFieldColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_password_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                enabled = !emailLoginBusy,
+                                onClick = {
+                                    val target = loginEmail.trim()
+                                    if (!target.contains("@") || target.length < 5) {
+                                        authInfo = null
+                                        authError = "Enter your email address above first to receive a password reset link."
+                                    } else {
+                                        scope.launch {
+                                            emailLoginBusy = true
+                                            authError = null
+                                            authInfo = null
+                                            sendPasswordResetEmailTo(target)
+                                                .onSuccess {
+                                                    authInfo = "Password reset link sent to $target."
+                                                }
+                                                .onFailure { err ->
+                                                    authError = err.localizedMessage ?: "Failed to send password reset link."
+                                                }
+                                            emailLoginBusy = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("auth_forgot_password_btn")
+                            ) {
+                                Text("Forgot Password?", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Button(
+                            enabled = consentChecked && !emailLoginBusy && loginEmail.trim().contains("@") && loginPassword.isNotBlank(),
+                            shape = AppDesignTokens.InputShape,
+                            onClick = {
+                                scope.launch {
+                                    emailLoginBusy = true
+                                    authError = null
+                                    authInfo = null
+                                    signInWithEmailPassword(loginEmail.trim(), loginPassword)
+                                        .onSuccess { user ->
+                                            emailLoginBusy = false
+                                            onAuthSuccess(user)
+                                        }
+                                        .onFailure { err ->
+                                            emailLoginBusy = false
+                                            authError = err.localizedMessage ?: "Email sign-in failed."
+                                        }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("auth_email_signin_submit_btn")
+                        ) {
+                            if (emailLoginBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Sign In with Email & Password", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = authInfo != null, enter = fadeIn()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    color = semantic.successBg,
+                    shape = AppDesignTokens.InputShape,
+                    border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = authInfo.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.success,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             AnimatedVisibility(visible = authError != null, enter = fadeIn()) {
                 Surface(
@@ -585,7 +764,7 @@ fun AuthScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Super Admins: Sign in with your authorized Google account to unlock User Management, Advocate Verification, Payment Dispute Resolution & Security Audit Logs.",
+                        text = "Super Admins & Pre-Registered Members: Sign in using your authorized Google account or Email & Password credentials to unlock your workspace.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

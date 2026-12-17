@@ -2997,6 +2997,228 @@ test("13. Case Market enforces verified-advocate bidding gate, sealed-bid isolat
   );
 });
 
+// ==================== 13. ADMIN PROFILE, VERIFIED EMAIL SYNC, ADMIN INVITES & PRE-REGISTERED USERS ====================
+
+test("Admin profile editing, verified email sync, invite claiming, pre-registered onboarding, and primary admin protections", async () => {
+  const CO_ADMIN_UID = "co_admin_01";
+  const CO_ADMIN_EMAIL = "co.admin@example.com";
+  const PRE_USER_UID = "pre_user_01";
+  const PRE_USER_EMAIL = "pre.adv@example.com";
+
+  const primaryAdminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const coAdminUnverifiedDb = testEnv
+    .authenticatedContext(CO_ADMIN_UID, { email: CO_ADMIN_EMAIL, email_verified: false })
+    .firestore();
+  const coAdminVerifiedDb = testEnv
+    .authenticatedContext(CO_ADMIN_UID, { email: CO_ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const preUserVerifiedDb = testEnv
+    .authenticatedContext(PRE_USER_UID, { email: PRE_USER_EMAIL, email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(OTHER_UID, { email: "outsider@example.com", email_verified: true })
+    .firestore();
+
+  const now = pastDate(8000);
+
+  // 1) Primary Admin seeds own /admins doc & /users doc and updates profile fields
+  await assertSucceeds(
+    primaryAdminDb.collection("admins").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      displayName: "Primary Legal Admin",
+      designation: "Primary Super Administrator",
+      isPrimary: true,
+      city: "Surat",
+      district: "Surat",
+      state: "Gujarat",
+      grantedBy: ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    primaryAdminDb.collection("users").doc(ADMIN_UID).set(
+      makeUserPayload(ADMIN_UID, "ADMIN", { email: ADMIN_EMAIL, displayName: "Primary Legal Admin" })
+    )
+  );
+  await assertSucceeds(
+    primaryAdminDb.collection("admins").doc(ADMIN_UID).update({
+      displayName: "Dr. Primary Super Admin",
+      phone: "+919825000001",
+      bio: "Governing Bar compliance and Escrow arbitration.",
+      alertEmail: "alerts@example.com",
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // 2) Non-admin CANNOT forge /admins doc directly or escalate role
+  await assertFails(
+    outsiderDb.collection("admins").doc(OTHER_UID).set({
+      userId: OTHER_UID,
+      email: "outsider@example.com",
+      displayName: "Spoof Admin",
+      designation: "Admin",
+      isPrimary: false,
+      grantedBy: "self",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3) Admin creates an invite for CO_ADMIN_EMAIL + a pre-registration for PRE_USER_EMAIL
+  await assertFails(
+    outsiderDb.collection("admin_invites").doc("inv_bad").set({
+      email: CO_ADMIN_EMAIL,
+      displayName: "Fake",
+      designation: "Admin",
+      onboardingMode: "GOOGLE_PRE_REG",
+      status: "PENDING",
+      grantedByUid: OTHER_UID,
+      grantedByEmail: "outsider@example.com",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    primaryAdminDb.collection("admin_invites").doc("inv_co_01").set({
+      email: CO_ADMIN_EMAIL,
+      displayName: "Riya Mehta",
+      designation: "Compliance Co-Admin",
+      onboardingMode: "GOOGLE_PRE_REG",
+      status: "PENDING",
+      grantedByUid: ADMIN_UID,
+      grantedByEmail: ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    primaryAdminDb.collection("pre_registered_users").doc("pre_01").set({
+      email: PRE_USER_EMAIL,
+      displayName: "Adv. Harsh Joshi",
+      phone: "+919879111222",
+      role: "ADVOCATE",
+      accountStatus: "ACTIVE",
+      preferredLanguage: "GU",
+      city: "Ahmedabad",
+      district: "Ahmedabad",
+      state: "Gujarat",
+      onboardingMode: "GOOGLE_PRE_REG",
+      status: "PENDING",
+      createdByUid: ADMIN_UID,
+      createdByEmail: ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 4) Outsider & unverified co-admin CANNOT read or claim invite/pre-registration
+  await assertFails(outsiderDb.collection("admin_invites").doc("inv_co_01").get());
+  await assertFails(outsiderDb.collection("pre_registered_users").doc("pre_01").get());
+  await assertFails(
+    coAdminUnverifiedDb.collection("admin_invites").where("email", "==", CO_ADMIN_EMAIL).where("status", "==", "PENDING").get()
+  );
+  await assertFails(
+    coAdminUnverifiedDb.collection("admins").doc(CO_ADMIN_UID).set({
+      userId: CO_ADMIN_UID,
+      email: CO_ADMIN_EMAIL,
+      displayName: "Riya Mehta",
+      designation: "Compliance Co-Admin",
+      isPrimary: false,
+      inviteId: "inv_co_01",
+      grantedBy: ADMIN_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 5) Verified invited Co-Admin CAN read invite, claim /admins/{uid} with inviteId, and mark invite CLAIMED
+  await assertSucceeds(
+    coAdminVerifiedDb.collection("admin_invites").where("email", "==", CO_ADMIN_EMAIL).where("status", "==", "PENDING").get()
+  );
+  await assertSucceeds(
+    coAdminVerifiedDb.collection("admins").doc(CO_ADMIN_UID).set({
+      userId: CO_ADMIN_UID,
+      email: CO_ADMIN_EMAIL,
+      displayName: "Riya Mehta",
+      designation: "Compliance Co-Admin",
+      isPrimary: false,
+      inviteId: "inv_co_01",
+      grantedBy: ADMIN_EMAIL,
+      createdAt: pastDate(6000),
+      updatedAt: pastDate(6000),
+    })
+  );
+  await assertSucceeds(
+    coAdminVerifiedDb.collection("admin_invites").doc("inv_co_01").update({
+      status: "CLAIMED",
+      claimedUid: CO_ADMIN_UID,
+      claimedAt: pastDate(5500),
+      updatedAt: pastDate(5500),
+    })
+  );
+  // Co-Admin now passes isAdmin() checks (can read audit_logs / users)
+  await assertSucceeds(coAdminVerifiedDb.collection("users").get());
+
+  // 6) Verified Pre-Registered user CAN read/claim pre_registered_users doc & create profile, but CANNOT self-assign ADMIN
+  await assertSucceeds(
+    preUserVerifiedDb.collection("pre_registered_users").where("email", "==", PRE_USER_EMAIL).where("status", "==", "PENDING").get()
+  );
+  await assertSucceeds(
+    preUserVerifiedDb.collection("users").doc(PRE_USER_UID).set(
+      makeUserPayload(PRE_USER_UID, "ADVOCATE", { email: PRE_USER_EMAIL, displayName: "Adv. Harsh Joshi" })
+    )
+  );
+  await assertSucceeds(
+    preUserVerifiedDb.collection("pre_registered_users").doc("pre_01").update({
+      status: "CLAIMED",
+      claimedUid: PRE_USER_UID,
+      claimedAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+  // Verified Email Sync test: pre-user with newly verified token email can sync their /users email
+  const preUserUpdatedTokenDb = testEnv
+    .authenticatedContext(PRE_USER_UID, { email: "harsh.updated@example.com", email_verified: true })
+    .firestore();
+  await assertSucceeds(
+    preUserUpdatedTokenDb.collection("users").doc(PRE_USER_UID).update({
+      email: "harsh.updated@example.com",
+      updatedAt: pastDate(4500),
+    })
+  );
+  // Cannot sync to an arbitrary email not matching verified Auth token
+  await assertFails(
+    preUserUpdatedTokenDb.collection("users").doc(PRE_USER_UID).update({
+      email: "someone.else@example.com",
+      updatedAt: pastDate(4400),
+    })
+  );
+
+  // 7) Primary Admin protection & Co-Admin revocation
+  // Co-Admin CANNOT delete self or Primary Admin
+  await assertFails(coAdminVerifiedDb.collection("admins").doc(CO_ADMIN_UID).delete());
+  await assertFails(coAdminVerifiedDb.collection("admins").doc(ADMIN_UID).delete());
+  await assertFails(primaryAdminDb.collection("admins").doc(ADMIN_UID).delete());
+  await assertFails(
+    coAdminVerifiedDb.collection("users").doc(ADMIN_UID).update({
+      accountStatus: "SUSPENDED",
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(
+    coAdminVerifiedDb.collection("users").doc(ADMIN_UID).update({
+      role: "CLIENT",
+      updatedAt: pastDate(4000),
+    })
+  );
+  // Primary Admin CAN revoke Co-Admin
+  await assertSucceeds(primaryAdminDb.collection("admins").doc(CO_ADMIN_UID).delete());
+});
+
 
 
 

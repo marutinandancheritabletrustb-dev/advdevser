@@ -28,13 +28,27 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isPrimaryAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email.lower() == 'marutinandancheritabletrustb@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmailMatch(targetEmail) {
+      return isSignedIn() &&
+             targetEmail is string &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email.lower() == targetEmail.lower();
+    }
+
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        ('email' in request.auth.token &&
-         'email_verified' in request.auth.token &&
-         request.auth.token.email == 'marutinandancheritabletrustb@gmail.com' &&
-         request.auth.token.email_verified == true)
+        isPrimaryAdmin()
       );
     }
 
@@ -94,7 +108,7 @@ service cloud.firestore {
              isStringBounded(data.displayName, 1, 100) &&
              isStringBounded(data.email, 3, 150) &&
              isOptionalString(data, 'phone', 25) &&
-             data.role in ['CLIENT', 'ADVOCATE', 'AGENT'] &&
+             data.role in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
              data.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
              data.preferredLanguage in ['EN', 'GU', 'HI'] &&
              isOptionalString(data, 'city', 80) &&
@@ -430,7 +444,57 @@ service cloud.firestore {
       return isStringBounded(data.userId, 1, 128) &&
              isStringBounded(data.email, 3, 150) &&
              isStringBounded(data.grantedBy, 1, 150) &&
+             isOptionalString(data, 'displayName', 100) &&
+             isOptionalString(data, 'phone', 25) &&
+             isOptionalString(data, 'designation', 100) &&
+             isOptionalString(data, 'bio', 500) &&
+             isOptionalString(data, 'alertEmail', 150) &&
+             isOptionalString(data, 'city', 80) &&
+             isOptionalString(data, 'district', 80) &&
+             isOptionalString(data, 'state', 80) &&
+             isOptionalString(data, 'photoUrl', 140000) &&
+             isOptionalString(data, 'inviteId', 128) &&
+             (data.get('isPrimary', null) == null || data.isPrimary is bool) &&
+             isOptTs(data, 'updatedAt') &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAdminInvite(d) {
+      return isStr(d.email, 3, 150) &&
+             isStr(d.displayName, 1, 100) &&
+             isOptStr(d, 'phone', 25) &&
+             isOptStr(d, 'designation', 100) &&
+             isOptStr(d, 'city', 80) &&
+             isOptStr(d, 'district', 80) &&
+             isOptStr(d, 'state', 80) &&
+             d.onboardingMode in ['GOOGLE_PRE_REG', 'TEMP_PASSWORD'] &&
+             d.status in ['PENDING', 'CLAIMED', 'REVOKED'] &&
+             isStr(d.grantedByUid, 1, 128) &&
+             isStr(d.grantedByEmail, 3, 150) &&
+             isOptStr(d, 'claimedUid', 128) &&
+             isOptTs(d, 'claimedAt') &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidPreRegisteredUser(d) {
+      return isStr(d.email, 3, 150) &&
+             isStr(d.displayName, 1, 100) &&
+             isOptStr(d, 'phone', 25) &&
+             d.role in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN'] &&
+             d.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
+             d.preferredLanguage in ['EN', 'GU', 'HI'] &&
+             isOptStr(d, 'city', 80) &&
+             isOptStr(d, 'district', 80) &&
+             isOptStr(d, 'state', 80) &&
+             d.onboardingMode in ['GOOGLE_PRE_REG', 'TEMP_PASSWORD'] &&
+             d.status in ['PENDING', 'CLAIMED', 'CANCELLED'] &&
+             isStr(d.createdByUid, 1, 128) &&
+             isStr(d.createdByEmail, 3, 150) &&
+             isOptStr(d, 'claimedUid', 128) &&
+             isOptTs(d, 'claimedAt') &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
     }
 
     function isValidAppNotification(d) {
@@ -465,7 +529,9 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'createdAt', 'updatedAt']) &&
                        incoming().userId == userId &&
                        (
-                         (isOwner(userId) && incoming().accountStatus == 'ACTIVE') ||
+                         (isOwner(userId) &&
+                          incoming().accountStatus == 'ACTIVE' &&
+                          (incoming().role in ['CLIENT', 'ADVOCATE', 'AGENT'] || (incoming().role == 'ADMIN' && isAdmin()))) ||
                          isAdmin()
                        );
 
@@ -477,12 +543,18 @@ service cloud.firestore {
                        (
                          (isOwner(userId) &&
                           incoming().accountStatus == existing().accountStatus &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'updatedAt'])) ||
+                          (incoming().role in ['CLIENT', 'ADVOCATE', 'AGENT'] || (incoming().role == 'ADMIN' && isAdmin())) &&
+                          (incoming().email == existing().email || hasVerifiedEmailMatch(incoming().email)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'role', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'consentAccepted', 'blockedUserIds', 'favoriteAdvocateIds', 'updatedAt'])) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'updatedAt']))
+                          (existing().email.lower() != 'marutinandancheritabletrustb@gmail.com' || (incoming().accountStatus == 'ACTIVE' && incoming().role == 'ADMIN')) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'agencyName', 'agentLicenseNote', 'photoUrl', 'updatedAt']))
                        );
 
-      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       existing().email.lower() != 'marutinandancheritabletrustb@gmail.com' &&
+                       (isOwner(userId) || isAdmin());
     }
 
     // 2. Advocate Professional Profiles (Public directory + private verification subcollection)
@@ -1030,26 +1102,126 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 8. Super Admin Registry
+    // 8. Super Admin Registry & Executive Admin Profiles
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isAdmin() &&
+      allow create: if isSignedIn() &&
                        isValidId(adminId) &&
                        isValidAdminRoleDoc(incoming()) &&
                        incoming().userId == adminId &&
                        incoming().keys().hasAll(['userId', 'email', 'grantedBy', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'grantedBy', 'createdAt']);
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'phone', 'designation', 'bio', 'alertEmail', 'city', 'district', 'state', 'photoUrl', 'grantedBy', 'inviteId', 'isPrimary', 'createdAt', 'updatedAt']) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(adminId) &&
+                           hasVerifiedEmailMatch(incoming().email) &&
+                           incoming().get('isPrimary', false) == false &&
+                           'inviteId' in incoming() &&
+                           isValidId(incoming().inviteId) &&
+                           exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)) &&
+                           get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.status == 'PENDING' &&
+                           hasVerifiedEmailMatch(get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.email)
+                         )
+                       );
 
-      allow update: if isAdmin() &&
+      allow update: if isSignedIn() &&
                        isValidId(adminId) &&
                        isValidAdminRoleDoc(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'grantedBy']);
+                       incoming().get('isPrimary', false) == existing().get('isPrimary', false) &&
+                       (
+                         (isOwner(adminId) &&
+                          (incoming().email == existing().email || hasVerifiedEmailMatch(incoming().email)) &&
+                          incoming().grantedBy == existing().grantedBy &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'phone', 'designation', 'bio', 'alertEmail', 'city', 'district', 'state', 'photoUrl', 'updatedAt'])) ||
+                         (isAdmin() &&
+                          (existing().get('isPrimary', false) != true || isOwner(adminId) || isPrimaryAdmin()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'phone', 'designation', 'bio', 'alertEmail', 'city', 'district', 'state', 'photoUrl', 'grantedBy', 'updatedAt']))
+                       );
 
-      allow delete: if isAdmin() && isValidId(adminId);
+      allow delete: if isAdmin() &&
+                       isValidId(adminId) &&
+                       existing().email.lower() != 'marutinandancheritabletrustb@gmail.com' &&
+                       existing().get('isPrimary', false) != true &&
+                       adminId != request.auth.uid;
+    }
+
+    // 8B. Pre-Registered Admin Invites (Strict Verified Email Claiming)
+    match /admin_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isAdmin() ||
+        (resource != null && hasVerifiedEmailMatch(existing().email))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        hasVerifiedEmailMatch(existing().email)
+      );
+
+      allow create: if isAdmin() &&
+                       isValidId(inviteId) &&
+                       isValidAdminInvite(incoming()) &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['email', 'displayName', 'onboardingMode', 'status', 'grantedByUid', 'grantedByEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'phone', 'designation', 'city', 'district', 'state', 'onboardingMode', 'status', 'grantedByUid', 'grantedByEmail', 'claimedUid', 'createdAt', 'updatedAt', 'claimedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidAdminInvite(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().status == 'PENDING' &&
+                           incoming().status == 'CLAIMED' &&
+                           hasVerifiedEmailMatch(existing().email) &&
+                           incoming().get('claimedUid', '') == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedUid', 'claimedAt', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(inviteId);
+    }
+
+    // 8C. Pre-Registered User Profiles (Strict Verified Email Claiming on First Login)
+    match /pre_registered_users/{preRegId} {
+      allow get: if isSignedIn() && isValidId(preRegId) && (
+        isAdmin() ||
+        (resource != null && hasVerifiedEmailMatch(existing().email))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        hasVerifiedEmailMatch(existing().email)
+      );
+
+      allow create: if isAdmin() &&
+                       isValidId(preRegId) &&
+                       isValidPreRegisteredUser(incoming()) &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['email', 'displayName', 'role', 'accountStatus', 'preferredLanguage', 'onboardingMode', 'status', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'phone', 'role', 'accountStatus', 'preferredLanguage', 'city', 'district', 'state', 'onboardingMode', 'status', 'createdByUid', 'createdByEmail', 'claimedUid', 'createdAt', 'updatedAt', 'claimedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(preRegId) &&
+                       isValidPreRegisteredUser(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().status == 'PENDING' &&
+                           incoming().status == 'CLAIMED' &&
+                           hasVerifiedEmailMatch(existing().email) &&
+                           incoming().get('claimedUid', '') == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedUid', 'claimedAt', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(preRegId);
     }
 
     // 9. Real-Time Role-Scoped Notifications (Client, Advocate, Agent & Super Admin)
