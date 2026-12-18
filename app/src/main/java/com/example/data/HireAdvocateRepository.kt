@@ -4081,6 +4081,38 @@ class HireAdvocateRepository(
         }
     }
 
+    suspend fun updateEnquiryCourtTracking(
+        enquiryId: String,
+        courtName: String?,
+        cnrNumber: String?,
+        stateCourtCode: String?,
+        sciCategoryCode: String?,
+        isPil: Boolean
+    ): Result<Unit> {
+        val path = "enquiries/$enquiryId"
+        return try {
+            requireUserId()
+            val updates = HashMap<String, Any>()
+            val cleanCourt = courtName?.trim()?.takeIf { it.isNotBlank() }?.take(150)
+            val cleanCnr = cnrNumber?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.take(20)
+            val cleanCode = stateCourtCode?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+            val cleanSci = sciCategoryCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.take(16)
+            if (cleanCourt != null) updates["courtName"] = cleanCourt else updates["courtName"] = FieldValue.delete()
+            if (cleanCnr != null) updates["cnrNumber"] = cleanCnr else updates["cnrNumber"] = FieldValue.delete()
+            if (cleanCode != null) updates["stateCourtCode"] = cleanCode else updates["stateCourtCode"] = FieldValue.delete()
+            if (cleanSci != null) updates["sciCategoryCode"] = cleanSci else updates["sciCategoryCode"] = FieldValue.delete()
+            updates["isPil"] = isPil
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // ==================== SUPER ADMIN FULL CRUD DATA MANAGEMENT ====================
 
     suspend fun adminInsertUser(

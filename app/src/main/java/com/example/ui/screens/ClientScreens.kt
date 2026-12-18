@@ -165,6 +165,7 @@ fun ClientHomeScreen(
     reviewsByAdvocate: Map<String, List<AdvocateReview>> = emptyMap(),
     onOpenLocationPicker: () -> Unit,
     onSelectCategory: (String) -> Unit,
+    onSelectCaseTypes: (Set<String>) -> Unit = { set -> set.firstOrNull()?.let(onSelectCategory) },
     onOpenDiscover: () -> Unit,
     onOpenFavorites: () -> Unit = {},
     onToggleFavorite: (AdvocateProfile) -> Unit = {},
@@ -325,33 +326,12 @@ fun ClientHomeScreen(
             BciComplianceBanner(notice = complianceConfig.complianceNotice)
         }
 
-        // Legal Service Categories
+        // Explore Legal Services — SC 2025 & eCourts Multi-Select Searchable Dropdown
         item {
-            PremiumSectionHeader(
+            com.example.ui.components.ExploreLegalServicesCard(
                 title = strings.exploreLegalServices,
-                subtitle = "Tap any practice area to filter verified counsel"
+                onFindCounselForCaseTypes = onSelectCaseTypes
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IndiaLegalDirectoryData.practiceAreas.take(6).forEach { area ->
-                    AssistChip(
-                        onClick = { onSelectCategory(area) },
-                        shape = AppDesignTokens.PillShape,
-                        label = { Text(area) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Gavel,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    )
-                }
-            }
         }
 
         // Quick Workspace Actions (My Enquiries + Saved Favorites + Payments)
@@ -621,31 +601,23 @@ fun DiscoverAdvocatesScreen(
             }
         }
 
-        // Practice Area Horizontal Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = filters.practiceArea == null,
-                onClick = { onUpdateFilters { it.copy(practiceArea = null) } },
-                label = { Text("All Areas") }
-            )
-            IndiaLegalDirectoryData.practiceAreas.forEach { area ->
-                FilterChip(
-                    selected = filters.practiceArea == area,
-                    onClick = {
-                        onUpdateFilters {
-                            it.copy(practiceArea = if (it.practiceArea == area) null else area)
-                        }
-                    },
-                    label = { Text(area) }
-                )
-            }
-        }
+        // Searchable Multi-Select Case Type Dropdown (SC 2025, High Courts, eCourts & Tribunals)
+        com.example.ui.components.CaseTypeMultiSelectDropdown(
+            label = "Case Types (SC / HC / eCourts)",
+            selectedValues = filters.activeCaseTypeFilters,
+            onSelectionChanged = { selected ->
+                onUpdateFilters {
+                    it.copy(
+                        selectedCaseTypes = selected,
+                        practiceArea = selected.firstOrNull()
+                    )
+                }
+            },
+            placeholder = "All courts & case types • Tap to search & multi-select",
+            compactMode = true,
+            testTag = "discover_case_type_dropdown",
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
 
         if (showAdvancedFilters) {
             Card(
@@ -1472,16 +1444,12 @@ fun SubmitLegalEnquiryScreen(
                         .testTag("enquiry_subject_input")
                 )
 
-                Text("Type of Legal Issue", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IndiaLegalDirectoryData.practiceAreas.forEach { area ->
-                        FilterChip(
-                            selected = practiceArea == area,
-                            onClick = { practiceArea = area },
-                            label = { Text(area) }
-                        )
-                    }
-                }
+                com.example.ui.components.CaseTypeSingleSelectDropdown(
+                    label = "Official Case Type / Legal Issue *",
+                    selectedValue = practiceArea,
+                    onSelected = { practiceArea = it },
+                    testTag = "enquiry_case_type_dropdown"
+                )
 
                 OutlinedTextField(
                     value = description,

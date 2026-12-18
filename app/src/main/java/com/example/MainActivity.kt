@@ -1341,6 +1341,9 @@ private fun AuthenticatedHireAdvocateShell(
                                         onUpdateAgreementLogo = { logo, include ->
                                             vm.updateEnquiryAgreementLogo(liveEnquiry.id, logo, include)
                                         },
+                                        onUpdateCourtTracking = { courtName, cnr, code, sci, isPil ->
+                                            vm.updateEnquiryCourtTracking(liveEnquiry.id, courtName, cnr, code, sci, isPil)
+                                        },
                                         onUploadCaseDocument = { title, category, attachment, notes ->
                                             vm.uploadCaseDocument(liveEnquiry, title, category, attachment, notes)
                                         },
@@ -1886,7 +1889,23 @@ private fun AuthenticatedHireAdvocateShell(
                                 reviewsByAdvocate = publicReviewsByAdvocate,
                                 onOpenLocationPicker = { showLocationPicker = true },
                                 onSelectCategory = { area ->
-                                    vm.updateFilters { it.copy(practiceArea = area, favoritesOnly = false) }
+                                    vm.updateFilters {
+                                        it.copy(
+                                            practiceArea = area,
+                                            selectedCaseTypes = setOf(area),
+                                            favoritesOnly = false
+                                        )
+                                    }
+                                    activeTab = MainTab.DISCOVER
+                                },
+                                onSelectCaseTypes = { types ->
+                                    vm.updateFilters {
+                                        it.copy(
+                                            practiceArea = types.firstOrNull(),
+                                            selectedCaseTypes = types,
+                                            favoritesOnly = false
+                                        )
+                                    }
                                     activeTab = MainTab.DISCOVER
                                 },
                                 onOpenDiscover = {

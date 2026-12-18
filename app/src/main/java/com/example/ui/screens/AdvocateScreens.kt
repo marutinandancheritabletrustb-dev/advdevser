@@ -1039,20 +1039,21 @@ fun AdvocateProfileFormScreen(
                 )
             }
 
-            Text("Areas of Practice * (max 12)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                areaChoices.forEach { area ->
-                    val checked = area in selectedAreas
-                    FilterChip(
-                        selected = checked,
-                        onClick = {
-                            if (checked && selectedAreas.size > 1) selectedAreas.remove(area)
-                            else if (!checked && selectedAreas.size < 12) selectedAreas.add(area)
-                        },
-                        label = { Text(area) }
-                    )
-                }
-            }
+            Text("Case Types / Areas of Practice * (max 12)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            com.example.ui.components.CaseTypeMultiSelectDropdown(
+                label = "Case Types (SC / HC / eCourts)",
+                selectedValues = selectedAreas.toSet(),
+                onSelectionChanged = { picked ->
+                    if (picked.isNotEmpty()) {
+                        selectedAreas.clear()
+                        selectedAreas.addAll(picked.take(12))
+                    }
+                },
+                placeholder = "Search SLP, Writ, Bail, HMA, RCS, RERA, NCLT...",
+                maxSelection = 12,
+                minSelection = 1,
+                testTag = "advocate_case_type_dropdown"
+            )
 
             Text("Court Jurisdictions * (max 12)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

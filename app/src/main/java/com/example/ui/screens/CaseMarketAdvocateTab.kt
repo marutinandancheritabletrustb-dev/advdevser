@@ -106,7 +106,7 @@ fun AdvocateCaseMarketView(
         }
     }
     var search by remember { mutableStateOf("") }
-    var areaFilter by remember { mutableStateOf<String?>(null) }
+    var selectedAreaFilters by remember { mutableStateOf<Set<String>>(emptySet()) }
     var radiusFilterKm by remember { mutableStateOf<Int?>(null) }
     var activeBidTarget by remember { mutableStateOf<Pair<CaseRequirement, Double>?>(null) }
 
@@ -219,11 +219,15 @@ fun AdvocateCaseMarketView(
                         label = { Text(lbl) }
                     )
                 }
-                FilterChip(selected = areaFilter == null, onClick = { areaFilter = null }, label = { Text("All Areas") })
-                IndiaLegalDirectoryData.practiceAreas.forEach { area ->
-                    FilterChip(selected = areaFilter == area, onClick = { areaFilter = area }, label = { Text(area) })
-                }
             }
+            com.example.ui.components.CaseTypeMultiSelectDropdown(
+                label = "Filter Case Types (SC / HC / eCourts)",
+                selectedValues = selectedAreaFilters,
+                onSelectionChanged = { selectedAreaFilters = it },
+                placeholder = "All case types • Tap to search & multi-select",
+                compactMode = true,
+                testTag = "market_case_type_filter"
+            )
 
             when (openRequirementsState) {
                 is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
@@ -246,7 +250,10 @@ fun AdvocateCaseMarketView(
                                 req.city.lowercase().contains(q) ||
                                 req.state.lowercase().contains(q) ||
                                 req.practiceArea.lowercase().contains(q)
-                            val matchesArea = areaFilter == null || req.practiceArea.equals(areaFilter, ignoreCase = true)
+                            val matchesArea = com.example.core.IndianCaseTypeCatalog.matchesSingleArea(
+                                itemArea = req.practiceArea,
+                                selectedFilters = selectedAreaFilters
+                            )
                             val matchesRadius = radiusFilterKm == null || dKm <= radiusFilterKm!!
                             matchesQ && matchesArea && matchesRadius
                         }

@@ -502,20 +502,21 @@ fun AdvocateRegistrationScreen(
             )
         }
 
-        RegistrationSectionLabel("Areas of Practice *")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IndiaLegalDirectoryData.practiceAreas.forEach { area ->
-                val checked = area in selectedAreas
-                FilterChip(
-                    selected = checked,
-                    onClick = {
-                        if (checked && selectedAreas.size > 1) selectedAreas.remove(area)
-                        else if (!checked) selectedAreas.add(area)
-                    },
-                    label = { Text(area) }
-                )
-            }
-        }
+        RegistrationSectionLabel("Case Types / Areas of Practice * (max 12)")
+        com.example.ui.components.CaseTypeMultiSelectDropdown(
+            label = "Case Types (SC / HC / eCourts)",
+            selectedValues = selectedAreas.toSet(),
+            onSelectionChanged = { picked ->
+                if (picked.isNotEmpty()) {
+                    selectedAreas.clear()
+                    selectedAreas.addAll(picked.take(12))
+                }
+            },
+            placeholder = "Search SLP, Writ, Bail, HMA, RCS, RERA, NCLT...",
+            maxSelection = 12,
+            minSelection = 1,
+            testTag = "registration_case_type_dropdown"
+        )
 
         RegistrationSectionLabel("Court Jurisdictions *")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

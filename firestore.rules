@@ -190,6 +190,10 @@ service cloud.firestore {
              (d.get('blockedByUids', null) == null || isBoundedStringList(d.blockedByUids, 0, 3)) &&
              isOptStr(d, 'clientPhotoUrl', 140000) &&
              isOptStr(d, 'advocatePhotoUrl', 140000) &&
+             isOptStr(d, 'cnrNumber', 20) &&
+             isOptStr(d, 'stateCourtCode', 60) &&
+             isOptStr(d, 'sciCategoryCode', 16) &&
+             (d.get('isPil', null) == null || d.isPil is bool) &&
              (d.get('attachmentNames', null) == null || isBoundedStringList(d.attachmentNames, 0, 10)) &&
              isValidTimestamp(d.updatedAt);
     }
@@ -635,10 +639,10 @@ service cloud.firestore {
         (!(old.status in ['COMPLETED', 'CLOSED']) && (
           // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
           (request.auth.uid == old.advocateId &&
-           changed.hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'updatedAt'])) ||
+           changed.hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'updatedAt'])) ||
           // Client or Agent advances engagement & signs/counter-signs agreement (cannot modify advocateSignedAt)
           ((request.auth.uid == old.clientId || old.get('agentId', '') == request.auth.uid) &&
-           changed.hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'updatedAt']))
+           changed.hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'updatedAt']))
         )) ||
         (isAdmin() &&
          isStr(d.subject, 3, 180) &&
@@ -647,7 +651,7 @@ service cloud.firestore {
          isStr(d.district, 2, 80) &&
          isOptStr(d, 'courtName', 150) &&
          isOptStr(d, 'conflictParty', 200) &&
-         changed.hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
+         changed.hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
       );
     }
 
@@ -660,7 +664,7 @@ service cloud.firestore {
                        isValidId(enquiryId) &&
                        isValidLegalEnquiry(incoming()) &&
                        incoming().keys().hasAll(['clientId', 'clientName', 'advocateId', 'advocateName', 'subject', 'practiceArea', 'description', 'state', 'district', 'preferredChannel', 'status', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
                        (
                          isAdmin() ||
                          incoming().status == 'SUBMITTED' ||

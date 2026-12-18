@@ -157,16 +157,12 @@ fun PostOrEditRequirementDialog(
                     modifier = Modifier.fillMaxWidth().testTag("req_title_input")
                 )
 
-                Text("Practice Area", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IndiaLegalDirectoryData.practiceAreas.forEach { area ->
-                        FilterChip(
-                            selected = practiceArea == area,
-                            onClick = { practiceArea = area },
-                            label = { Text(area) }
-                        )
-                    }
-                }
+                com.example.ui.components.CaseTypeSingleSelectDropdown(
+                    label = "Official Case Type / Practice Area *",
+                    selectedValue = practiceArea,
+                    onSelected = { practiceArea = it },
+                    testTag = "req_case_type_dropdown"
+                )
 
                 OutlinedTextField(
                     value = courtType,

@@ -119,13 +119,21 @@ data class AdvocateWithDistance(
 data class SearchFilters(
     val query: String = "",
     val practiceArea: String? = null,
+    val selectedCaseTypes: Set<String> = emptySet(),
     val radiusKm: Int? = null, // null = All India, or 5, 10, 25, 50
     val stateFilter: String = "",
     val courtFilter: String = "",
     val languageFilter: String = "",
     val verifiedOnly: Boolean = false,
     val favoritesOnly: Boolean = false
-)
+) {
+    val activeCaseTypeFilters: Set<String>
+        get() = when {
+            selectedCaseTypes.isNotEmpty() -> selectedCaseTypes
+            !practiceArea.isNullOrBlank() -> setOf(practiceArea)
+            else -> emptySet()
+        }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HireAdvocateViewModel(
@@ -287,8 +295,10 @@ class HireAdvocateViewModel(
                                 adv.practiceAreas.any { it.lowercase().contains(q) } ||
                                 adv.courts.any { it.lowercase().contains(q) } ||
                                 adv.languages.any { it.lowercase().contains(q) }
-                            val matchesArea = filters.practiceArea.isNullOrBlank() ||
-                                adv.practiceAreas.any { it.equals(filters.practiceArea, ignoreCase = true) }
+                            val matchesArea = com.example.core.IndianCaseTypeCatalog.matchesAnySelection(
+                                advocateAreas = adv.practiceAreas,
+                                selectedFilters = filters.activeCaseTypeFilters
+                            )
                             val matchesRadius = filters.radiusKm == null || item.distanceKm <= filters.radiusKm
                             val matchesState = filters.stateFilter.isBlank() ||
                                 adv.state.contains(filters.stateFilter.trim(), ignoreCase = true)
@@ -1435,6 +1445,32 @@ class HireAdvocateViewModel(
                     showMessage(if (includeLogo) "Agreement letterhead updated with Advocate logo." else "Agreement logo hidden from letterhead.")
                 }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not update agreement letterhead logo") }
+        }
+    }
+
+    fun updateEnquiryCourtTracking(
+        enquiryId: String,
+        courtName: String?,
+        cnrNumber: String?,
+        stateCourtCode: String?,
+        sciCategoryCode: String?,
+        isPil: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updateEnquiryCourtTracking(
+                enquiryId = enquiryId,
+                courtName = courtName,
+                cnrNumber = cnrNumber,
+                stateCourtCode = stateCourtCode,
+                sciCategoryCode = sciCategoryCode,
+                isPil = isPil
+            )
+                .onSuccess {
+                    showMessage("eCourts CNR & court filing details saved.")
+                }
+                .onFailure {
+                    showMessage(it.localizedMessage ?: "Could not update court tracking details")
+                }
         }
     }
 

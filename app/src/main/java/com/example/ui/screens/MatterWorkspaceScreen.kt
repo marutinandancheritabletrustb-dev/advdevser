@@ -134,6 +134,13 @@ fun MatterWorkspaceScreen(
     advocateProfile: AdvocateProfile? = null,
     onSaveAdvocateChamberLogo: (String?) -> Unit = {},
     onUpdateAgreementLogo: (logoUrl: String?, includeLogo: Boolean) -> Unit = { _, _ -> },
+    onUpdateCourtTracking: (
+        courtName: String?,
+        cnrNumber: String?,
+        stateCourtCode: String?,
+        sciCategoryCode: String?,
+        isPil: Boolean
+    ) -> Unit = { _, _, _, _, _ -> },
     onUploadCaseDocument: (title: String, category: DocumentCategory, attachment: EncodedAttachment, notes: String?) -> Unit = { _, _, _, _ -> },
     onDeleteCaseDocument: (docId: String) -> Unit = {},
     onSubmitReview: (rating: Int, comment: String?) -> Unit = { _, _ -> },
@@ -396,6 +403,12 @@ fun MatterWorkspaceScreen(
                         text = { Text("Escrow (${matterPayments.size})") },
                         modifier = Modifier.testTag("workspace_tab_escrow")
                     )
+                    Tab(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        text = { Text("eCourts") },
+                        modifier = Modifier.testTag("workspace_tab_ecourts")
+                    )
                 }
             }
 
@@ -459,6 +472,13 @@ fun MatterWorkspaceScreen(
                     payments = matterPayments,
                     advocateProfile = advocateProfile,
                     onOpenFullHub = onOpenPaymentsHub,
+                    onShowMessage = onShowMessage
+                )
+
+                4 -> com.example.ui.components.EcourtsTrackingTabContent(
+                    enquiry = enquiry,
+                    canEdit = (isAdvocate || isClient || isAdmin) && !isMatterClosed,
+                    onSaveCourtTracking = onUpdateCourtTracking,
                     onShowMessage = onShowMessage
                 )
             }
