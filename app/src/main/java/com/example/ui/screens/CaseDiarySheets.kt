@@ -83,6 +83,59 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
+@Composable
+private fun ClickableDateField(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Tap to pick date",
+    onClear: (() -> Unit)? = null
+) {
+    val semantic = MaterialTheme.appColors
+    Surface(
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick),
+        shape = AppDesignTokens.InputShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, semantic.cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Text(
+                    text = value.ifBlank { placeholder },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = if (value.isNotBlank()) MonoFontFamily else null
+                    ),
+                    color = if (value.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onClear != null && value.isNotBlank()) {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear date", modifier = Modifier.size(18.dp))
+                }
+            }
+            IconButton(onClick = onClick) {
+                Icon(Icons.Filled.CalendarMonth, contentDescription = "Open date picker", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiaryIsoDatePickerDialog(
@@ -419,7 +472,7 @@ fun DiaryCaseEditorDialog(
                     // CNR with live validation
                     OutlinedTextField(
                         value = cnrInput,
-                        onValueChange = { cnrInput = it.uppercase().take(18) },
+                        onValueChange = { cnrInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(16) },
                         label = { Text("16-Digit eCourts CNR (optional)") },
                         placeholder = { Text("e.g. GJHC240012342025") },
                         singleLine = true,
@@ -591,24 +644,13 @@ fun DiaryCaseEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
+                        ClickableDateField(
+                            label = "Next Hearing Date",
                             value = nextDate,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Next Hearing Date") },
-                            placeholder = { Text("Tap calendar") },
-                            trailingIcon = {
-                                IconButton(onClick = { showDatePicker = true }) {
-                                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Pick next hearing date")
-                                }
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                            shape = AppDesignTokens.InputShape,
-                            colors = AppDesignTokens.outlinedTextFieldColors(),
-                            modifier = Modifier
-                                .weight(0.62f)
-                                .clickable { showDatePicker = true }
+                            placeholder = "Tap calendar",
+                            onClick = { showDatePicker = true },
+                            onClear = { nextDate = "" },
+                            modifier = Modifier.weight(0.64f)
                         )
                         OutlinedTextField(
                             value = nextTime,
@@ -974,20 +1016,11 @@ fun LogHearingDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
+                    ClickableDateField(
+                        label = "Hearing Date *",
                         value = hearingDate,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Hearing Date *") },
-                        trailingIcon = {
-                            IconButton(onClick = { pickerTarget = "HEARING" }) {
-                                Icon(Icons.Filled.CalendarMonth, contentDescription = "Pick hearing date")
-                            }
-                        },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth().clickable { pickerTarget = "HEARING" }
+                        onClick = { pickerTarget = "HEARING" },
+                        modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = businessOnDate,
@@ -1066,20 +1099,12 @@ fun LogHearingDialog(
                     }
 
                     if (!markDisposed) {
-                        OutlinedTextField(
+                        ClickableDateField(
+                            label = "Next Hearing Date",
                             value = nextDate,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Next Hearing Date") },
-                            trailingIcon = {
-                                IconButton(onClick = { pickerTarget = "NEXT" }) {
-                                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Pick next hearing date")
-                                }
-                            },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                            shape = AppDesignTokens.InputShape,
-                            colors = AppDesignTokens.outlinedTextFieldColors(),
-                            modifier = Modifier.fillMaxWidth().clickable { pickerTarget = "NEXT" }
+                            onClick = { pickerTarget = "NEXT" },
+                            onClear = { nextDate = "" },
+                            modifier = Modifier.fillMaxWidth()
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("Tomorrow" to 1L, "+7d" to 7L, "+14d" to 14L, "+30d" to 30L).forEach { (lbl, days) ->
@@ -1205,20 +1230,11 @@ fun AddOrderLinkDialog(
                     colors = AppDesignTokens.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                ClickableDateField(
+                    label = "Order Date",
                     value = orderDate,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Order Date") },
-                    trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
-                            Icon(Icons.Filled.CalendarMonth, contentDescription = "Pick order date")
-                        }
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                    shape = AppDesignTokens.InputShape,
-                    colors = AppDesignTokens.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true }
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = url,

@@ -1809,43 +1809,18 @@ service cloud.firestore {
 
     // ==================== PRIVATE ADVOCATE eCOURTS CASE DIARY ====================
     function isValidCaseDiary(d) {
-      return isStr(d.advocateId, 1, 128) &&
-             isOptStr(d, 'linkedEnquiryId', 128) &&
+      return d.advocateId is string && d.advocateId.size() > 0 && d.advocateId.size() <= 128 &&
              d.sourceType in ['APP_MATTER', 'EXTERNAL'] &&
-             isStr(d.caseTitle, 2, 200) &&
-             isStr(d.get('petitioner', ''), 0, 140) &&
-             isStr(d.get('respondent', ''), 0, 140) &&
-             isOptStr(d, 'clientContactName', 120) &&
-             isOptStr(d, 'clientContactPhone', 32) &&
-             isOptStr(d, 'cnrNumber', 20) &&
-             isStr(d.get('practiceArea', ''), 0, 80) &&
-             isOptStr(d, 'filingNumber', 40) &&
-             isOptStr(d, 'filingYear', 8) &&
-             isOptStr(d, 'registrationNumber', 40) &&
-             isOptStr(d, 'registrationYear', 8) &&
-             isStr(d.get('state', ''), 0, 80) &&
-             isStr(d.get('district', ''), 0, 80) &&
-             isStr(d.get('courtComplex', ''), 0, 160) &&
-             isOptStr(d, 'courtHall', 60) &&
-             isOptStr(d, 'judgeName', 120) &&
-             isOptStr(d, 'itemNumber', 20) &&
-             isOptStr(d, 'subordinateCourt', 160) &&
-             isOptStr(d, 'iaStatus', 160) &&
-             isOptStr(d, 'sciCategoryCode', 16) &&
-             d.get('pilMatter', false) is bool &&
-             isOptStr(d, 'policeStation', 120) &&
-             isOptStr(d, 'firNumber', 40) &&
-             isOptStr(d, 'firYear', 8) &&
-             isOptStr(d, 'actsAndSections', 400) &&
              d.caseStatus in ['PENDING', 'DISPOSED'] &&
-             isStr(d.get('caseStage', ''), 0, 80) &&
-             isOptStr(d, 'firstHearingDate', 12) &&
+             d.caseTitle is string && d.caseTitle.size() >= 2 && d.caseTitle.size() <= 200 &&
+             d.get('pilMatter', false) is bool &&
+             isOptStr(d, 'linkedEnquiryId', 128) &&
+             isOptStr(d, 'cnrNumber', 20) &&
              isOptStr(d, 'nextHearingDate', 12) &&
-             isOptStr(d, 'nextHearingTime', 32) &&
              isOptStr(d, 'decisionDate', 12) &&
-             isOptStr(d, 'nextPurpose', 240) &&
-             (d.get('orderLinks', null) == null || (d.orderLinks is list && d.orderLinks.size() <= 40)) &&
              isOptStr(d, 'privateNotes', 4000) &&
+             isOptStr(d, 'actsAndSections', 400) &&
+             (d.get('orderLinks', null) == null || (d.orderLinks is list && d.orderLinks.size() <= 40)) &&
              (d.get('hearingHistory', null) == null || (d.hearingHistory is list && d.hearingHistory.size() <= 100)) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);

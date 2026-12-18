@@ -5,6 +5,7 @@ import com.example.core.SecurityEngine
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class UserRole(val wireValue: String) {
@@ -219,6 +220,8 @@ data class LegalEnquiry(
     val cnrNumber: String? = null,
     val stateCourtCode: String? = null,
     val sciCategoryCode: String? = null,
+    @get:PropertyName("isPil")
+    @PropertyName("isPil")
     val isPil: Boolean? = null,
     val nextHearingDate: String? = null,
     val nextHearingStage: String? = null,

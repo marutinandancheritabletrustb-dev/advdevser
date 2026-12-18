@@ -970,8 +970,18 @@ fun DiaryCaseDetailScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        IconButton(onClick = { CaseDiaryHelper.openSafeUrl(context, ol.url, onShowMessage) }) {
-                                            Icon(Icons.Filled.OpenInNew, contentDescription = "Open order", tint = MaterialTheme.colorScheme.primary)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { CaseDiaryHelper.openSafeUrl(context, ol.url, onShowMessage) }) {
+                                                Icon(Icons.Filled.OpenInNew, contentDescription = "Open order", tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val updatedOrders = entry.orderLinks.filterIndexed { i, _ -> i != idx }
+                                                    onSaveEntry(entry.copy(orderLinks = updatedOrders), false)
+                                                }
+                                            ) {
+                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove order link", tint = semantic.error)
+                                            }
                                         }
                                     }
                                 }

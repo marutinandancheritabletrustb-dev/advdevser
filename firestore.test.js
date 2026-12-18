@@ -3219,12 +3219,82 @@ test("Admin profile editing, verified email sync, invite claiming, pre-registere
   await assertSucceeds(primaryAdminDb.collection("admins").doc(CO_ADMIN_UID).delete());
 });
 
+test("Private Advocate Case Diary: strict owner isolation & validation + synced enquiry nextHearingDate", async () => {
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherAdvDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = pastDate(3000);
 
+  const validDiary = {
+    advocateId: ADVOCATE_UID,
+    sourceType: "EXTERNAL",
+    caseTitle: "Patel v. State of Gujarat",
+    petitioner: "R. Patel",
+    respondent: "State of Gujarat",
+    cnrNumber: "GJHC240012342025",
+    practiceArea: "Criminal Misc. Application (Cr.MA)",
+    state: "Gujarat",
+    district: "Ahmedabad",
+    courtComplex: "Gujarat High Court",
+    courtHall: "3",
+    itemNumber: "14",
+    pilMatter: false,
+    caseStatus: "PENDING",
+    caseStage: "Admission / Filing Scrutiny",
+    nextHearingDate: "2026-12-22",
+    orderLinks: [{ title: "Interim Order", orderDate: "2026-12-10", url: "https://services.ecourts.gov.in/" }],
+    privateNotes: "Verify affidavit copy",
+    hearingHistory: [{ hearingDate: "2026-12-10", businessOnDate: "Notice issued", stage: "Notice / Summons", nextDateSet: "2026-12-22" }],
+    createdAt: now,
+    updatedAt: now,
+  };
 
+  // Owner can create, get, list, update
+  await assertSucceeds(advDb.collection("case_diary").doc("diary_001").set(validDiary));
+  await assertSucceeds(advDb.collection("case_diary").doc("diary_001").get());
+  await assertSucceeds(advDb.collection("case_diary").where("advocateId", "==", ADVOCATE_UID).get());
+  await assertSucceeds(
+    advDb.collection("case_diary").doc("diary_001").update({
+      nextHearingDate: "2026-12-29",
+      itemNumber: "21",
+      updatedAt: pastDate(1000),
+    })
+  );
 
+  // Unauthenticated, client, and other advocate CANNOT read/write/delete
+  await assertFails(unauthDb.collection("case_diary").doc("diary_001").get());
+  await assertFails(clientDb.collection("case_diary").doc("diary_001").get());
+  await assertFails(otherAdvDb.collection("case_diary").doc("diary_001").get());
+  await assertFails(otherAdvDb.collection("case_diary").doc("diary_001").update({ nextHearingDate: "2027-01-01", updatedAt: pastDate(500) }));
+  await assertFails(otherAdvDb.collection("case_diary").doc("diary_001").delete());
+  await assertFails(otherAdvDb.collection("case_diary").doc("diary_forged").set({ ...validDiary, advocateId: ADVOCATE_UID }));
 
+  // Reject invalid status
+  await assertFails(advDb.collection("case_diary").doc("diary_bad").set({ ...validDiary, caseStatus: "INVALID_STATUS" }));
 
+  // Reject unknown field injection
+  await assertFails(advDb.collection("case_diary").doc("diary_extra").set({ ...validDiary, rogueField: "hack" }));
 
+  // Synced nextHearingDate on enquiries: advocate can update on open matter, client CANNOT spoof
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("enquiries").doc("enq_sync_001").set(makeEnquiryPayload({ status: "CONFIRMED" }));
+  });
+  await assertSucceeds(
+    advDb.collection("enquiries").doc("enq_sync_001").update({
+      nextHearingDate: "2026-12-29",
+      nextHearingStage: "Arguments",
+      nextHearingItemNo: "21",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    clientDb.collection("enquiries").doc("enq_sync_001").update({
+      nextHearingDate: "2027-05-01",
+      updatedAt: pastDate(500),
+    })
+  );
 
-
-
+  // Owner can delete own diary record
+  await assertSucceeds(advDb.collection("case_diary").doc("diary_001").delete());
+});

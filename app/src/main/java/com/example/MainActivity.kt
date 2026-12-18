@@ -1538,9 +1538,11 @@ private fun AuthenticatedHireAdvocateShell(
 
                             is ActiveSubScreen.CaseDiary -> {
                                 val advProfile = (myAdvocateState as? UiState.Success)?.data
+                                val advEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty()
+                                    .filter { it.advocateId == vm.currentUserId }
                                 com.example.ui.screens.CaseDiaryListScreen(
                                     diaryState = caseDiaryState,
-                                    enquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                                    enquiries = advEnquiries,
                                     initialBucket = active.initialBucket,
                                     defaultState = advProfile?.state?.ifBlank { profile.state ?: "Gujarat" } ?: (profile.state ?: "Gujarat"),
                                     defaultDistrict = advProfile?.district?.ifBlank { profile.district.orEmpty() } ?: profile.district.orEmpty(),
@@ -1556,6 +1558,8 @@ private fun AuthenticatedHireAdvocateShell(
                             is ActiveSubScreen.CaseDiaryDetail -> {
                                 val allDiary = (caseDiaryState as? UiState.Success)?.data.orEmpty()
                                 val liveEntry = allDiary.firstOrNull { it.id == active.entryId }
+                                val advEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty()
+                                    .filter { it.advocateId == vm.currentUserId }
                                 if (liveEntry == null) {
                                     LaunchedEffect(active.entryId, caseDiaryState) {
                                         if (caseDiaryState is UiState.Success) {
@@ -1568,7 +1572,7 @@ private fun AuthenticatedHireAdvocateShell(
                                 } else {
                                     com.example.ui.screens.DiaryCaseDetailScreen(
                                         entry = liveEntry,
-                                        availableEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                                        availableEnquiries = advEnquiries,
                                         alreadyLinkedIds = allDiary.mapNotNull { it.linkedEnquiryId }.toSet(),
                                         onBack = { subScreen = ActiveSubScreen.CaseDiary() },
                                         onSaveEntry = { updated, sync ->
