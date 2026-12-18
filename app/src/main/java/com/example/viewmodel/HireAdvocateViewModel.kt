@@ -27,8 +27,10 @@ import com.example.data.BackupTableOption
 import com.example.data.BackupType
 import com.example.data.BidStatus
 import com.example.data.CaseBid
+import com.example.data.CaseDiaryEntry
 import com.example.data.CaseDocument
 import com.example.data.CaseRequirement
+import com.example.data.DiaryHearingRecord
 import com.example.data.ChatMessage
 import com.example.data.ClearingPaymentItem
 import com.example.data.ComplaintRecord
@@ -99,6 +101,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -342,6 +345,32 @@ class HireAdvocateViewModel(
     // Enquiries, Messages, Payments, Complaints for Current User
     val myEnquiriesState: StateFlow<UiState<List<LegalEnquiry>>> =
         repository.observeMyEnquiries(currentUserId).toSafeUiState("enquiries")
+
+    // Role-gated private Advocate Case Diary (zero Firestore reads for non-advocates)
+    val caseDiaryState: StateFlow<UiState<List<CaseDiaryEntry>>> =
+        userProfileState
+            .map { (it as? UiState.Success)?.data?.role?.equals("ADVOCATE", ignoreCase = true) == true }
+            .distinctUntilChanged()
+            .flatMapLatest { isAdv ->
+                if (!isAdv) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeCaseDiary(currentUserId)
+                }
+            }
+            .toSafeUiState("case diary")
+
+    val diaryCounts: StateFlow<com.example.core.DiaryBucketCounts> =
+        caseDiaryState
+            .map { state ->
+                val list = (state as? UiState.Success)?.data.orEmpty()
+                com.example.core.CaseDiaryHelper.computeCounts(list)
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(STOP_TIMEOUT),
+                com.example.core.DiaryBucketCounts()
+            )
 
     val myPaymentsState: StateFlow<UiState<List<PaymentRecord>>> =
         repository.observeMyPayments(currentUserId).toSafeUiState("payments")
@@ -1471,6 +1500,74 @@ class HireAdvocateViewModel(
                 .onFailure {
                     showMessage(it.localizedMessage ?: "Could not update court tracking details")
                 }
+        }
+    }
+
+    // ==================== ADVOCATE PRIVATE eCOURTS CASE DIARY ====================
+
+    fun saveCaseDiaryEntry(
+        entry: CaseDiaryEntry,
+        syncLinkedEnquiryDate: Boolean = true,
+        onSaved: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.saveCaseDiaryEntry(entry, syncLinkedEnquiryDate)
+                .onSuccess { id ->
+                    showMessage(
+                        if (entry.id.isBlank()) "Case added to your Case Diary."
+                        else "Case Diary details updated."
+                    )
+                    onSaved(id)
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not save case diary entry") }
+        }
+    }
+
+    fun logDiaryHearing(
+        entry: CaseDiaryEntry,
+        record: DiaryHearingRecord,
+        nextStage: String,
+        nextHearingDate: String?,
+        nextPurpose: String?,
+        nextItemNo: String?,
+        markDisposed: Boolean = false,
+        syncNextDateToClient: Boolean = true,
+        onLogged: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.logDiaryHearing(
+                entry = entry,
+                record = record,
+                nextStage = nextStage,
+                nextHearingDate = nextHearingDate,
+                nextPurpose = nextPurpose,
+                nextItemNo = nextItemNo,
+                markDisposed = markDisposed,
+                syncNextDateToClient = syncNextDateToClient
+            )
+                .onSuccess {
+                    showMessage(
+                        when {
+                            markDisposed -> "Case marked Disposed and recorded in hearing history."
+                            syncNextDateToClient && !entry.linkedEnquiryId.isNullOrBlank() ->
+                                "Hearing logged. Next date synced to client matter."
+                            else -> "Hearing logged & next date updated in your diary."
+                        }
+                    )
+                    onLogged()
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not log hearing") }
+        }
+    }
+
+    fun deleteCaseDiaryEntry(diaryId: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteCaseDiaryEntry(diaryId)
+                .onSuccess {
+                    showMessage("Case removed from diary.")
+                    onDeleted()
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove case from diary") }
         }
     }
 

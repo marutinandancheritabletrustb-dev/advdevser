@@ -194,6 +194,9 @@ service cloud.firestore {
              isOptStr(d, 'stateCourtCode', 60) &&
              isOptStr(d, 'sciCategoryCode', 16) &&
              (d.get('isPil', null) == null || d.isPil is bool) &&
+             isOptStr(d, 'nextHearingDate', 12) &&
+             isOptStr(d, 'nextHearingStage', 80) &&
+             isOptStr(d, 'nextHearingItemNo', 20) &&
              (d.get('attachmentNames', null) == null || isBoundedStringList(d.attachmentNames, 0, 10)) &&
              isValidTimestamp(d.updatedAt);
     }
@@ -639,7 +642,7 @@ service cloud.firestore {
         (!(old.status in ['COMPLETED', 'CLOSED']) && (
           // Advocate responds, prepares proposal & signs agreement (cannot modify clientSignedAt)
           (request.auth.uid == old.advocateId &&
-           changed.hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'updatedAt'])) ||
+           changed.hasOnly(['status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'advocatePhotoUrl', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'nextHearingDate', 'nextHearingStage', 'nextHearingItemNo', 'updatedAt'])) ||
           // Client or Agent advances engagement & signs/counter-signs agreement (cannot modify advocateSignedAt)
           ((request.auth.uid == old.clientId || old.get('agentId', '') == request.auth.uid) &&
            changed.hasOnly(['status', 'attachmentNames', 'description', 'preferredChannel', 'agreementStatus', 'agreementTerms', 'agreementHash', 'maxRevisions', 'clientSignedAt', 'clientPhotoUrl', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'updatedAt']))
@@ -651,7 +654,7 @@ service cloud.firestore {
          isStr(d.district, 2, 80) &&
          isOptStr(d, 'courtName', 150) &&
          isOptStr(d, 'conflictParty', 200) &&
-         changed.hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
+         changed.hasOnly(['subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'nextHearingDate', 'nextHearingStage', 'nextHearingItemNo', 'conflictParty', 'preferredChannel', 'status', 'milestoneSummary', 'feeEstimateInr', 'advocateResponse', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'updatedAt']))
       );
     }
 
@@ -664,7 +667,7 @@ service cloud.firestore {
                        isValidId(enquiryId) &&
                        isValidLegalEnquiry(incoming()) &&
                        incoming().keys().hasAll(['clientId', 'clientName', 'advocateId', 'advocateName', 'subject', 'practiceArea', 'description', 'state', 'district', 'preferredChannel', 'status', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'nextHearingDate', 'nextHearingStage', 'nextHearingItemNo', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
                        (
                          isAdmin() ||
                          incoming().status == 'SUBMITTED' ||
@@ -1803,5 +1806,69 @@ service cloud.firestore {
         (existing().advocateId == request.auth.uid && existing().status == 'WITHDRAWN')
       );
     }
+
+    // ==================== PRIVATE ADVOCATE eCOURTS CASE DIARY ====================
+    function isValidCaseDiary(d) {
+      return isStr(d.advocateId, 1, 128) &&
+             isOptStr(d, 'linkedEnquiryId', 128) &&
+             d.sourceType in ['APP_MATTER', 'EXTERNAL'] &&
+             isStr(d.caseTitle, 2, 200) &&
+             isStr(d.get('petitioner', ''), 0, 140) &&
+             isStr(d.get('respondent', ''), 0, 140) &&
+             isOptStr(d, 'clientContactName', 120) &&
+             isOptStr(d, 'clientContactPhone', 32) &&
+             isOptStr(d, 'cnrNumber', 20) &&
+             isStr(d.get('practiceArea', ''), 0, 80) &&
+             isOptStr(d, 'filingNumber', 40) &&
+             isOptStr(d, 'filingYear', 8) &&
+             isOptStr(d, 'registrationNumber', 40) &&
+             isOptStr(d, 'registrationYear', 8) &&
+             isStr(d.get('state', ''), 0, 80) &&
+             isStr(d.get('district', ''), 0, 80) &&
+             isStr(d.get('courtComplex', ''), 0, 160) &&
+             isOptStr(d, 'courtHall', 60) &&
+             isOptStr(d, 'judgeName', 120) &&
+             isOptStr(d, 'itemNumber', 20) &&
+             isOptStr(d, 'subordinateCourt', 160) &&
+             isOptStr(d, 'iaStatus', 160) &&
+             isOptStr(d, 'sciCategoryCode', 16) &&
+             d.get('pilMatter', false) is bool &&
+             isOptStr(d, 'policeStation', 120) &&
+             isOptStr(d, 'firNumber', 40) &&
+             isOptStr(d, 'firYear', 8) &&
+             isOptStr(d, 'actsAndSections', 400) &&
+             d.caseStatus in ['PENDING', 'DISPOSED'] &&
+             isStr(d.get('caseStage', ''), 0, 80) &&
+             isOptStr(d, 'firstHearingDate', 12) &&
+             isOptStr(d, 'nextHearingDate', 12) &&
+             isOptStr(d, 'nextHearingTime', 32) &&
+             isOptStr(d, 'decisionDate', 12) &&
+             isOptStr(d, 'nextPurpose', 240) &&
+             (d.get('orderLinks', null) == null || (d.orderLinks is list && d.orderLinks.size() <= 40)) &&
+             isOptStr(d, 'privateNotes', 4000) &&
+             (d.get('hearingHistory', null) == null || (d.hearingHistory is list && d.hearingHistory.size() <= 100)) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /case_diary/{diaryId} {
+      allow get: if isSignedIn() && isValidId(diaryId) && resource != null && existing().advocateId == request.auth.uid;
+      allow list: if isSignedIn() && existing().advocateId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(diaryId) &&
+                       incoming().advocateId == request.auth.uid &&
+                       incoming().keys().hasAll(['advocateId', 'sourceType', 'caseTitle', 'caseStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['advocateId', 'linkedEnquiryId', 'sourceType', 'caseTitle', 'petitioner', 'respondent', 'clientContactName', 'clientContactPhone', 'cnrNumber', 'practiceArea', 'filingNumber', 'filingYear', 'registrationNumber', 'registrationYear', 'state', 'district', 'courtComplex', 'courtHall', 'judgeName', 'itemNumber', 'subordinateCourt', 'iaStatus', 'sciCategoryCode', 'pilMatter', 'policeStation', 'firNumber', 'firYear', 'actsAndSections', 'caseStatus', 'caseStage', 'firstHearingDate', 'nextHearingDate', 'nextHearingTime', 'decisionDate', 'nextPurpose', 'orderLinks', 'privateNotes', 'hearingHistory', 'createdAt', 'updatedAt']) &&
+                       isValidCaseDiary(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(diaryId) &&
+                       existing().advocateId == request.auth.uid &&
+                       incoming().advocateId == existing().advocateId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['advocateId', 'linkedEnquiryId', 'sourceType', 'caseTitle', 'petitioner', 'respondent', 'clientContactName', 'clientContactPhone', 'cnrNumber', 'practiceArea', 'filingNumber', 'filingYear', 'registrationNumber', 'registrationYear', 'state', 'district', 'courtComplex', 'courtHall', 'judgeName', 'itemNumber', 'subordinateCourt', 'iaStatus', 'sciCategoryCode', 'pilMatter', 'policeStation', 'firNumber', 'firYear', 'actsAndSections', 'caseStatus', 'caseStage', 'firstHearingDate', 'nextHearingDate', 'nextHearingTime', 'decisionDate', 'nextPurpose', 'orderLinks', 'privateNotes', 'hearingHistory', 'createdAt', 'updatedAt']) &&
+                       isValidCaseDiary(incoming());
+      allow delete: if isSignedIn() && isValidId(diaryId) && existing().advocateId == request.auth.uid;
+    }
   }
 }
+

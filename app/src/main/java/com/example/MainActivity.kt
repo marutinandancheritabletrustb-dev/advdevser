@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -205,6 +206,8 @@ private sealed interface ActiveSubScreen {
     data object GrievanceCenter : ActiveSubScreen
     data object Notifications : ActiveSubScreen
     data object UserManual : ActiveSubScreen
+    data class CaseDiary(val initialBucket: com.example.core.DiaryFilterBucket = com.example.core.DiaryFilterBucket.TODAY) : ActiveSubScreen
+    data class CaseDiaryDetail(val entryId: String) : ActiveSubScreen
 }
 
 private data class PendingPaymentPinAction(
@@ -508,6 +511,8 @@ private fun AuthenticatedHireAdvocateShell(
     val myAdvocateState by vm.myAdvocateProfileState.collectAsStateWithLifecycle()
     val myVerificationDocs by vm.myVerificationDocs.collectAsStateWithLifecycle()
     val myEnquiriesState by vm.myEnquiriesState.collectAsStateWithLifecycle()
+    val caseDiaryState by vm.caseDiaryState.collectAsStateWithLifecycle()
+    val diaryCounts by vm.diaryCounts.collectAsStateWithLifecycle()
     val myPaymentsState by vm.myPaymentsState.collectAsStateWithLifecycle()
     val myPayoutMethodsState by vm.myPayoutMethodsState.collectAsStateWithLifecycle()
     val myWithdrawalsState by vm.myWithdrawalsState.collectAsStateWithLifecycle()
@@ -1531,6 +1536,57 @@ private fun AuthenticatedHireAdvocateShell(
                                 }
                             }
 
+                            is ActiveSubScreen.CaseDiary -> {
+                                val advProfile = (myAdvocateState as? UiState.Success)?.data
+                                com.example.ui.screens.CaseDiaryListScreen(
+                                    diaryState = caseDiaryState,
+                                    enquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                                    initialBucket = active.initialBucket,
+                                    defaultState = advProfile?.state?.ifBlank { profile.state ?: "Gujarat" } ?: (profile.state ?: "Gujarat"),
+                                    defaultDistrict = advProfile?.district?.ifBlank { profile.district.orEmpty() } ?: profile.district.orEmpty(),
+                                    onBack = { subScreen = ActiveSubScreen.None },
+                                    onOpenDetail = { id -> subScreen = ActiveSubScreen.CaseDiaryDetail(id) },
+                                    onSaveEntry = { entry, sync, onSaved ->
+                                        vm.saveCaseDiaryEntry(entry, sync, onSaved)
+                                    },
+                                    onShowMessage = { vm.showMessage(it) }
+                                )
+                            }
+
+                            is ActiveSubScreen.CaseDiaryDetail -> {
+                                val allDiary = (caseDiaryState as? UiState.Success)?.data.orEmpty()
+                                val liveEntry = allDiary.firstOrNull { it.id == active.entryId }
+                                if (liveEntry == null) {
+                                    LaunchedEffect(active.entryId, caseDiaryState) {
+                                        if (caseDiaryState is UiState.Success) {
+                                            subScreen = ActiveSubScreen.CaseDiary()
+                                        }
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                } else {
+                                    com.example.ui.screens.DiaryCaseDetailScreen(
+                                        entry = liveEntry,
+                                        availableEnquiries = (myEnquiriesState as? UiState.Success)?.data.orEmpty(),
+                                        alreadyLinkedIds = allDiary.mapNotNull { it.linkedEnquiryId }.toSet(),
+                                        onBack = { subScreen = ActiveSubScreen.CaseDiary() },
+                                        onSaveEntry = { updated, sync ->
+                                            vm.saveCaseDiaryEntry(updated, sync)
+                                        },
+                                        onLogHearing = { rec, nextStage, nextDate, nextPurpose, nextItem, disposed, sync ->
+                                            vm.logDiaryHearing(liveEntry, rec, nextStage, nextDate, nextPurpose, nextItem, disposed, sync)
+                                        },
+                                        onDelete = {
+                                            vm.deleteCaseDiaryEntry(liveEntry.id) {
+                                                subScreen = ActiveSubScreen.CaseDiary()
+                                            }
+                                        },
+                                        onShowMessage = { vm.showMessage(it) }
+                                    )
+                                }
+                            }
+
                             is ActiveSubScreen.LegalCenter -> {
                                 LegalComplianceCenterScreen(
                                     isAuthenticated = true,
@@ -1931,6 +1987,7 @@ private fun AuthenticatedHireAdvocateShell(
                                 verificationDocs = myVerificationDocs,
                                 enquiriesState = myEnquiriesState,
                                 myReviews = reviewsByAdvocate[vm.currentUserId].orEmpty(),
+                                diaryCounts = diaryCounts,
                                 fallbackPhotoUrl = profile.photoUrl,
                                 onEditProfile = { subScreen = ActiveSubScreen.EditAdvocateProfile },
                                 onUpdateProfilePhoto = { vm.updateProfilePhoto(it) },
@@ -1946,7 +2003,8 @@ private fun AuthenticatedHireAdvocateShell(
                                     vm.openChatForEnquiry(enq.id)
                                     subScreen = ActiveSubScreen.Chat(enq)
                                 },
-                                onOpenWorkspace = openMatterWorkspace
+                                onOpenWorkspace = openMatterWorkspace,
+                                onOpenCaseDiary = { bucket -> subScreen = ActiveSubScreen.CaseDiary(bucket) }
                             )
 
                             UserRole.AGENT -> AgentDashboardScreen(

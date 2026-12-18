@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,6 +101,7 @@ fun AdvocateDashboardScreen(
     verificationDocs: List<VerificationDocument>,
     enquiriesState: UiState<List<LegalEnquiry>>,
     myReviews: List<AdvocateReview> = emptyList(),
+    diaryCounts: com.example.core.DiaryBucketCounts = com.example.core.DiaryBucketCounts(),
     fallbackPhotoUrl: String? = null,
     onEditProfile: () -> Unit,
     onUpdateProfilePhoto: (photoDataUri: String) -> Unit = {},
@@ -108,7 +110,8 @@ fun AdvocateDashboardScreen(
     onRespondEnquiry: (enquiryId: String, status: EnquiryStatus, response: String, milestone: String, feeEstimateInr: Long?) -> Unit,
     onCreateInvoice: (enquiry: LegalEnquiry, amountInr: Long, description: String) -> Unit,
     onOpenChat: (LegalEnquiry) -> Unit,
-    onOpenWorkspace: (LegalEnquiry) -> Unit
+    onOpenWorkspace: (LegalEnquiry) -> Unit,
+    onOpenCaseDiary: (com.example.core.DiaryFilterBucket) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -272,6 +275,124 @@ fun AdvocateDashboardScreen(
                                         text = "Verification Note: ${advProfile.verificationNote}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = semantic.onHeroMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Lightweight eCourts Case Diary & Daily Cause List summary strip
+            item(key = "case_diary_strip", contentType = "case_diary_strip") {
+                PremiumSurfaceCard(
+                    accentBorder = semantic.goldBorder.copy(alpha = 0.7f),
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenCaseDiary(com.example.core.DiaryFilterBucket.TODAY) }
+                            .testTag("advocate_open_case_diary_card"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                                        androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Gavel,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Case Diary & Cause List",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${diaryCounts.allActive} active • ${diaryCounts.disposed} disposed • Private & eCourts ready",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { onOpenCaseDiary(com.example.core.DiaryFilterBucket.TODAY) },
+                            modifier = Modifier.testTag("advocate_open_case_diary_button")
+                        ) {
+                            Text("Open", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val buckets = listOf(
+                            Triple("Today", diaryCounts.today, com.example.core.DiaryFilterBucket.TODAY),
+                            Triple("Tomorrow", diaryCounts.tomorrow, com.example.core.DiaryFilterBucket.TOMORROW),
+                            Triple("Upcoming", diaryCounts.upcoming, com.example.core.DiaryFilterBucket.UPCOMING),
+                            Triple("Overdue", diaryCounts.overdue, com.example.core.DiaryFilterBucket.OVERDUE)
+                        )
+                        buckets.forEach { (label, count, target) ->
+                            val isOverdue = target == com.example.core.DiaryFilterBucket.OVERDUE && count > 0
+                            val isToday = target == com.example.core.DiaryFilterBucket.TODAY && count > 0
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenCaseDiary(target) }
+                                    .testTag("advocate_diary_stat_${target.name.lowercase()}"),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                color = when {
+                                    isOverdue -> semantic.errorBg
+                                    isToday -> semantic.warningBg
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        isOverdue -> semantic.error.copy(alpha = 0.5f)
+                                        isToday -> semantic.goldBorder
+                                        else -> semantic.cardBorder
+                                    }
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isOverdue -> semantic.error
+                                            isToday -> semantic.warning
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
                                 }
                             }

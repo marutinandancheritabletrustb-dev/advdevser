@@ -220,6 +220,9 @@ data class LegalEnquiry(
     val stateCourtCode: String? = null,
     val sciCategoryCode: String? = null,
     val isPil: Boolean? = null,
+    val nextHearingDate: String? = null,
+    val nextHearingStage: String? = null,
+    val nextHearingItemNo: String? = null,
     val conflictParty: String? = null,
     val preferredChannel: String = "IN_APP_CHAT",
     val attachmentNames: List<String> = emptyList(),
@@ -1516,10 +1519,95 @@ data class AdminAuthSecurityState(
     val lastAuthSyncAtMillis: Long = System.currentTimeMillis()
 )
 
+// ==================== ADVOCATE eCOURTS CASE DIARY ====================
 
+enum class DiarySourceType(val wire: String, val label: String) {
+    APP_MATTER("APP_MATTER", "App Matter"),
+    EXTERNAL("EXTERNAL", "External");
 
+    companion object {
+        fun fromWire(value: String?): DiarySourceType =
+            entries.firstOrNull { it.wire.equals(value, ignoreCase = true) } ?: EXTERNAL
+    }
+}
 
+enum class DiaryCaseStatus(val wire: String, val label: String) {
+    PENDING("PENDING", "Pending"),
+    DISPOSED("DISPOSED", "Disposed");
 
+    companion object {
+        fun fromWire(value: String?): DiaryCaseStatus =
+            entries.firstOrNull { it.wire.equals(value, ignoreCase = true) } ?: PENDING
+    }
+}
 
+@Keep
+@IgnoreExtraProperties
+data class DiaryHearingRecord(
+    val hearingDate: String = "",       // YYYY-MM-DD
+    val businessOnDate: String = "",    // Purpose / proceedings summary
+    val stage: String? = null,
+    val courtHall: String? = null,
+    val judgeName: String? = null,
+    val itemNumber: String? = null,
+    val orderUrl: String? = null,
+    val nextDateSet: String? = null     // YYYY-MM-DD adjourned to
+)
 
+@Keep
+@IgnoreExtraProperties
+data class DiaryOrderLink(
+    val title: String = "",
+    val orderDate: String = "",         // YYYY-MM-DD
+    val url: String = ""                // Validated https:// or http://
+)
 
+@Keep
+@IgnoreExtraProperties
+data class CaseDiaryEntry(
+    @DocumentId val id: String = "",
+    val advocateId: String = "",
+    val linkedEnquiryId: String? = null,
+    val sourceType: String = "EXTERNAL",     // APP_MATTER | EXTERNAL
+    val caseTitle: String = "",              // Petitioner vs Respondent
+    val petitioner: String = "",
+    val respondent: String = "",
+    val clientContactName: String? = null,
+    val clientContactPhone: String? = null,
+    // eCourts Identification & Bench Fields
+    val cnrNumber: String? = null,
+    val practiceArea: String = "",
+    val filingNumber: String? = null,
+    val filingYear: String? = null,
+    val registrationNumber: String? = null,
+    val registrationYear: String? = null,
+    val state: String = "",
+    val district: String = "",
+    val courtComplex: String = "",
+    val courtHall: String? = null,
+    val judgeName: String? = null,
+    val itemNumber: String? = null,
+    val subordinateCourt: String? = null,
+    val iaStatus: String? = null,
+    val sciCategoryCode: String? = null,
+    val pilMatter: Boolean = false,
+    // Criminal / Statutory Details
+    val policeStation: String? = null,
+    val firNumber: String? = null,
+    val firYear: String? = null,
+    val actsAndSections: String? = null,
+    // Status & Schedule
+    val caseStatus: String = "PENDING",      // PENDING | DISPOSED
+    val caseStage: String = "",
+    val firstHearingDate: String? = null,    // YYYY-MM-DD
+    val nextHearingDate: String? = null,     // YYYY-MM-DD
+    val nextHearingTime: String? = null,     // e.g. "10:30 AM"
+    val decisionDate: String? = null,        // YYYY-MM-DD
+    val nextPurpose: String? = null,
+    // Private Notes, Orders & Bounded Hearing History
+    val orderLinks: List<DiaryOrderLink> = emptyList(),
+    val privateNotes: String? = null,
+    val hearingHistory: List<DiaryHearingRecord> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

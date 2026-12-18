@@ -9189,5 +9189,220 @@ class HireAdvocateRepository(
             Result.failure(e)
         }
     }
+
+    // ==================== PRIVATE ADVOCATE eCOURTS CASE DIARY ====================
+
+    fun observeCaseDiary(advocateId: String): Flow<List<CaseDiaryEntry>> = flow {
+        val uid = requireUserId()
+        check(uid == advocateId) { "Refusing cross-advocate case diary stream." }
+        val path = "case_diary"
+        emitAll(
+            db.collection("case_diary")
+                .whereEqualTo("advocateId", advocateId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CaseDiaryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.nextHearingDate?.takeIf { d -> d.isNotBlank() } ?: "9999-12-31" }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    private fun buildCaseDiaryPayload(
+        uid: String,
+        entry: CaseDiaryEntry,
+        isCreate: Boolean
+    ): Map<String, Any> {
+        val map = HashMap<String, Any>()
+        map["advocateId"] = uid
+        entry.linkedEnquiryId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let { map["linkedEnquiryId"] = it }
+        map["sourceType"] = DiarySourceType.fromWire(entry.sourceType).wire
+        map["caseTitle"] = entry.caseTitle.trim().take(200).ifBlank { "Untitled Case" }
+        map["petitioner"] = entry.petitioner.trim().take(140)
+        map["respondent"] = entry.respondent.trim().take(140)
+        entry.clientContactName?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { map["clientContactName"] = it }
+        entry.clientContactPhone?.trim()?.takeIf { it.isNotBlank() }?.take(32)?.let { map["clientContactPhone"] = it }
+        entry.cnrNumber?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.take(20)?.let { map["cnrNumber"] = it }
+        map["practiceArea"] = entry.practiceArea.trim().take(80)
+        entry.filingNumber?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { map["filingNumber"] = it }
+        entry.filingYear?.trim()?.takeIf { it.isNotBlank() }?.take(8)?.let { map["filingYear"] = it }
+        entry.registrationNumber?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { map["registrationNumber"] = it }
+        entry.registrationYear?.trim()?.takeIf { it.isNotBlank() }?.take(8)?.let { map["registrationYear"] = it }
+        map["state"] = entry.state.trim().take(80)
+        map["district"] = entry.district.trim().take(80)
+        map["courtComplex"] = entry.courtComplex.trim().take(160)
+        entry.courtHall?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let { map["courtHall"] = it }
+        entry.judgeName?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { map["judgeName"] = it }
+        entry.itemNumber?.trim()?.takeIf { it.isNotBlank() }?.take(20)?.let { map["itemNumber"] = it }
+        entry.subordinateCourt?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { map["subordinateCourt"] = it }
+        entry.iaStatus?.trim()?.takeIf { it.isNotBlank() }?.take(160)?.let { map["iaStatus"] = it }
+        entry.sciCategoryCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.take(16)?.let { map["sciCategoryCode"] = it }
+        map["pilMatter"] = entry.pilMatter
+        entry.policeStation?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { map["policeStation"] = it }
+        entry.firNumber?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { map["firNumber"] = it }
+        entry.firYear?.trim()?.takeIf { it.isNotBlank() }?.take(8)?.let { map["firYear"] = it }
+        entry.actsAndSections?.trim()?.takeIf { it.isNotBlank() }?.take(400)?.let { map["actsAndSections"] = it }
+        map["caseStatus"] = DiaryCaseStatus.fromWire(entry.caseStatus).wire
+        map["caseStage"] = entry.caseStage.trim().take(80)
+        entry.firstHearingDate?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { map["firstHearingDate"] = it }
+        entry.nextHearingDate?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { map["nextHearingDate"] = it }
+        entry.nextHearingTime?.trim()?.takeIf { it.isNotBlank() }?.take(32)?.let { map["nextHearingTime"] = it }
+        entry.decisionDate?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { map["decisionDate"] = it }
+        entry.nextPurpose?.trim()?.takeIf { it.isNotBlank() }?.take(240)?.let { map["nextPurpose"] = it }
+        val orderList = entry.orderLinks.take(40).map { ol ->
+            mapOf(
+                "title" to ol.title.trim().take(120),
+                "orderDate" to ol.orderDate.trim().take(12),
+                "url" to ol.url.trim().take(600)
+            )
+        }
+        map["orderLinks"] = orderList
+        entry.privateNotes?.trim()?.takeIf { it.isNotBlank() }?.take(4000)?.let { map["privateNotes"] = it }
+        val histList = entry.hearingHistory.take(100).map { hr ->
+            buildMap<String, Any> {
+                put("hearingDate", hr.hearingDate.trim().take(12))
+                put("businessOnDate", hr.businessOnDate.trim().take(400))
+                hr.stage?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { put("stage", it) }
+                hr.courtHall?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let { put("courtHall", it) }
+                hr.judgeName?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { put("judgeName", it) }
+                hr.itemNumber?.trim()?.takeIf { it.isNotBlank() }?.take(20)?.let { put("itemNumber", it) }
+                hr.orderUrl?.trim()?.takeIf { it.isNotBlank() }?.take(600)?.let { put("orderUrl", it) }
+                hr.nextDateSet?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { put("nextDateSet", it) }
+            }
+        }
+        map["hearingHistory"] = histList
+        if (isCreate) {
+            map["createdAt"] = FieldValue.serverTimestamp()
+        } else if (entry.createdAt != null) {
+            map["createdAt"] = entry.createdAt
+        }
+        map["updatedAt"] = FieldValue.serverTimestamp()
+        return map
+    }
+
+    private suspend fun syncNextHearingDateToEnquirySafely(
+        enquiryId: String,
+        nextDate: String?,
+        stage: String?,
+        itemNo: String?
+    ) {
+        runCatching {
+            val updates = HashMap<String, Any>()
+            val cleanDate = nextDate?.trim()?.takeIf { it.isNotBlank() }?.take(12)
+            val cleanStage = stage?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+            val cleanItem = itemNo?.trim()?.takeIf { it.isNotBlank() }?.take(20)
+            if (cleanDate != null) updates["nextHearingDate"] = cleanDate else updates["nextHearingDate"] = FieldValue.delete()
+            if (cleanStage != null) updates["nextHearingStage"] = cleanStage else updates["nextHearingStage"] = FieldValue.delete()
+            if (cleanItem != null) updates["nextHearingItemNo"] = cleanItem else updates["nextHearingItemNo"] = FieldValue.delete()
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("enquiries").document(enquiryId).update(updates).await()
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            android.util.Log.w("HireAdvocateRepo", "Optional client next-hearing sync skipped for enquiry=$enquiryId", e)
+        }
+    }
+
+    suspend fun saveCaseDiaryEntry(
+        entry: CaseDiaryEntry,
+        syncLinkedEnquiryDate: Boolean = true
+    ): Result<String> {
+        val isCreate = entry.id.isBlank()
+        val docRef = if (isCreate) db.collection("case_diary").document() else db.collection("case_diary").document(entry.id)
+        val path = "case_diary/${docRef.id}"
+        return try {
+            val uid = requireUserId()
+            require(entry.caseTitle.trim().length >= 2) { "Case title must be at least 2 characters." }
+            val payload = buildCaseDiaryPayload(uid, entry, isCreate = isCreate)
+            if (isCreate) {
+                docRef.set(payload).await()
+            } else {
+                // Ensure createdAt is preserved cleanly even if entry.createdAt was null locally
+                val finalMap = HashMap(payload)
+                if (!finalMap.containsKey("createdAt")) {
+                    val existingSnap = docRef.get().await()
+                    val existingCreated = existingSnap.getTimestamp("createdAt")
+                    if (existingCreated != null) {
+                        finalMap["createdAt"] = existingCreated
+                    } else {
+                        finalMap["createdAt"] = FieldValue.serverTimestamp()
+                    }
+                }
+                docRef.set(finalMap).await()
+            }
+            if (syncLinkedEnquiryDate && !entry.linkedEnquiryId.isNullOrBlank()) {
+                syncNextHearingDateToEnquirySafely(
+                    enquiryId = entry.linkedEnquiryId,
+                    nextDate = entry.nextHearingDate,
+                    stage = entry.caseStage,
+                    itemNo = entry.itemNumber
+                )
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logDiaryHearing(
+        entry: CaseDiaryEntry,
+        record: DiaryHearingRecord,
+        nextStage: String,
+        nextHearingDate: String?,
+        nextPurpose: String?,
+        nextItemNo: String?,
+        markDisposed: Boolean = false,
+        syncNextDateToClient: Boolean = true
+    ): Result<Unit> {
+        return try {
+            val updatedHistory = (listOf(record) + entry.hearingHistory).take(100)
+            val updatedOrders = if (!record.orderUrl.isNullOrBlank() &&
+                entry.orderLinks.none { it.url.equals(record.orderUrl.trim(), ignoreCase = true) }
+            ) {
+                (listOf(
+                    DiaryOrderLink(
+                        title = "Order (${record.hearingDate})",
+                        orderDate = record.hearingDate,
+                        url = record.orderUrl.trim()
+                    )
+                ) + entry.orderLinks).take(40)
+            } else {
+                entry.orderLinks
+            }
+            val updatedEntry = entry.copy(
+                hearingHistory = updatedHistory,
+                orderLinks = updatedOrders,
+                caseStage = nextStage.trim().ifBlank { entry.caseStage },
+                nextHearingDate = if (markDisposed) null else nextHearingDate?.trim()?.takeIf { it.isNotBlank() },
+                nextPurpose = nextPurpose?.trim()?.takeIf { it.isNotBlank() },
+                itemNumber = nextItemNo?.trim()?.takeIf { it.isNotBlank() } ?: entry.itemNumber,
+                caseStatus = if (markDisposed) DiaryCaseStatus.DISPOSED.wire else entry.caseStatus,
+                decisionDate = if (markDisposed) record.hearingDate else entry.decisionDate,
+                firstHearingDate = entry.firstHearingDate?.takeIf { it.isNotBlank() } ?: record.hearingDate
+            )
+            saveCaseDiaryEntry(updatedEntry, syncLinkedEnquiryDate = syncNextDateToClient).map { Unit }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCaseDiaryEntry(diaryId: String): Result<Unit> {
+        val path = "case_diary/$diaryId"
+        return try {
+            requireUserId()
+            db.collection("case_diary").document(diaryId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }
+
 

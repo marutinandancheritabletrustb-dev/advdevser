@@ -142,6 +142,93 @@ fun EcourtsTrackingTabContent(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 0. Synced Next Hearing Date Banner (visible to linked client, agent & advocate; private notes stay hidden)
+            if (!enquiry.nextHearingDate.isNullOrBlank()) {
+                item(key = "next_hearing_banner") {
+                    val rel = remember(enquiry.nextHearingDate) {
+                        com.example.core.CaseDiaryHelper.relativeDayLabel(enquiry.nextHearingDate)
+                    }
+                    val formatted = remember(enquiry.nextHearingDate) {
+                        com.example.core.CaseDiaryHelper.formatDisplayDate(enquiry.nextHearingDate)
+                    }
+                    val overdue = rel.contains("overdue", ignoreCase = true)
+                    val today = rel == "Today"
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("matter_next_hearing_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = when {
+                            overdue -> semantic.errorBg
+                            today -> semantic.warningBg
+                            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                overdue -> semantic.error.copy(alpha = 0.6f)
+                                today -> semantic.goldBorder
+                                else -> semantic.cardBorder
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "NEXT HEARING DATE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (overdue) semantic.error else MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = formatted,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val subLine = listOfNotNull(
+                                    enquiry.nextHearingStage?.takeIf { it.isNotBlank() },
+                                    enquiry.nextHearingItemNo?.takeIf { it.isNotBlank() }?.let { "Item #$it" }
+                                ).joinToString(" • ")
+                                if (subLine.isNotBlank()) {
+                                    Text(
+                                        text = subLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = semantic.cardSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, semantic.cardBorder)
+                            ) {
+                                Text(
+                                    text = rel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = when {
+                                        overdue -> semantic.error
+                                        today -> semantic.warning
+                                        else -> semantic.success
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Active Filing & 16-Digit eCourts CNR Card
             item {
                 PremiumSurfaceCard(
