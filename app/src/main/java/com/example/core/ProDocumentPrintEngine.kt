@@ -27,7 +27,8 @@ import java.util.Locale
 data class ReportKpiItem(
     val label: String,
     val value: String,
-    val accentHex: String = "#1B365D"
+    val accentHex: String = "#1B365D",
+    val subtitle: String? = null
 )
 
 /**
@@ -162,21 +163,27 @@ object ProDocumentPrintEngine {
                 width: 100%;
                 border-collapse: collapse;
                 margin: 12px 0;
-                font-size: 11px;
+                font-size: 10.5px;
+                table-layout: auto;
             }
+            table.ledger thead { display: table-header-group; }
+            table.ledger tr { break-inside: avoid; page-break-inside: avoid; }
             table.ledger th {
                 background: #102442;
                 color: #FFFFFF;
-                padding: 8px 10px;
+                padding: 8px 9px;
                 text-align: left;
                 font-weight: 600;
-                font-size: 10px;
+                font-size: 9.5px;
                 text-transform: uppercase;
                 letter-spacing: 0.4px;
             }
             table.ledger td {
-                padding: 8px 10px;
+                padding: 7px 9px;
                 border-bottom: 1px solid #DCE3EE;
+                vertical-align: top;
+                word-wrap: break-word;
+                overflow-wrap: anywhere;
             }
             table.ledger tr:nth-child(even) td { background: #F8FAFD; }
             .num { text-align: right; font-family: 'Courier New', monospace; font-weight: 600; }
@@ -755,22 +762,54 @@ object ProDocumentPrintEngine {
         columns: List<String>,
         rows: List<List<String>>,
         generatedByEmail: String,
+        executiveHighlights: List<Pair<String, String>> = emptyList(),
         onError: ((String) -> Unit)? = null
     ) {
-        val kpiCells = kpis.take(4).joinToString("") { kpi ->
+        val kpiGridHtml = if (kpis.isNotEmpty()) {
+            val cards = kpis.joinToString("") { kpi ->
+                val subHtml = if (!kpi.subtitle.isNullOrBlank()) {
+                    """<div style="font-size:9.5px;color:#5C6B82;margin-top:3px;">${esc(kpi.subtitle)}</div>"""
+                } else ""
+                """
+                <div class="kpi-cell" style="flex:1 1 28%;min-width:150px;box-sizing:border-box;border-top-color:${esc(kpi.accentHex)};">
+                    <div class="meta-label">${esc(kpi.label)}</div>
+                    <div style="font-size:15px;font-weight:700;color:#102442;margin-top:3px;">${esc(kpi.value)}</div>
+                    $subHtml
+                </div>
+                """
+            }
+            """<div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">$cards</div>"""
+        } else ""
+
+        val highlightsHtml = if (executiveHighlights.isNotEmpty()) {
+            val itemsHtml = executiveHighlights.joinToString("") { (k, v) ->
+                """
+                <div style="flex:1 1 28%;min-width:150px;box-sizing:border-box;padding:7px 10px;border:1px solid #DCE3EE;border-radius:6px;background:#FAFBFD;">
+                    <div class="meta-label">${esc(k)}</div>
+                    <div style="font-size:11.5px;font-weight:700;color:#102442;margin-top:2px;">${esc(v)}</div>
+                </div>
+                """
+            }
             """
-            <td class="kpi-cell" style="border-top-color:${esc(kpi.accentHex)};">
-                <div class="meta-label">${esc(kpi.label)}</div>
-                <div style="font-size:16px;font-weight:700;color:#102442;margin-top:3px;">${esc(kpi.value)}</div>
-            </td>
+            <div class="section-title">Governance &amp; Integrity Scorecard</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">$itemsHtml</div>
             """
+        } else ""
+
+        val thHtml = columns.joinToString("") { col ->
+            val isNumericCol = col.contains("INR", ignoreCase = true) || col.contains("Amount", ignoreCase = true)
+            """<th${if (isNumericCol) """ style="text-align:right;" """ else ""}>${esc(col)}</th>"""
         }
-        val thHtml = columns.joinToString("") { "<th>${esc(it)}</th>" }
         val rowsHtml = if (rows.isEmpty()) {
             """<tr><td colspan="${columns.size.coerceAtLeast(1)}" style="text-align:center;color:#5C6B82;padding:18px;">No records matched the selected report filters.</td></tr>"""
         } else {
             rows.joinToString("") { row ->
-                "<tr>" + row.joinToString("") { cell -> "<td>${esc(cell)}</td>" } + "</tr>"
+                "<tr>" + row.mapIndexed { idx, cell ->
+                    val colHeader = columns.getOrNull(idx).orEmpty()
+                    val isNumericCol = colHeader.contains("INR", ignoreCase = true) || colHeader.contains("Amount", ignoreCase = true)
+                    val trimmedCell = cell.ifBlank { "—" }
+                    if (isNumericCol) """<td class="num">${esc(trimmedCell)}</td>""" else """<td>${esc(trimmedCell)}</td>"""
+                }.joinToString("") + "</tr>"
             }
         }
 
@@ -788,12 +827,14 @@ object ProDocumentPrintEngine {
                 </div>
                 <div style="padding:16px 20px;border:1px solid #DCE3EE;border-top:none;">
                     <div style="font-size:10.5px;color:#5C6B82;margin-bottom:8px;">
-                        <b>Applied Filters:</b> ${esc(filterSummary)} &nbsp;|&nbsp;
+                        <b>Applied Filters:</b> ${esc(filterSummary.ifBlank { "All Time" })} &nbsp;|&nbsp;
                         <b>Records Included:</b> ${rows.size} &nbsp;|&nbsp;
                         <b>Generated:</b> ${esc(fmtNow())}
                     </div>
 
-                    ${if (kpis.isNotEmpty()) """<table class="kpi-table"><tr>$kpiCells</tr></table>""" else ""}
+                    $kpiGridHtml
+
+                    $highlightsHtml
 
                     <div class="section-title">Detailed Data Register (${rows.size} Records)</div>
                     <table class="ledger">
@@ -802,7 +843,7 @@ object ProDocumentPrintEngine {
                     </table>
 
                     <div class="footer-note">
-                        Official Super Admin Management Report • Authorized by ${esc(generatedByEmail)} • ${esc(fmtNow())}<br/>
+                        Official Super Admin Management Report • Authorized by ${esc(generatedByEmail.ifBlank { "Super Admin" })} • ${esc(fmtNow())}<br/>
                         Confidential Internal Governance Record — Attorney-Client Privileged Messages &amp; Case Files Excluded per BSA s.132.
                     </div>
                 </div>

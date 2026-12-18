@@ -172,8 +172,7 @@ fun ClientHomeScreen(
     onSubmitEnquiry: (AdvocateProfile) -> Unit,
     onOpenEnquiryWork: () -> Unit,
     onOpenPayments: () -> Unit,
-    onOpenAdminConsole: () -> Unit,
-    onSwitchToAdvocateSetup: () -> Unit
+    onOpenAdminConsole: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val semantic = MaterialTheme.appColors
@@ -457,12 +456,12 @@ fun ClientHomeScreen(
                         EmptyStateCard(
                             title = "No Listed Advocates in Current Filter",
                             subtitle = if (isAdmin) {
-                                "No advocate profiles are published in Firestore yet. Open the Super Admin Console to onboard verified advocates, or register as an Advocate."
+                                "No advocate profiles are published in Firestore yet. Open the Super Admin Console to onboard verified advocates."
                             } else {
-                                "No listed advocates match your current location radius or filters yet. Try expanding to All India or register your Advocate profile."
+                                "No listed advocates match your current location radius or filters yet. Try changing your city or browsing the full directory."
                             },
-                            actionLabel = if (isAdmin) "Open Admin Console" else "Register as Advocate",
-                            onAction = if (isAdmin) onOpenAdminConsole else onSwitchToAdvocateSetup,
+                            actionLabel = if (isAdmin) "Open Admin Console" else "Browse Directory",
+                            onAction = if (isAdmin) onOpenAdminConsole else onOpenDiscover,
                             illustrationRes = R.drawable.img_empty_chambers_1797421712140
                         )
                     }
@@ -2397,7 +2396,7 @@ fun ProfileAndSettingsScreen(
         ) {
             PremiumSectionHeader(
                 title = strings.settings,
-                subtitle = "Account, security vault, compliance & role workspace"
+                subtitle = if (isAdmin) "Account, security vault, compliance & role workspace" else "Account, security vault & compliance settings"
             )
 
             // Profile Photo & Identity Hero Card
@@ -2428,6 +2427,16 @@ fun ProfileAndSettingsScreen(
                             color = semantic.onHeroMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PremiumStatusPill(
+                            label = if (isAdmin && userProfile?.role != "ADMIN") {
+                                "${userProfile?.role ?: "CLIENT"} • ADMIN"
+                            } else {
+                                userProfile?.role ?: "CLIENT"
+                            },
+                            foreground = semantic.goldBright,
+                            background = Color.White.copy(alpha = 0.14f)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
@@ -2620,21 +2629,23 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
-            // Workspace Role Switcher (Client / Advocate / Agent)
-            ProfileSectionCard("Active Workspace Role") {
-                Text(
-                    text = "Current role: ${userProfile?.role ?: "CLIENT"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UserRole.entries.forEach { role ->
-                        FilterChip(
-                            selected = userProfile?.role == role.wireValue,
-                            onClick = { onSwitchRole(role) },
-                            label = { Text(role.name) }
-                        )
+            if (isAdmin) {
+                // Workspace Role Switcher (Admin-only preview / workspace switcher)
+                ProfileSectionCard("Active Workspace Role") {
+                    Text(
+                        text = "Current role: ${userProfile?.role ?: "CLIENT"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UserRole.entries.forEach { role ->
+                            FilterChip(
+                                selected = userProfile?.role == role.wireValue,
+                                onClick = { onSwitchRole(role) },
+                                label = { Text(role.name) }
+                            )
+                        }
                     }
                 }
             }

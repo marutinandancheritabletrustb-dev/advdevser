@@ -3230,6 +3230,10 @@ class HireAdvocateRepository(
                 "revealBidderContactBeforeAward" to config.revealBidderContactBeforeAward,
                 "maxOpenRequirementsPerClient" to config.maxOpenRequirementsPerClient.coerceIn(1L, 50L),
                 "maxActiveBidsPerAdvocate" to config.maxActiveBidsPerAdvocate.coerceIn(1L, 100L),
+                "caseMarketPostingFeeInr" to config.caseMarketPostingFeeInr.coerceIn(0L, 50_000L),
+                "caseMarketBidFeeInr" to config.caseMarketBidFeeInr.coerceIn(0L, 50_000L),
+                "caseMarketSealedBidFeeInr" to config.caseMarketSealedBidFeeInr.coerceIn(0L, 25_000L),
+                "caseMarketPlatformFeePercent" to config.caseMarketPlatformFeePercent.coerceIn(0.0, 25.0),
                 "updatedBy" to currentUserEmail().take(150),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3245,7 +3249,7 @@ class HireAdvocateRepository(
                 category = "COMPLIANCE",
                 severity = "HIGH",
                 targetId = "compliance",
-                details = "Updated BCI & Case Market flags (market=${config.caseMarketEnabled}, verifiedBidOnly=${config.requireVerifiedAdvocateToBid}, payments=${config.paymentsModuleEnabled}, gateway=$safeProvider)"
+                details = "Updated BCI & Case Market config (market=${config.caseMarketEnabled}, verifiedBidOnly=${config.requireVerifiedAdvocateToBid}, postFee=₹${config.caseMarketPostingFeeInr}, bidFee=₹${config.caseMarketBidFeeInr}, sealedFee=₹${config.caseMarketSealedBidFeeInr}, platformPct=${config.caseMarketPlatformFeePercent}%, gateway=$safeProvider)"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -6854,6 +6858,7 @@ class HireAdvocateRepository(
                         "status" to RequirementStatus.OPEN.wireValue,
                         "bidCount" to 0L,
                         "closingAtMillis" to closingAtMillis,
+                        "platformPostingFeeInr" to complianceConfig.caseMarketPostingFeeInr.coerceIn(0L, 50_000L),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -6874,7 +6879,7 @@ class HireAdvocateRepository(
                     recipientName = displayName,
                     recipientRole = roleStr,
                     headline = "Case Requirement Published: $cleanTitle",
-                    introLine = "Your legal brief is now open on Case Market for verified Advocates to submit proposals. Platform posting fee: Rs. 0.",
+                    introLine = "Your legal brief is now open on Case Market for verified Advocates to submit proposals. Platform posting fee: Rs. ${complianceConfig.caseMarketPostingFeeInr}.",
                     details = listOf(
                         "Requirement Title" to cleanTitle,
                         "Practice Area" to cleanArea,
@@ -7106,6 +7111,8 @@ class HireAdvocateRepository(
                             "proposedMilestones" to normalizedMilestones,
                             "isSealed" to sealedFinal,
                             "status" to BidStatus.PENDING.wireValue,
+                            "platformBidFeeInr" to complianceConfig.caseMarketBidFeeInr.coerceIn(0L, 50_000L),
+                            "platformFeePercentSnapshot" to complianceConfig.caseMarketPlatformFeePercent.coerceIn(0.0, 25.0),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -7134,6 +7141,8 @@ class HireAdvocateRepository(
                             "proposedMilestones" to normalizedMilestones,
                             "isSealed" to sealedFinal,
                             "status" to BidStatus.PENDING.wireValue,
+                            "platformBidFeeInr" to complianceConfig.caseMarketBidFeeInr.coerceIn(0L, 50_000L),
+                            "platformFeePercentSnapshot" to complianceConfig.caseMarketPlatformFeePercent.coerceIn(0.0, 25.0),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -7536,6 +7545,43 @@ class HireAdvocateRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (newStatus == RequirementStatus.MODERATED_REMOVED || newStatus == RequirementStatus.OPEN) {
+                val bidSnap = db.collection("case_bids")
+                    .whereEqualTo("requirementId", requirement.id)
+                    .get()
+                    .await()
+                val batch = db.batch()
+                var changedBids = 0
+                bidSnap.documents.forEach { doc ->
+                    val curBidSt = doc.getString("status")
+                    if (newStatus == RequirementStatus.MODERATED_REMOVED &&
+                        (curBidSt == BidStatus.PENDING.wireValue || curBidSt == BidStatus.SHORTLISTED.wireValue)
+                    ) {
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "status" to BidStatus.MODERATED_REMOVED.wireValue,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        changedBids++
+                    } else if (newStatus == RequirementStatus.OPEN &&
+                        curBidSt == BidStatus.MODERATED_REMOVED.wireValue
+                    ) {
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "status" to BidStatus.PENDING.wireValue,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        changedBids++
+                    }
+                }
+                if (changedBids > 0) {
+                    batch.commit().await()
+                }
+            }
             sendNotification(
                 recipientId = requirement.clientId,
                 recipientRole = requirement.postedByRole,

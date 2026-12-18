@@ -792,6 +792,10 @@ class HireAdvocateViewModel(
         viewModelScope.launch {
             val lang = preferences.value.languageCode
             val existing = (userProfileState.value as? UiState.Success)?.data
+            if (existing != null && !_isAdmin.value && existing.role != role.wireValue) {
+                showMessage("Only Super Admin can change your account role after registration.")
+                return@launch
+            }
             val res = if (existing == null) {
                 repository.createUserProfile(
                     displayName = displayName.ifBlank { currentUserDisplayName },
@@ -831,6 +835,16 @@ class HireAdvocateViewModel(
                 preferencesManager.setLanguage(registration.preferredLanguage)
                 val existingUser = (userProfileState.value as? UiState.Success)?.data
                 val existingAdvocate = (myAdvocateProfileState.value as? UiState.Success)?.data
+                val requestedRole = when (registration) {
+                    is PendingManualRegistration.Client -> UserRole.CLIENT
+                    is PendingManualRegistration.Advocate -> UserRole.ADVOCATE
+                    is PendingManualRegistration.Agent -> UserRole.AGENT
+                }
+                if (existingUser != null && !_isAdmin.value && existingUser.role != requestedRole.wireValue) {
+                    showMessage("This account is already registered as ${existingUser.role}. Only Super Admin can change roles after registration.")
+                    onComplete(false)
+                    return@launch
+                }
 
                 val userResult = when (registration) {
                     is PendingManualRegistration.Client -> {
@@ -1605,7 +1619,7 @@ class HireAdvocateViewModel(
         if (!_isAdmin.value) return
         viewModelScope.launch {
             repository.adminSaveComplianceConfig(config)
-                .onSuccess { showMessage("BCI Rule 36 compliance settings saved & logged.") }
+                .onSuccess { showMessage("Case Market & compliance settings saved & logged.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save compliance settings") }
         }
     }
@@ -2489,8 +2503,9 @@ class HireAdvocateViewModel(
                 complianceConfig = complianceConfig.value
             ).onSuccess { newId ->
                 _selectedRequirementId.value = newId
+                val postFee = complianceConfig.value.caseMarketPostingFeeInr
                 showMessage(
-                    if (editingRequirementId.isNullOrBlank()) "Case Requirement published on Case Market (₹0 fee)."
+                    if (editingRequirementId.isNullOrBlank()) "Case Requirement published on Case Market (₹$postFee fee)."
                     else "Case Requirement brief updated."
                 )
                 onSaved?.invoke(newId)
@@ -2536,7 +2551,8 @@ class HireAdvocateViewModel(
                 isSealed = isSealed,
                 complianceConfig = complianceConfig.value
             ).onSuccess {
-                showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹0 bidding fee).")
+                val bidFee = complianceConfig.value.caseMarketBidFeeInr
+                showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹$bidFee bidding fee).")
                 onSubmitted?.invoke()
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Unable to submit bid.")

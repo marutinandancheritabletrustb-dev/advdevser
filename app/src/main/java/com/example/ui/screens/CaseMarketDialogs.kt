@@ -76,6 +76,9 @@ fun PostOrEditRequirementDialog(
     existing: CaseRequirement?,
     activeLocation: ResolvedLocation,
     sealedBidsEnabled: Boolean,
+    postingFeeInr: Long = 0L,
+    sealedBidFeeInr: Long = 0L,
+    platformFeePercent: Double = 0.0,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -115,13 +118,16 @@ fun PostOrEditRequirementDialog(
     var sealAllBids by remember(existing) { mutableStateOf(existing?.sealAllBids ?: false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    val postFeeBadge = if (postingFeeInr <= 0L) "₹0" else "₹$postingFeeInr Fee"
+    val feePctText = if (platformFeePercent <= 0.0) "0% commission" else String.format(Locale.US, "%.1f%% platform fee on award", platformFeePercent)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = if (existing == null) "Post Case Requirement (₹0)" else "Edit Case Requirement",
+                    text = if (existing == null) "Post Case Requirement ($postFeeBadge)" else "Edit Case Requirement",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -136,7 +142,7 @@ fun PostOrEditRequirementDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Describe your legal requirement cleanly. BCI Rule 36: ₹0 posting fee, 0% commission.",
+                    text = "Describe your legal requirement clearly. Posting fee: ${if (postingFeeInr <= 0L) "₹0" else "₹$postingFeeInr"} • $feePctText.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -299,7 +305,8 @@ fun PostOrEditRequirementDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text("Seal All Bids (Free Privacy)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                val sealedLabel = if (sealedBidFeeInr <= 0L) "Free Privacy" else "₹$sealedBidFeeInr Fee"
+                                Text("Seal All Bids ($sealedLabel)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     "Keeps competitor bid prices & strategies hidden from other advocates.",
                                     style = MaterialTheme.typography.labelSmall,
@@ -369,6 +376,9 @@ fun SubmitOrEditBidDialog(
     existingBid: CaseBid?,
     distanceKm: Double,
     sealedBidsEnabled: Boolean,
+    bidFeeInr: Long = 0L,
+    sealedBidFeeInr: Long = 0L,
+    platformFeePercent: Double = 0.0,
     onDismiss: () -> Unit,
     onSubmit: (
         proposedFeeInr: Long,
@@ -409,12 +419,16 @@ fun SubmitOrEditBidDialog(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    val parsedFee = feeText.toLongOrNull() ?: 0L
+    val estPlatformCut = kotlin.math.round(parsedFee * (platformFeePercent.coerceIn(0.0, 25.0) / 100.0)).toLong()
+    val bidFeeTag = if (bidFeeInr <= 0L) "₹0" else "₹$bidFeeInr Fee"
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
                 Text(
-                    text = if (existingBid == null) "Submit Bid Proposal (₹0)" else "Update Your Bid",
+                    text = if (existingBid == null) "Submit Bid Proposal ($bidFeeTag)" else "Update Your Bid",
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -454,6 +468,23 @@ fun SubmitOrEditBidDialog(
                         colors = AppDesignTokens.outlinedTextFieldColors(),
                         modifier = Modifier.weight(0.8f).testTag("bid_days_input")
                     )
+                }
+
+                if (platformFeePercent > 0.0 && parsedFee > 0L) {
+                    Surface(
+                        shape = AppDesignTokens.InputShape,
+                        color = semantic.infoBg.copy(alpha = 0.65f),
+                        border = BorderStroke(0.8.dp, semantic.info.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Platform Fee (${String.format(Locale.US, "%.1f", platformFeePercent)}%): ₹$estPlatformCut • Net Est.: ₹${(parsedFee - estPlatformCut).coerceAtLeast(0L)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.info,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -567,7 +598,8 @@ fun SubmitOrEditBidDialog(
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.onGoldBg, modifier = Modifier.size(14.dp))
-                                    Text("Sealed Bid Privacy (₹0)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    val sealedFeeLabel = if (sealedBidFeeInr <= 0L) "₹0" else "₹$sealedBidFeeInr Fee"
+                                    Text("Sealed Bid Privacy ($sealedFeeLabel)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                 }
                                 Text(
                                     "Only the posting Client/Agent & Super Admin can read this proposal.",
@@ -630,11 +662,14 @@ fun SubmitOrEditBidDialog(
 fun AwardBidConfirmDialog(
     requirement: CaseRequirement,
     enrichedBid: EnrichedCaseBid,
+    platformFeePercent: Double = 0.0,
     onDismiss: () -> Unit,
     onConfirmAward: () -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     val bid = enrichedBid.bid
+    val activePct = if (platformFeePercent > 0.0) platformFeePercent else bid.platformFeePercentSnapshot
+    val feeShare = kotlin.math.round(bid.proposedFeeInr * (activePct.coerceIn(0.0, 25.0) / 100.0)).toLong()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -657,6 +692,11 @@ fun AwardBidConfirmDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("• Proposed Fee: ₹${bid.proposedFeeInr} (${bid.estimatedDays} days)", style = MaterialTheme.typography.bodySmall)
+                        if (activePct > 0.0) {
+                            Text("• Platform Facilitation Fee (${String.format(Locale.US, "%.1f", activePct)}%): ₹$feeShare", style = MaterialTheme.typography.bodySmall, color = semantic.gold)
+                        } else {
+                            Text("• Platform Fee: ₹0 (BCI Rule 36 Compliant)", style = MaterialTheme.typography.bodySmall, color = semantic.escrow)
+                        }
                         Text("• Distance: ${formatDistanceKm(enrichedBid.liveDistanceKm)} • Rating: ${String.format(Locale.US, "%.1f", enrichedBid.liveRating)}★ (${enrichedBid.liveReviewCount})", style = MaterialTheme.typography.bodySmall)
                         Text("• Milestones: ${bid.proposedMilestones.size.coerceAtLeast(1)} stage(s) auto-created", style = MaterialTheme.typography.bodySmall)
                         Text("• Address: ${enrichedBid.liveChamberAddress}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

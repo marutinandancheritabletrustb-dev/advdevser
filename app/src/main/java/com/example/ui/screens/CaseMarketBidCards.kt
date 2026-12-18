@@ -65,6 +65,7 @@ fun EnrichedCaseBidCard(
     item: EnrichedCaseBid,
     revealContactBeforeAward: Boolean,
     canMutateBids: Boolean,
+    platformFeePercent: Double = 0.0,
     onViewAdvocateProfile: () -> Unit,
     onShortlistBid: (Boolean) -> Unit,
     onAwardBid: () -> Unit,
@@ -211,7 +212,14 @@ fun EnrichedCaseBidCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Proposed Fee (₹0 Platform Fee)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val effectivePct = if (platformFeePercent > 0.0) platformFeePercent else bid.platformFeePercentSnapshot
+                        val feeLabel = if (effectivePct <= 0.0) {
+                            "Proposed Fee (₹0 Platform Fee)"
+                        } else {
+                            val cut = kotlin.math.round(bid.proposedFeeInr * (effectivePct.coerceIn(0.0, 25.0) / 100.0)).toLong()
+                            "Proposed Fee (${String.format(Locale.US, "%.1f", effectivePct)}% Platform Fee: ₹$cut)"
+                        }
+                        Text(feeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("₹${bid.proposedFeeInr}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = semantic.escrow)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

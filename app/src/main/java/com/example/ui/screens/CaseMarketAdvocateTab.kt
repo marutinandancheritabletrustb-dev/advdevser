@@ -135,8 +135,9 @@ fun AdvocateCaseMarketView(
                     fontWeight = FontWeight.Bold,
                     color = semantic.onHero
                 )
+                val bidFeeDesc = if (complianceConfig.caseMarketBidFeeInr <= 0L) "₹0 fee" else "₹${complianceConfig.caseMarketBidFeeInr} bid fee"
                 Text(
-                    text = "Review anonymized Client/Agent briefs, submit ₹0 fee proposals with clear milestones, and win confirmed Matter Workspaces.",
+                    text = "Review anonymized Client/Agent briefs, submit $bidFeeDesc proposals with clear milestones, and win confirmed Matter Workspaces.",
                     style = MaterialTheme.typography.bodySmall,
                     color = semantic.onHeroMuted
                 )
@@ -347,8 +348,15 @@ fun AdvocateCaseMarketView(
                                                 ) {
                                                     Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(6.dp))
+                                                    val submitLabel = if (myExistingBid != null) {
+                                                        "Update My Bid"
+                                                    } else if (complianceConfig.caseMarketBidFeeInr <= 0L) {
+                                                        "Submit ₹0 Fee Bid"
+                                                    } else {
+                                                        "Submit Bid (₹${complianceConfig.caseMarketBidFeeInr} Fee)"
+                                                    }
                                                     Text(
-                                                        text = if (myExistingBid != null) "Update My Bid" else "Submit ₹0 Fee Bid",
+                                                        text = submitLabel,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
@@ -487,6 +495,9 @@ fun AdvocateCaseMarketView(
             existingBid = myBidsByReqId[req.id],
             distanceKm = distKm,
             sealedBidsEnabled = complianceConfig.sealedBidsEnabled,
+            bidFeeInr = complianceConfig.caseMarketBidFeeInr,
+            sealedBidFeeInr = complianceConfig.caseMarketSealedBidFeeInr,
+            platformFeePercent = complianceConfig.caseMarketPlatformFeePercent,
             onDismiss = { activeBidTarget = null },
             onSubmit = { fee, days, summary, milestones, sealed ->
                 onSubmitOrUpdateBid(req, fee, days, summary, milestones, sealed)

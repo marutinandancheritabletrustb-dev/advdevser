@@ -505,9 +505,19 @@ data class PlatformComplianceConfig(
     val revealBidderContactBeforeAward: Boolean = true,
     val maxOpenRequirementsPerClient: Long = 10L,
     val maxActiveBidsPerAdvocate: Long = 25L,
+    val caseMarketPostingFeeInr: Long = 0L,
+    val caseMarketBidFeeInr: Long = 0L,
+    val caseMarketSealedBidFeeInr: Long = 0L,
+    val caseMarketPlatformFeePercent: Double = 0.0,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val hasAnyCaseMarketFee: Boolean
+        get() = caseMarketPostingFeeInr > 0L ||
+            caseMarketBidFeeInr > 0L ||
+            caseMarketSealedBidFeeInr > 0L ||
+            caseMarketPlatformFeePercent > 0.0
+}
 
 enum class NotificationCategory(val wireValue: String, val label: String) {
     PAYMENT("PAYMENT", "Payments & Escrow"),
@@ -1344,6 +1354,7 @@ data class CaseRequirement(
     val linkedEnquiryId: String? = null,
     val closingAtMillis: Long? = null,
     val moderationReason: String? = null,
+    val platformPostingFeeInr: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -1377,6 +1388,8 @@ data class CaseBid(
     val isSealed: Boolean = false,
     val status: String = "PENDING",
     val clientNote: String? = null,
+    val platformBidFeeInr: Long = 0L,
+    val platformFeePercentSnapshot: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

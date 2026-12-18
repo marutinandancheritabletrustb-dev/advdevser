@@ -1881,17 +1881,7 @@ private fun AuthenticatedHireAdvocateShell(
                                 onSubmitEnquiry = { openSubmitEnquirySafely(it) },
                                 onOpenEnquiryWork = { activeTab = MainTab.WORK },
                                 onOpenPayments = { subScreen = ActiveSubScreen.Payments },
-                                onOpenAdminConsole = { vm.setAdminMode(true) },
-                                onSwitchToAdvocateSetup = {
-                                    vm.completeOnboardingRole(
-                                        role = UserRole.ADVOCATE,
-                                        displayName = profile.displayName,
-                                        phone = profile.phone,
-                                        city = profile.city,
-                                        state = profile.state
-                                    )
-                                    subScreen = ActiveSubScreen.EditAdvocateProfile
-                                }
+                                onOpenAdminConsole = { vm.setAdminMode(true) }
                             )
 
                             UserRole.ADVOCATE -> AdvocateDashboardScreen(
@@ -2042,14 +2032,16 @@ private fun AuthenticatedHireAdvocateShell(
                             onUnblockUser = { vm.unblockUser(it) },
                             onShowToast = { vm.showMessage(it) },
                             onSwitchRole = { newRole ->
-                                vm.completeOnboardingRole(
-                                    role = newRole,
-                                    displayName = profile.displayName,
-                                    phone = profile.phone,
-                                    city = profile.city,
-                                    state = profile.state
-                                )
-                                activeTab = MainTab.HOME
+                                if (isAdmin) {
+                                    vm.completeOnboardingRole(
+                                        role = newRole,
+                                        displayName = profile.displayName,
+                                        phone = profile.phone,
+                                        city = profile.city,
+                                        state = profile.state
+                                    )
+                                    activeTab = MainTab.HOME
+                                }
                             },
                             onSelectLanguage = { vm.setLanguage(it) },
                             onToggleDarkTheme = { vm.setDarkTheme(it) },

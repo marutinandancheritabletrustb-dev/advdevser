@@ -236,17 +236,18 @@ private fun ClientAgentCaseMarketView(
                         fontWeight = FontWeight.Bold,
                         color = semantic.onHero
                     )
+                    val postFeeLabel = if (complianceConfig.caseMarketPostingFeeInr <= 0L) "₹0" else "₹${complianceConfig.caseMarketPostingFeeInr}"
                     Text(
                         text = if (role == UserRole.AGENT) {
-                            "Publish authorized client briefs to invite nearby Advocate bids. Compare map distance, rating, address, and contact before awarding."
+                            "Publish authorized client briefs to invite nearby Advocate bids ($postFeeLabel posting fee). Compare map distance, rating, address, and contact before awarding."
                         } else {
-                            "Post your legal requirement for ₹0. Advocates submit transparent proposals with fees, timelines & milestones."
+                            "Post your legal requirement ($postFeeLabel posting fee). Advocates submit transparent proposals with fees, timelines & milestones."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = semantic.onHeroMuted
                     )
                     PremiumPrimaryButton(
-                        text = "Post New Case Requirement (₹0)",
+                        text = "Post New Case Requirement ($postFeeLabel)",
                         onClick = { editingRequirement = null; showPostDialog = true },
                         enabled = complianceConfig.caseMarketEnabled,
                         icon = Icons.Filled.Add,
@@ -292,7 +293,11 @@ private fun ClientAgentCaseMarketView(
                         EmptyStateCard(
                             icon = Icons.Filled.Gavel,
                             title = "No case requirements posted yet",
-                            subtitle = "Post a legal brief to receive competitive ₹0-commission fee proposals from nearby enrolled Advocates.",
+                            subtitle = if (complianceConfig.caseMarketPlatformFeePercent <= 0.0) {
+                                "Post a legal brief to receive competitive ₹0-commission fee proposals from nearby enrolled Advocates."
+                            } else {
+                                "Post a legal brief to receive competitive fee proposals from nearby enrolled Advocates."
+                            },
                             actionLabel = if (complianceConfig.caseMarketEnabled) "Post Case Requirement" else null,
                             onAction = if (complianceConfig.caseMarketEnabled) { { editingRequirement = null; showPostDialog = true } } else null,
                             illustrationRes = R.drawable.img_empty_chambers_1797421712140
@@ -378,6 +383,9 @@ private fun ClientAgentCaseMarketView(
             existing = editingRequirement,
             activeLocation = activeLocation,
             sealedBidsEnabled = complianceConfig.sealedBidsEnabled,
+            postingFeeInr = complianceConfig.caseMarketPostingFeeInr,
+            sealedBidFeeInr = complianceConfig.caseMarketSealedBidFeeInr,
+            platformFeePercent = complianceConfig.caseMarketPlatformFeePercent,
             onDismiss = { showPostDialog = false },
             onSave = { title, area, court, desc, urg, bt, minB, maxB, city, dist, st, lat, lon, sealed ->
                 onPostOrUpdateRequirement(editingRequirement?.id, title, area, court, desc, urg, bt, minB, maxB, city, dist, st, lat, lon, sealed)
@@ -555,6 +563,7 @@ private fun RequirementBidsInspector(
                             item = item,
                             revealContactBeforeAward = complianceConfig.revealBidderContactBeforeAward,
                             canMutateBids = true,
+                            platformFeePercent = complianceConfig.caseMarketPlatformFeePercent,
                             onViewAdvocateProfile = { onViewAdvocateProfile(item) },
                             onShortlistBid = { shortlist -> onShortlistBid(item.bid, shortlist) },
                             onAwardBid = { awardConfirmBid = item },
@@ -572,6 +581,7 @@ private fun RequirementBidsInspector(
         AwardBidConfirmDialog(
             requirement = requirement,
             enrichedBid = confirmTarget,
+            platformFeePercent = complianceConfig.caseMarketPlatformFeePercent,
             onDismiss = { awardConfirmBid = null },
             onConfirmAward = {
                 onAwardBid(confirmTarget.bid, allEnriched.map { it.bid })

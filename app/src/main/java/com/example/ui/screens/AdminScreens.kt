@@ -675,6 +675,13 @@ fun SuperAdminConsoleScreen(
                             auditLogs = auditLogsList,
                             caseRequirements = caseReqsList,
                             caseBids = caseBidsList,
+                            disputes = disputesList,
+                            reviews = reviews,
+                            emailOutbox = emailOutboxList,
+                            isSyncing = listOf(
+                                usersState, advocatesState, enquiriesState, paymentsState,
+                                withdrawalsState, complaintsState, auditLogsState, disputesState
+                            ).any { it is UiState.Loading },
                             onShowMessage = onShowMessage
                         )
 
@@ -686,8 +693,7 @@ fun SuperAdminConsoleScreen(
                                 createUserInitialRole = role
                                 createUserDialogError = null
                                 showCreateUserDialog = true
-                            },
-                            onPromoteToAdmin = onAdminPromoteUserToAdmin
+                            }
                         )
 
                         AdminSection.VERIFICATIONS -> AdminVerificationsTab(
@@ -1097,8 +1103,7 @@ private fun AdminUsersTab(
     currentAdminUid: String,
     usersState: UiState<List<UserProfile>>,
     onToggleUserStatus: (UserProfile) -> Unit,
-    onOpenCreateUserOrAdmin: (ProvisionableRole) -> Unit,
-    onPromoteToAdmin: (UserProfile) -> Unit
+    onOpenCreateUserOrAdmin: (ProvisionableRole) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     var search by remember { mutableStateOf("") }
@@ -1238,38 +1243,26 @@ private fun AdminUsersTab(
                                     if (!user.agencyName.isNullOrBlank()) {
                                         Text("Agency: ${user.agencyName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                                    ) {
-                                        if (user.role != "ADMIN" && !isSuspended) {
-                                            OutlinedButton(
-                                                onClick = { onPromoteToAdmin(user) },
-                                                shape = AppDesignTokens.InputShape,
-                                                border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.7f)),
-                                                modifier = Modifier
-                                                    .height(48.dp)
-                                                    .testTag("admin_users_promote_$uid")
-                                            ) {
-                                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp), tint = semantic.gold)
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Make Admin", fontWeight = FontWeight.SemiBold)
+                                    if (canSuspendToggle || isPrimaryEmail) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                        ) {
+                                            if (canSuspendToggle) {
+                                                OutlinedButton(
+                                                    onClick = { onToggleUserStatus(user) },
+                                                    shape = AppDesignTokens.InputShape,
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = if (isSuspended) semantic.success else semantic.error
+                                                    ),
+                                                    border = BorderStroke(1.dp, (if (isSuspended) semantic.success else semantic.error).copy(alpha = 0.5f)),
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text(if (isSuspended) "Reactivate Account" else "Suspend Account", fontWeight = FontWeight.SemiBold)
+                                                }
+                                            } else if (isPrimaryEmail) {
+                                                PremiumStatusPill(label = "Primary Admin", foreground = semantic.gold, background = semantic.goldBg)
                                             }
-                                        }
-                                        if (canSuspendToggle) {
-                                            OutlinedButton(
-                                                onClick = { onToggleUserStatus(user) },
-                                                shape = AppDesignTokens.InputShape,
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = if (isSuspended) semantic.success else semantic.error
-                                                ),
-                                                border = BorderStroke(1.dp, (if (isSuspended) semantic.success else semantic.error).copy(alpha = 0.5f)),
-                                                modifier = Modifier.height(48.dp)
-                                            ) {
-                                                Text(if (isSuspended) "Reactivate Account" else "Suspend Account", fontWeight = FontWeight.SemiBold)
-                                            }
-                                        } else if (isPrimaryEmail) {
-                                            PremiumStatusPill(label = "Primary Admin", foreground = semantic.gold, background = semantic.goldBg)
                                         }
                                     }
                                 }
