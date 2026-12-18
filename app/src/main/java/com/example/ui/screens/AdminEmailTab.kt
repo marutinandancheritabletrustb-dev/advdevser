@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,13 +21,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.OpenInNew
@@ -37,12 +44,17 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,10 +74,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.DirectEmailConfig
+import com.example.core.DirectEmailSender
+import com.example.core.DirectEmailTransport
 import com.example.core.EmailNotificationEngine
+import com.example.core.SmtpSecurityMode
 import com.example.data.EmailDeliveryMode
 import com.example.data.EmailDeliveryStatus
 import com.example.data.EmailEventCategory
@@ -84,28 +103,48 @@ import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.appColors
 
-private enum class EmailAdminSubTab(val label: String) {
-    OUTBOX("Outbox Queue"),
-    EVENTS("Event Triggers (13)"),
-    SETTINGS("Sender & SMTP")
+private enum class EmailAdminSubTab {
+    OUTBOX,
+    DELIVERY_SETUP,
+    EVENTS
 }
 
 private enum class OutboxFilter(val label: String) {
     ALL("All"),
-    QUEUED("Queued"),
-    PENDING_RELAY("Pending Relay"),
+    ACTION_NEEDED("Pending"),
     SENT("Sent"),
-    FAILED("Failed")
+    FAILED("Failed"),
+    SANDBOX("Sandbox")
 }
 
 @Composable
 fun AdminEmailTab(
     adminEmail: String,
     emailSettings: EmailSettings,
+    directEmailConfig: DirectEmailConfig,
     outbox: List<EmailOutboxRecord>,
     users: List<UserProfile>,
+    emailBusy: Boolean,
+    feedback: Pair<Boolean, String>?,
+    onClearFeedback: () -> Unit,
     onSaveSettings: (EmailSettings) -> Unit,
-    onSendTestEmail: (toEmail: String, recipientName: String, eventType: EmailEventType) -> Unit,
+    onSaveDirectEmailConfig: (DirectEmailConfig, String?, Boolean) -> Unit,
+    onTestDirectConnection: (DirectEmailConfig, String?) -> Unit,
+    onSendTestEmail: (toEmail: String, recipientName: String, eventType: EmailEventType, bypassSandbox: Boolean) -> Unit,
+    onComposeAndSendEmail: (
+        toEmail: String,
+        recipientName: String,
+        recipientUid: String?,
+        recipientRole: String,
+        subject: String,
+        body: String,
+        categoryLabel: String,
+        referenceId: String?,
+        queueOnly: Boolean,
+        onComplete: (Boolean) -> Unit
+    ) -> Unit,
+    onDispatchRecord: (EmailOutboxRecord, String?) -> Unit,
+    onDispatchPendingQueue: () -> Unit,
     onUpdateRecord: (
         record: EmailOutboxRecord,
         nextStatus: EmailDeliveryStatus,
@@ -123,8 +162,10 @@ fun AdminEmailTab(
     var searchQuery by remember { mutableStateOf("") }
     var inspectedRecord by remember { mutableStateOf<EmailOutboxRecord?>(null) }
     var showTestDialog by remember { mutableStateOf(false) }
+    var testDialogInitialEvent by remember { mutableStateOf(EmailEventType.WITHDRAWAL_SETTLED) }
+    var showComposeDialog by remember { mutableStateOf(false) }
 
-    // Editable settings state synced with Firestore
+    // Cloud policy editable state synced with Firestore
     var masterEnabled by remember { mutableStateOf(emailSettings.masterEmailEnabled) }
     var sandboxHold by remember { mutableStateOf(emailSettings.sandboxHoldMode) }
     var senderName by remember { mutableStateOf(emailSettings.senderName) }
@@ -145,18 +186,77 @@ fun AdminEmailTab(
         enabledEvents = emailSettings.enabledEvents.toSet()
     }
 
+    // Local encrypted direct delivery draft state synced with DataStore
+    var directEnabled by remember { mutableStateOf(directEmailConfig.enabled) }
+    var directTransport by remember { mutableStateOf(directEmailConfig.transport) }
+    var directPresetId by remember { mutableStateOf(directEmailConfig.presetId) }
+    var smtpHost by remember { mutableStateOf(directEmailConfig.smtpHost) }
+    var smtpPortText by remember { mutableStateOf(directEmailConfig.smtpPort.toString()) }
+    var smtpSecurity by remember { mutableStateOf(directEmailConfig.securityMode) }
+    var smtpUser by remember { mutableStateOf(directEmailConfig.username.ifBlank { adminEmail }) }
+    var apiEndpoint by remember { mutableStateOf(directEmailConfig.apiEndpoint) }
+    var autoDispatchLive by remember { mutableStateOf(directEmailConfig.autoDispatchLiveEmails) }
+    var secretInput by remember { mutableStateOf("") }
+    var secretVisible by remember { mutableStateOf(false) }
+    var showGmailGuide by remember { mutableStateOf(false) }
+
+    LaunchedEffect(directEmailConfig) {
+        directEnabled = directEmailConfig.enabled
+        directTransport = directEmailConfig.transport
+        directPresetId = directEmailConfig.presetId
+        smtpHost = directEmailConfig.smtpHost
+        smtpPortText = directEmailConfig.smtpPort.toString()
+        smtpSecurity = directEmailConfig.securityMode
+        smtpUser = directEmailConfig.username.ifBlank { adminEmail }
+        apiEndpoint = directEmailConfig.apiEndpoint
+        autoDispatchLive = directEmailConfig.autoDispatchLiveEmails
+    }
+
+    val draftDirectConfig = remember(
+        directEnabled,
+        directTransport,
+        directPresetId,
+        smtpHost,
+        smtpPortText,
+        smtpSecurity,
+        smtpUser,
+        directEmailConfig.hasSavedSecret,
+        secretInput,
+        apiEndpoint,
+        autoDispatchLive
+    ) {
+        DirectEmailConfig(
+            enabled = directEnabled,
+            transport = directTransport,
+            presetId = directPresetId,
+            smtpHost = smtpHost.trim(),
+            smtpPort = smtpPortText.toIntOrNull()?.coerceIn(1, 65535) ?: smtpSecurity.defaultPort,
+            securityMode = smtpSecurity,
+            username = smtpUser.trim(),
+            hasSavedSecret = directEmailConfig.hasSavedSecret || secretInput.isNotBlank(),
+            apiEndpoint = apiEndpoint.trim(),
+            autoDispatchLiveEmails = autoDispatchLive
+        )
+    }
+
     val userEmailByUid = remember(users) {
         users.associate { it.id to it.email }
     }
 
-    val queuedCount = remember(outbox) {
-        outbox.count { it.status == EmailDeliveryStatus.SANDBOX_QUEUED.wireValue || it.status == EmailDeliveryStatus.QUEUED.wireValue }
+    val pendingActionCount = remember(outbox) {
+        outbox.count {
+            it.status == EmailDeliveryStatus.QUEUED.wireValue ||
+                it.status == EmailDeliveryStatus.PENDING_RELAY.wireValue
+        }
     }
-    val pendingRelayCount = remember(outbox) {
-        outbox.count { it.status == EmailDeliveryStatus.PENDING_RELAY.wireValue }
+    val sandboxCount = remember(outbox) {
+        outbox.count { it.status == EmailDeliveryStatus.SANDBOX_QUEUED.wireValue }
     }
     val sentCount = remember(outbox) {
-        outbox.count { it.status == EmailDeliveryStatus.SENT.wireValue || it.status == EmailDeliveryStatus.DISPATCHED_VIA_CLIENT.wireValue }
+        outbox.count {
+            it.status == EmailDeliveryStatus.SENT.wireValue ||
+                it.status == EmailDeliveryStatus.DISPATCHED_VIA_CLIENT.wireValue
+        }
     }
     val failedCount = remember(outbox) {
         outbox.count { it.status == EmailDeliveryStatus.FAILED.wireValue }
@@ -167,10 +267,10 @@ fun AdminEmailTab(
         outbox.filter { rec ->
             val matchesFilter = when (filter) {
                 OutboxFilter.ALL -> true
-                OutboxFilter.QUEUED -> rec.status == EmailDeliveryStatus.SANDBOX_QUEUED.wireValue || rec.status == EmailDeliveryStatus.QUEUED.wireValue
-                OutboxFilter.PENDING_RELAY -> rec.status == EmailDeliveryStatus.PENDING_RELAY.wireValue
+                OutboxFilter.ACTION_NEEDED -> rec.status == EmailDeliveryStatus.QUEUED.wireValue || rec.status == EmailDeliveryStatus.PENDING_RELAY.wireValue
                 OutboxFilter.SENT -> rec.status == EmailDeliveryStatus.SENT.wireValue || rec.status == EmailDeliveryStatus.DISPATCHED_VIA_CLIENT.wireValue
                 OutboxFilter.FAILED -> rec.status == EmailDeliveryStatus.FAILED.wireValue
+                OutboxFilter.SANDBOX -> rec.status == EmailDeliveryStatus.SANDBOX_QUEUED.wireValue
             }
             val matchesQuery = q.isEmpty() ||
                 rec.subjectPreview.lowercase().contains(q) ||
@@ -180,6 +280,10 @@ fun AdminEmailTab(
                 rec.referenceId.orEmpty().lowercase().contains(q)
             matchesFilter && matchesQuery
         }
+    }
+
+    val eventsDirty = remember(enabledEvents, emailSettings.enabledEvents) {
+        enabledEvents != emailSettings.enabledEvents.toSet()
     }
 
     Box(
@@ -225,39 +329,69 @@ fun AdminEmailTab(
                                 }
                                 Column {
                                     Text(
-                                        text = "Transactional Email Control",
+                                        text = "Email Delivery Studio",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = semantic.onHero,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (!emailSettings.masterEmailEnabled) {
-                                            "Master Engine PAUSED • No emails queued"
-                                        } else if (emailSettings.sandboxHoldMode) {
-                                            "SANDBOX OUTBOX HOLD • Testing mode active"
-                                        } else {
-                                            "LIVE TRIGGER EMAIL • Auto-dispatch via /mail"
+                                        text = when {
+                                            !emailSettings.masterEmailEnabled -> "ENGINE PAUSED • Outgoing paused"
+                                            directEmailConfig.isReadyForDirectSend && !emailSettings.sandboxHoldMode ->
+                                                "LIVE DIRECT SEND • ${directEmailConfig.transport.label}"
+                                            directEmailConfig.isReadyForDirectSend ->
+                                                "DIRECT READY + SANDBOX HOLD • Manual / Test Send"
+                                            emailSettings.sandboxHoldMode ->
+                                                "SANDBOX HOLD • Setup Direct SMTP/API to send live"
+                                            else ->
+                                                "SETUP REQUIRED • Configure Direct SMTP / API"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = semantic.goldBright
+                                        color = semantic.goldBright,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
+                        }
+
+                        // Primary Actions Row: Compose + Test
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
-                                onClick = { showTestDialog = true },
+                                onClick = { showComposeDialog = true },
                                 shape = AppDesignTokens.InputShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = semantic.gold,
                                     contentColor = MaterialTheme.colorScheme.onSecondary
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_email_compose_button")
+                            ) {
+                                Icon(Icons.Filled.Create, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Compose Mail", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    testDialogInitialEvent = EmailEventType.WITHDRAWAL_SETTLED
+                                    showTestDialog = true
+                                },
+                                shape = AppDesignTokens.InputShape,
+                                border = BorderStroke(1.dp, semantic.goldBright.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.goldBright),
+                                modifier = Modifier
+                                    .weight(0.8f)
+                                    .height(48.dp)
                                     .testTag("admin_email_send_test_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Test", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Test Mail", fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -266,10 +400,10 @@ fun AdminEmailTab(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            EmailKpiTile("Total", outbox.size.toString(), semantic.onHero, Modifier.weight(1f))
-                            EmailKpiTile("Queued", queuedCount.toString(), semantic.goldBright, Modifier.weight(1f))
-                            EmailKpiTile("Relay", pendingRelayCount.toString(), semantic.warning, Modifier.weight(1f))
                             EmailKpiTile("Sent", sentCount.toString(), semantic.success, Modifier.weight(1f))
+                            EmailKpiTile("Pending", pendingActionCount.toString(), semantic.goldBright, Modifier.weight(1f))
+                            EmailKpiTile("Sandbox", sandboxCount.toString(), semantic.onHero, Modifier.weight(1f))
+                            EmailKpiTile("Failed", failedCount.toString(), if (failedCount > 0) semantic.error else semantic.onHeroMuted, Modifier.weight(1f))
                         }
 
                         // Privilege-Safe Notice
@@ -285,10 +419,57 @@ fun AdminEmailTab(
                             ) {
                                 Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = "BSA 2023 s.132 Guard: Private chats & legal documents are strictly excluded from emails. Only payment, payout, dispute, verification & archival notices are dispatched.",
+                                    text = "BSA 2023 s.132 Guard: Private chats & legal files stay out of email. Credentials are Keystore-encrypted on your Admin device only.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = semantic.onHeroMuted
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (emailBusy) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = semantic.gold,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
+            }
+
+            // Live Feedback Banner
+            if (feedback != null) {
+                item {
+                    val (isOk, msg) = feedback
+                    Surface(
+                        shape = AppDesignTokens.CardShape,
+                        color = if (isOk) semantic.successBg else semantic.errorBg,
+                        border = BorderStroke(1.dp, (if (isOk) semantic.success else semantic.error).copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOk) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (isOk) semantic.success else semantic.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onClearFeedback) {
+                                Icon(Icons.Filled.Close, contentDescription = "Dismiss status message", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -303,36 +484,134 @@ fun AdminEmailTab(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    EmailAdminSubTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = activeSubTab == tab,
-                            onClick = { activeSubTab = tab },
-                            label = { Text(tab.label, fontWeight = if (activeSubTab == tab) FontWeight.SemiBold else FontWeight.Normal) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = when (tab) {
-                                        EmailAdminSubTab.OUTBOX -> Icons.Filled.MarkEmailUnread
-                                        EmailAdminSubTab.EVENTS -> Icons.Filled.Tune
-                                        EmailAdminSubTab.SETTINGS -> Icons.Filled.Settings
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("admin_email_subtab_${tab.name.lowercase()}")
-                        )
-                    }
+                    FilterChip(
+                        selected = activeSubTab == EmailAdminSubTab.OUTBOX,
+                        onClick = { activeSubTab = EmailAdminSubTab.OUTBOX },
+                        label = {
+                            Text(
+                                text = "Outbox (${outbox.size})",
+                                fontWeight = if (activeSubTab == EmailAdminSubTab.OUTBOX) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.MarkEmailUnread, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.testTag("admin_email_subtab_outbox")
+                    )
+                    FilterChip(
+                        selected = activeSubTab == EmailAdminSubTab.DELIVERY_SETUP,
+                        onClick = { activeSubTab = EmailAdminSubTab.DELIVERY_SETUP },
+                        label = {
+                            Text(
+                                text = if (directEmailConfig.isReadyForDirectSend) "Delivery Setup ✓" else "Delivery Setup •",
+                                fontWeight = if (activeSubTab == EmailAdminSubTab.DELIVERY_SETUP) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.testTag("admin_email_subtab_settings")
+                    )
+                    FilterChip(
+                        selected = activeSubTab == EmailAdminSubTab.EVENTS,
+                        onClick = { activeSubTab = EmailAdminSubTab.EVENTS },
+                        label = {
+                            Text(
+                                text = "Events (${EmailEventType.entries.size})",
+                                fontWeight = if (activeSubTab == EmailAdminSubTab.EVENTS) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.testTag("admin_email_subtab_events")
+                    )
                 }
             }
 
             when (activeSubTab) {
                 EmailAdminSubTab.OUTBOX -> {
+                    if (!directEmailConfig.isReadyForDirectSend) {
+                        item {
+                            PremiumSurfaceCard(accentBorder = semantic.warning.copy(alpha = 0.55f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Filled.Bolt, contentDescription = null, tint = semantic.warning)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Activate Direct In-App Sending",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Connect Gmail (App Password), custom SMTP, Resend, or Brevo once so every email sends directly from inside the app.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { activeSubTab = EmailAdminSubTab.DELIVERY_SETUP },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Setup")
+                                    }
+                                }
+                            }
+                        }
+                    } else if (pendingActionCount > 0) {
+                        item {
+                            PremiumSurfaceCard(accentBorder = semantic.gold.copy(alpha = 0.6f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "$pendingActionCount Queued / Relay Emails Ready",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Automatically resolve user addresses and dispatch all pending emails directly now.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Button(
+                                        enabled = !emailBusy,
+                                        onClick = onDispatchPendingQueue,
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("admin_email_dispatch_all_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Send All")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             placeholder = { Text("Search recipient, subject, event, or reference ID...") },
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
                             singleLine = true,
                             shape = AppDesignTokens.InputShape,
                             colors = AppDesignTokens.outlinedTextFieldColors(),
@@ -341,6 +620,7 @@ fun AdminEmailTab(
                                 .testTag("admin_email_search_input")
                         )
                     }
+
                     item {
                         Row(
                             modifier = Modifier
@@ -351,10 +631,10 @@ fun AdminEmailTab(
                             OutboxFilter.entries.forEach { f ->
                                 val countLabel = when (f) {
                                     OutboxFilter.ALL -> "${outbox.size}"
-                                    OutboxFilter.QUEUED -> "$queuedCount"
-                                    OutboxFilter.PENDING_RELAY -> "$pendingRelayCount"
+                                    OutboxFilter.ACTION_NEEDED -> "$pendingActionCount"
                                     OutboxFilter.SENT -> "$sentCount"
                                     OutboxFilter.FAILED -> "$failedCount"
+                                    OutboxFilter.SANDBOX -> "$sandboxCount"
                                 }
                                 FilterChip(
                                     selected = filter == f,
@@ -364,34 +644,37 @@ fun AdminEmailTab(
                             }
                         }
                     }
+
                     if (filteredOutbox.isEmpty()) {
                         item {
                             EmptyStateCard(
                                 icon = Icons.Filled.Email,
-                                title = "No Transactional Emails Found",
-                                subtitle = "Payment receipts, payout settlements/failures, dispute alerts, verification decisions, and work completion notices will appear here automatically.",
+                                title = "No Emails Match Filter",
+                                subtitle = "Compose a direct message above or trigger any payment, payout, dispute, verification, or Case Market notification.",
                                 illustrationRes = R.drawable.img_empty_chambers_1797421712140
                             )
                         }
                     } else {
                         items(filteredOutbox, key = { it.id }) { record ->
-                            val lookupEmail = record.recipientEmail?.takeIf { it.contains("@") }
-                                ?: record.to.firstOrNull()?.takeIf { it.contains("@") }
-                                ?: userEmailByUid[record.recipientUid]?.takeIf { it.contains("@") }
+                            val lookupEmail = record.recipientEmail?.takeIf { DirectEmailSender.isValidEmail(it) }
+                                ?: record.to.firstOrNull()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                                ?: userEmailByUid[record.recipientUid]?.takeIf { DirectEmailSender.isValidEmail(it) }
                             EmailOutboxCard(
                                 record = record,
                                 resolvedEmailHint = lookupEmail,
+                                directReady = directEmailConfig.isReadyForDirectSend,
+                                emailBusy = emailBusy,
                                 onInspect = { inspectedRecord = record },
-                                onResolveAndQueue = { email ->
-                                    val nextSt = if (emailSettings.sandboxHoldMode) {
-                                        EmailDeliveryStatus.SANDBOX_QUEUED
+                                onSendDirectly = { email ->
+                                    if (!directEmailConfig.isReadyForDirectSend) {
+                                        activeSubTab = EmailAdminSubTab.DELIVERY_SETUP
+                                        onShowMessage("Configure Direct SMTP or Resend/Brevo API first.")
+                                    } else if (email.isNullOrBlank()) {
+                                        inspectedRecord = record
+                                        onShowMessage("Enter recipient email address to dispatch.")
                                     } else {
-                                        EmailDeliveryStatus.QUEUED
+                                        onDispatchRecord(record, email)
                                     }
-                                    onUpdateRecord(record, nextSt, email, null, null)
-                                },
-                                onMarkSent = {
-                                    onUpdateRecord(record, EmailDeliveryStatus.SENT, lookupEmail, null, null)
                                 },
                                 onOpenMailClient = { email ->
                                     EmailNotificationEngine.openInDeviceEmailClient(
@@ -405,7 +688,7 @@ fun AdminEmailTab(
                                             EmailDeliveryStatus.DISPATCHED_VIA_CLIENT,
                                             email,
                                             EmailDeliveryMode.ADMIN_MANUAL_CLIENT,
-                                            null
+                                            ""
                                         )
                                     }.onFailure { err ->
                                         onShowMessage(err.localizedMessage ?: "No email app found on device.")
@@ -416,115 +699,320 @@ fun AdminEmailTab(
                     }
                 }
 
-                EmailAdminSubTab.EVENTS -> {
+                EmailAdminSubTab.DELIVERY_SETUP -> {
                     item {
-                        PremiumSurfaceCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${enabledEvents.size} of ${EmailEventType.entries.size} Events Active",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Toggle individual user email triggers across the platform.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        onSaveSettings(
-                                            emailSettings.copy(
-                                                masterEmailEnabled = masterEnabled,
-                                                sandboxHoldMode = sandboxHold,
-                                                senderName = senderName,
-                                                senderEmail = senderEmail,
-                                                replyToEmail = replyToEmail,
-                                                smtpProviderLabel = providerLabel,
-                                                footerLegalText = footerLegalText,
-                                                enabledEvents = enabledEvents.toList()
-                                            )
-                                        )
-                                    },
-                                    shape = AppDesignTokens.InputShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("admin_email_save_events_button")
-                                ) {
-                                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Save", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    EmailEventCategory.entries.forEach { category ->
-                        val eventsInCat = EmailEventType.entries.filter { it.category == category }
-                        item(key = "cat_${category.name}") {
-                            PremiumSectionHeader(
-                                title = category.label,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                        items(eventsInCat, key = { it.wireValue }) { ev ->
-                            val isOn = ev.wireValue in enabledEvents
-                            PremiumSurfaceCard(
-                                accentBorder = if (isOn) semantic.success.copy(alpha = 0.45f) else semantic.cardBorder
-                            ) {
+                        PremiumSurfaceCard(accentBorder = if (directEmailConfig.isReadyForDirectSend) semantic.success.copy(alpha = 0.5f) else semantic.cardBorder) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = ev.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        PremiumStatusPill(
-                                            label = "Recipients: ${ev.recipientSummary}",
-                                            foreground = semantic.teal,
-                                            background = semantic.tealBg
+                                            text = "1. Direct In-App Delivery Engine",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = ev.triggerDescription,
+                                            text = "Send real emails directly from this app without opening Gmail app.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    PremiumStatusPill(
+                                        label = if (directEmailConfig.isReadyForDirectSend) "READY" else "NOT SET",
+                                        foreground = if (directEmailConfig.isReadyForDirectSend) semantic.success else semantic.warning,
+                                        background = if (directEmailConfig.isReadyForDirectSend) semantic.successBg else semantic.warningBg
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Enable Direct In-App Sending", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Transmits mail straight via Direct SMTP (TLS/SSL) or HTTPS API.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Switch(
-                                        checked = isOn,
-                                        onCheckedChange = { checked ->
-                                            enabledEvents = if (checked) enabledEvents + ev.wireValue else enabledEvents - ev.wireValue
-                                        },
-                                        modifier = Modifier.testTag("admin_email_event_switch_${ev.wireValue.lowercase()}")
+                                        checked = directEnabled,
+                                        onCheckedChange = { directEnabled = it },
+                                        modifier = Modifier.testTag("admin_email_direct_enable_switch")
                                     )
+                                }
+
+                                // Quick 1-Tap Provider Presets
+                                Text("Quick Provider Presets:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DirectEmailSender.PRESETS.forEach { preset ->
+                                        FilterChip(
+                                            selected = directPresetId == preset.id,
+                                            onClick = {
+                                                directEnabled = true
+                                                directPresetId = preset.id
+                                                directTransport = preset.transport
+                                                smtpHost = preset.host
+                                                smtpPortText = preset.port.toString()
+                                                smtpSecurity = preset.securityMode
+                                                if (preset.apiEndpoint.isNotBlank()) {
+                                                    apiEndpoint = preset.apiEndpoint
+                                                }
+                                                providerLabel = preset.title
+                                                if (preset.id.startsWith("GMAIL") && smtpUser.isBlank()) {
+                                                    smtpUser = adminEmail
+                                                }
+                                            },
+                                            label = { Text(preset.title, maxLines = 1) }
+                                        )
+                                    }
+                                }
+
+                                val activePreset = DirectEmailSender.PRESETS.firstOrNull { it.id == directPresetId }
+                                if (activePreset != null) {
+                                    Surface(
+                                        shape = AppDesignTokens.InputShape,
+                                        color = semantic.tealBg,
+                                        border = BorderStroke(1.dp, semantic.teal.copy(alpha = 0.3f))
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${activePreset.title} • ${activePreset.subtitle}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = semantic.teal,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (activePreset.id.startsWith("GMAIL")) {
+                                                    TextButton(
+                                                        onClick = { showGmailGuide = !showGmailGuide },
+                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                    ) {
+                                                        Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(if (showGmailGuide) "Hide Guide" else "App Password Guide")
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = activePreset.helperTip,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            AnimatedVisibility(visible = showGmailGuide && activePreset.id.startsWith("GMAIL")) {
+                                                Text(
+                                                    text = "1. Open Google Account → Security → turn ON 2-Step Verification.\n2. Search 'App passwords' at myaccount.google.com/apppasswords.\n3. Create app named 'Hire Advocate' & copy the 16-letter password.\n4. Enter your Gmail in Username & paste that 16-letter code below (do not use your regular Gmail login password).",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(top = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (directTransport == DirectEmailTransport.DIRECT_SMTP) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = smtpHost,
+                                            onValueChange = { smtpHost = it },
+                                            label = { Text("SMTP Host") },
+                                            placeholder = { Text("smtp.gmail.com") },
+                                            singleLine = true,
+                                            shape = AppDesignTokens.InputShape,
+                                            colors = AppDesignTokens.outlinedTextFieldColors(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = smtpPortText,
+                                            onValueChange = { smtpPortText = it.filter { ch -> ch.isDigit() }.take(5) },
+                                            label = { Text("Port") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            shape = AppDesignTokens.InputShape,
+                                            colors = AppDesignTokens.outlinedTextFieldColors(),
+                                            modifier = Modifier.width(100.dp)
+                                        )
+                                    }
+
+                                    Text("Encryption / Security:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SmtpSecurityMode.entries.forEach { sec ->
+                                            FilterChip(
+                                                selected = smtpSecurity == sec,
+                                                onClick = {
+                                                    smtpSecurity = sec
+                                                    if (smtpPortText == "465" || smtpPortText == "587" || smtpPortText == "25" || smtpPortText.isBlank()) {
+                                                        smtpPortText = sec.defaultPort.toString()
+                                                    }
+                                                },
+                                                label = { Text(sec.label) }
+                                            )
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = smtpUser,
+                                        onValueChange = { smtpUser = it },
+                                        label = { Text("SMTP Username / Mailbox Email") },
+                                        placeholder = { Text("youraccount@gmail.com") },
+                                        singleLine = true,
+                                        shape = AppDesignTokens.InputShape,
+                                        colors = AppDesignTokens.outlinedTextFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_email_smtp_user_input")
+                                    )
+                                } else if (directTransport == DirectEmailTransport.RESEND_API || directTransport == DirectEmailTransport.BREVO_API) {
+                                    OutlinedTextField(
+                                        value = apiEndpoint,
+                                        onValueChange = { apiEndpoint = it },
+                                        label = { Text("HTTPS API Endpoint") },
+                                        singleLine = true,
+                                        shape = AppDesignTokens.InputShape,
+                                        colors = AppDesignTokens.outlinedTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                if (directTransport != DirectEmailTransport.FIREBASE_EXTENSION) {
+                                    OutlinedTextField(
+                                        value = secretInput,
+                                        onValueChange = { secretInput = it },
+                                        label = {
+                                            Text(
+                                                if (directTransport == DirectEmailTransport.DIRECT_SMTP) {
+                                                    if (directEmailConfig.hasSavedSecret) "App Password / SMTP Password (Saved ✓ — enter to replace)"
+                                                    else "App Password / SMTP Password"
+                                                } else {
+                                                    if (directEmailConfig.hasSavedSecret) "API Secret Key (Saved ✓ — enter to replace)"
+                                                    else "API Secret Key"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { secretVisible = !secretVisible }) {
+                                                Icon(
+                                                    imageVector = if (secretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = "Toggle credential visibility"
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        shape = AppDesignTokens.InputShape,
+                                        colors = AppDesignTokens.outlinedTextFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_email_secret_input")
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text("Auto-Dispatch Admin Triggers Live", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Automatically send emails directly when Admin settles payouts, approves advocates, or updates grievances (while Sandbox Hold is OFF).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = autoDispatchLive,
+                                            onCheckedChange = { autoDispatchLive = it }
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            enabled = !emailBusy,
+                                            onClick = {
+                                                onTestDirectConnection(draftDirectConfig, secretInput.takeIf { it.isNotBlank() })
+                                            },
+                                            shape = AppDesignTokens.InputShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("admin_email_verify_conn_button")
+                                        ) {
+                                            if (emailBusy) {
+                                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Verify SMTP/API", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Button(
+                                            enabled = !emailBusy,
+                                            onClick = {
+                                                onSaveDirectEmailConfig(
+                                                    draftDirectConfig.copy(enabled = true),
+                                                    secretInput.takeIf { it.isNotBlank() },
+                                                    false
+                                                )
+                                                secretInput = ""
+                                            },
+                                            shape = AppDesignTokens.InputShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("admin_email_save_transport_button")
+                                        ) {
+                                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save Transport", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+
+                                    if (directEmailConfig.hasSavedSecret) {
+                                        TextButton(
+                                            onClick = {
+                                                onSaveDirectEmailConfig(draftDirectConfig.copy(enabled = false), null, true)
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Clear Saved Credential From Device", color = semantic.error)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                EmailAdminSubTab.SETTINGS -> {
                     item {
                         PremiumSurfaceCard {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(
-                                    text = "Delivery Mode & Sender Configuration",
+                                    text = "2. Sender Identity & Global Policy",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -538,7 +1026,7 @@ fun AdminEmailTab(
                                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text("Master Transactional Email Engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            "Turn off to pause all outgoing transactional emails globally.",
+                                            "Turn off to pause all outgoing transactional emails platform-wide.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -563,7 +1051,7 @@ fun AdminEmailTab(
                                             Text("Sandbox Hold Mode (Testing)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         }
                                         Text(
-                                            "ON: Queues emails with [SANDBOX TEST] watermark for inspection. OFF: Queues as Live for Firebase Trigger Email (firestore-send-email) auto-SMTP delivery.",
+                                            "ON: Holds auto-events in Sandbox Outbox with [SANDBOX TEST] watermark. OFF: Sends live directly when transport is active.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -607,7 +1095,7 @@ fun AdminEmailTab(
                                 OutlinedTextField(
                                     value = providerLabel,
                                     onValueChange = { providerLabel = it },
-                                    label = { Text("SMTP / Relay Provider Label") },
+                                    label = { Text("Relay Provider Display Label") },
                                     singleLine = true,
                                     shape = AppDesignTokens.InputShape,
                                     colors = AppDesignTokens.outlinedTextFieldColors(),
@@ -625,6 +1113,7 @@ fun AdminEmailTab(
                                 )
 
                                 Button(
+                                    enabled = !emailBusy,
                                     onClick = {
                                         onSaveSettings(
                                             emailSettings.copy(
@@ -650,35 +1139,159 @@ fun AdminEmailTab(
                                         .testTag("admin_email_save_settings_button")
                                 ) {
                                     Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text("Save Email Policy", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
+                }
 
+                EmailAdminSubTab.EVENTS -> {
                     item {
-                        Surface(
-                            shape = AppDesignTokens.CardShape,
-                            color = semantic.tealBg,
-                            border = BorderStroke(1.dp, semantic.teal.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
+                        PremiumSurfaceCard(
+                            accentBorder = if (eventsDirty) semantic.gold.copy(alpha = 0.7f) else semantic.cardBorder
                         ) {
-                            Column(
-                                modifier = Modifier.padding(AppSpacing.md),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${enabledEvents.size} of ${EmailEventType.entries.size} Triggers Active",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (eventsDirty) "Unsaved trigger changes — tap Save." else "Toggle automated platform notification events.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (eventsDirty) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        enabled = !emailBusy,
+                                        onClick = {
+                                            onSaveSettings(
+                                                emailSettings.copy(
+                                                    masterEmailEnabled = masterEnabled,
+                                                    sandboxHoldMode = sandboxHold,
+                                                    senderName = senderName,
+                                                    senderEmail = senderEmail,
+                                                    replyToEmail = replyToEmail,
+                                                    smtpProviderLabel = providerLabel,
+                                                    footerLegalText = footerLegalText,
+                                                    enabledEvents = enabledEvents.toList()
+                                                )
+                                            )
+                                        },
+                                        shape = AppDesignTokens.InputShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("admin_email_save_events_button")
+                                    ) {
+                                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Save", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { enabledEvents = EmailEventType.entries.map { it.wireValue }.toSet() },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Text("Enable All", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            enabledEvents = setOf(
+                                                EmailEventType.PAYMENT_FUNDED.wireValue,
+                                                EmailEventType.WITHDRAWAL_SETTLED.wireValue,
+                                                EmailEventType.WITHDRAWAL_FAILED.wireValue,
+                                                EmailEventType.DISPUTE_OPENED_OR_ESCALATED.wireValue,
+                                                EmailEventType.SECURITY_ALERT.wireValue
+                                            )
+                                        },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Text("Critical Only", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    EmailEventCategory.entries.forEach { category ->
+                        val eventsInCat = EmailEventType.entries.filter { it.category == category }
+                        item(key = "cat_${category.name}") {
+                            PremiumSectionHeader(
+                                title = "${category.label} (${eventsInCat.size})",
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        items(eventsInCat, key = { it.wireValue }) { ev ->
+                            val isOn = ev.wireValue in enabledEvents
+                            PremiumSurfaceCard(
+                                accentBorder = if (isOn) semantic.success.copy(alpha = 0.45f) else semantic.cardBorder
                             ) {
-                                Text(
-                                    text = "Firebase Trigger Email (firestore-send-email) Ready",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = semantic.teal,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Every queued document in Firestore /mail/{mailId} already follows the official Trigger Email schema (to, replyTo, message.subject, message.text, message.html). When you go live, install the Firebase Trigger Email extension pointing to /mail with your SMTP/SendGrid/SES credentials and toggle Sandbox Hold Mode OFF.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = ev.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            PremiumStatusPill(
+                                                label = "To: ${ev.recipientSummary}",
+                                                foreground = semantic.teal,
+                                                background = semantic.tealBg
+                                            )
+                                            Text(
+                                                text = ev.triggerDescription,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = isOn,
+                                            onCheckedChange = { checked ->
+                                                enabledEvents = if (checked) enabledEvents + ev.wireValue else enabledEvents - ev.wireValue
+                                            },
+                                            modifier = Modifier.testTag("admin_email_event_switch_${ev.wireValue.lowercase()}")
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                testDialogInitialEvent = ev
+                                                showTestDialog = true
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Test This Template", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -687,272 +1300,48 @@ fun AdminEmailTab(
         }
     }
 
-    // Email Inspector Dialog
-    inspectedRecord?.let { rec ->
-        val lookupEmail = rec.recipientEmail?.takeIf { it.contains("@") }
-            ?: rec.to.firstOrNull()?.takeIf { it.contains("@") }
-            ?: userEmailByUid[rec.recipientUid]?.takeIf { it.contains("@") }
-        var showHtmlSource by remember(rec.id) { mutableStateOf(false) }
-        var manualEmailInput by remember(rec.id) { mutableStateOf(lookupEmail.orEmpty()) }
-
-        AlertDialog(
-            onDismissRequest = { inspectedRecord = null },
-            shape = AppDesignTokens.CardShape,
-            title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = EmailEventType.fromWire(rec.eventType).label,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "ID: ${rec.id} • ${formatTimestamp(rec.createdAt)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Subject: ${rec.messageSubject}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Recipient: ${rec.recipientName} (${rec.recipientRole})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = manualEmailInput,
-                        onValueChange = { manualEmailInput = it },
-                        label = { Text("Recipient Email Address") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !showHtmlSource,
-                            onClick = { showHtmlSource = false },
-                            label = { Text("Formatted Text") }
-                        )
-                        FilterChip(
-                            selected = showHtmlSource,
-                            onClick = { showHtmlSource = true },
-                            label = { Text("HTML Template") }
-                        )
-                    }
-                    Surface(
-                        shape = AppDesignTokens.InputShape,
-                        color = semantic.cardElevated,
-                        border = BorderStroke(1.dp, semantic.cardBorder)
-                    ) {
-                        Text(
-                            text = if (showHtmlSource) rec.messageHtml.ifBlank { "No HTML content." } else rec.messageText.ifBlank { rec.summaryPreview.orEmpty() },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = if (showHtmlSource) MonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                    if (!rec.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = "Error: ${rec.errorMessage}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.error
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            shape = AppDesignTokens.InputShape,
-                            onClick = {
-                                val targetEmail = manualEmailInput.trim()
-                                if (!targetEmail.contains("@")) {
-                                    onShowMessage("Enter a valid recipient email first.")
-                                } else {
-                                    EmailNotificationEngine.openInDeviceEmailClient(
-                                        context = context,
-                                        toEmail = targetEmail,
-                                        subject = rec.messageSubject,
-                                        plainTextBody = rec.messageText
-                                    ).onSuccess {
-                                        onUpdateRecord(
-                                            rec,
-                                            EmailDeliveryStatus.DISPATCHED_VIA_CLIENT,
-                                            targetEmail,
-                                            EmailDeliveryMode.ADMIN_MANUAL_CLIENT,
-                                            null
-                                        )
-                                        inspectedRecord = null
-                                    }.onFailure { err ->
-                                        onShowMessage(err.localizedMessage ?: "No mail client available.")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) {
-                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Mail App")
-                        }
-                        Button(
-                            shape = AppDesignTokens.InputShape,
-                            onClick = {
-                                val nextSt = if (emailSettings.sandboxHoldMode) {
-                                    EmailDeliveryStatus.SANDBOX_QUEUED
-                                } else {
-                                    EmailDeliveryStatus.QUEUED
-                                }
-                                onUpdateRecord(rec, nextSt, manualEmailInput.trim().takeIf { it.contains("@") }, null, null)
-                                inspectedRecord = null
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Re-Queue")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateRecord(
-                            rec,
-                            EmailDeliveryStatus.SENT,
-                            manualEmailInput.trim().takeIf { it.contains("@") },
-                            null,
-                            null
-                        )
-                        inspectedRecord = null
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Mark Sent", color = semantic.success, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            onDeleteRecord(rec.id)
-                            inspectedRecord = null
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = semantic.error, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Delete", color = semantic.error)
-                    }
-                    TextButton(
-                        onClick = { inspectedRecord = null },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Close")
-                    }
-                }
-            }
+    if (showComposeDialog) {
+        EmailComposeDialog(
+            users = users,
+            emailSettings = emailSettings,
+            directEmailConfig = directEmailConfig,
+            emailBusy = emailBusy,
+            onDismiss = { showComposeDialog = false },
+            onOpenDeliverySetup = { activeSubTab = EmailAdminSubTab.DELIVERY_SETUP },
+            onComposeAndSend = onComposeAndSendEmail,
+            onShowMessage = onShowMessage
         )
     }
 
-    // Send Test Email Dialog
     if (showTestDialog) {
-        var testRecipientEmail by remember { mutableStateOf(adminEmail) }
-        var testRecipientName by remember { mutableStateOf("Super Admin QA") }
-        var selectedTestEvent by remember { mutableStateOf(EmailEventType.WITHDRAWAL_SETTLED) }
+        SendTestEmailDialog(
+            adminEmail = adminEmail,
+            initialEvent = testDialogInitialEvent,
+            emailSettings = emailSettings,
+            directEmailConfig = directEmailConfig,
+            emailBusy = emailBusy,
+            onDismiss = { showTestDialog = false },
+            onOpenDeliverySetup = { activeSubTab = EmailAdminSubTab.DELIVERY_SETUP },
+            onSendTest = onSendTestEmail
+        )
+    }
 
-        AlertDialog(
-            onDismissRequest = { showTestDialog = false },
-            shape = AppDesignTokens.CardShape,
-            title = { Text("Send Test Transactional Email", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = "Generates a full XSS-escaped HTML + text record in Firestore /mail to test your template & outbox pipeline.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = testRecipientEmail,
-                        onValueChange = { testRecipientEmail = it },
-                        label = { Text("Recipient Email") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = testRecipientName,
-                        onValueChange = { testRecipientName = it },
-                        label = { Text("Recipient Name") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Event Template:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            EmailEventType.PAYMENT_FUNDED,
-                            EmailEventType.PAYMENT_RELEASED,
-                            EmailEventType.WITHDRAWAL_SETTLED,
-                            EmailEventType.WITHDRAWAL_FAILED,
-                            EmailEventType.DISPUTE_OPENED_OR_ESCALATED,
-                            EmailEventType.MATTER_COMPLETED_CLOSED
-                        ).forEach { ev ->
-                            FilterChip(
-                                selected = selectedTestEvent == ev,
-                                onClick = { selectedTestEvent = ev },
-                                label = { Text(ev.label.substringBefore(" "), maxLines = 1) }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = AppDesignTokens.InputShape,
-                    onClick = {
-                        onSendTestEmail(testRecipientEmail, testRecipientName, selectedTestEvent)
-                        showTestDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text("Queue Test Email", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showTestDialog = false },
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text("Cancel")
-                }
-            }
+    inspectedRecord?.let { rec ->
+        val lookupEmail = rec.recipientEmail?.takeIf { DirectEmailSender.isValidEmail(it) }
+            ?: rec.to.firstOrNull()?.takeIf { DirectEmailSender.isValidEmail(it) }
+            ?: userEmailByUid[rec.recipientUid]?.takeIf { DirectEmailSender.isValidEmail(it) }
+        EmailInspectorDialog(
+            record = rec,
+            resolvedEmailHint = lookupEmail,
+            emailSettings = emailSettings,
+            directEmailConfig = directEmailConfig,
+            emailBusy = emailBusy,
+            onDismiss = { inspectedRecord = null },
+            onDirectSend = onDispatchRecord,
+            onOpenDeliverySetup = { activeSubTab = EmailAdminSubTab.DELIVERY_SETUP },
+            onUpdateRecord = onUpdateRecord,
+            onDeleteRecord = onDeleteRecord,
+            onShowMessage = onShowMessage
         )
     }
 }
@@ -980,14 +1369,19 @@ private fun EmailKpiTile(label: String, value: String, valueColor: Color, modifi
 private fun EmailOutboxCard(
     record: EmailOutboxRecord,
     resolvedEmailHint: String?,
+    directReady: Boolean,
+    emailBusy: Boolean,
     onInspect: () -> Unit,
-    onResolveAndQueue: (String) -> Unit,
-    onMarkSent: () -> Unit,
+    onSendDirectly: (String?) -> Unit,
     onOpenMailClient: (String) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     val status = EmailDeliveryStatus.fromWire(record.status)
-    val event = EmailEventType.fromWire(record.eventType)
+    val eventLabel = if (record.eventType == "ADMIN_CUSTOM_NOTICE") {
+        "Official Admin Notice"
+    } else {
+        EmailEventType.fromWire(record.eventType).label
+    }
     val (bgColor, fgColor) = when (status) {
         EmailDeliveryStatus.SENT, EmailDeliveryStatus.DISPATCHED_VIA_CLIENT -> semantic.successBg to semantic.success
         EmailDeliveryStatus.FAILED -> semantic.errorBg to semantic.error
@@ -1042,7 +1436,7 @@ private fun EmailOutboxCard(
             )
 
             Text(
-                text = "To: ${record.recipientName} (${record.recipientRole}) • ${resolvedEmailHint ?: "Email pending lookup"}",
+                text = "To: ${record.recipientName} (${record.recipientRole}) • ${resolvedEmailHint ?: "Tap to add email"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1050,49 +1444,77 @@ private fun EmailOutboxCard(
             )
 
             Text(
-                text = event.label + (record.referenceId?.let { " • Ref: $it" } ?: ""),
+                text = eventLabel + (record.referenceId?.let { " • Ref: $it" } ?: ""),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium
             )
 
+            if (!record.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = record.errorMessage.take(140),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (status == EmailDeliveryStatus.PENDING_RELAY && !resolvedEmailHint.isNullOrBlank()) {
+                if (status != EmailDeliveryStatus.SENT && status != EmailDeliveryStatus.DISPATCHED_VIA_CLIENT) {
                     Button(
-                        onClick = { onResolveAndQueue(resolvedEmailHint) },
+                        enabled = !emailBusy,
+                        onClick = { onSendDirectly(resolvedEmailHint) },
                         shape = AppDesignTokens.InputShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
                     ) {
-                        Text("Resolve & Queue", style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = when {
+                                !directReady -> "Setup & Send"
+                                status == EmailDeliveryStatus.FAILED -> "Retry Direct"
+                                status == EmailDeliveryStatus.PENDING_RELAY && resolvedEmailHint != null -> "Resolve & Send"
+                                else -> "Send Now"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                } else if (status != EmailDeliveryStatus.SENT && status != EmailDeliveryStatus.DISPATCHED_VIA_CLIENT) {
-                    OutlinedButton(
-                        onClick = onMarkSent,
-                        shape = AppDesignTokens.InputShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text("Mark Sent", style = MaterialTheme.typography.labelMedium)
-                    }
+                }
+                OutlinedButton(
+                    onClick = onInspect,
+                    shape = AppDesignTokens.InputShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Preview", style = MaterialTheme.typography.labelMedium)
                 }
                 if (!resolvedEmailHint.isNullOrBlank()) {
                     OutlinedButton(
                         onClick = { onOpenMailClient(resolvedEmailHint) },
                         shape = AppDesignTokens.InputShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier.height(48.dp)
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Send via App", style = MaterialTheme.typography.labelMedium)
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = "Open in external Mail App",
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }

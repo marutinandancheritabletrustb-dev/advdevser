@@ -482,7 +482,7 @@ private fun AuthenticatedHireAdvocateShell(
             initializer {
                 val dbId = context.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
-                val repo = HireAdvocateRepository(db, Firebase.auth)
+                val repo = HireAdvocateRepository(db, Firebase.auth, preferencesManager)
                 HireAdvocateViewModel(
                     repository = repo,
                     preferencesManager = preferencesManager,
@@ -552,6 +552,8 @@ private fun AuthenticatedHireAdvocateShell(
     val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
     val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
     val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
+    val emailBusy by vm.emailBusy.collectAsStateWithLifecycle()
+    val emailDispatchFeedback by vm.emailDispatchFeedback.collectAsStateWithLifecycle()
     val selectedRequirementId by vm.selectedRequirementId.collectAsStateWithLifecycle()
     val advocateMarketSubTabHint by vm.advocateMarketSubTabHint.collectAsStateWithLifecycle()
     val openCaseRequirementsState by vm.openCaseRequirementsState.collectAsStateWithLifecycle()
@@ -879,9 +881,20 @@ private fun AuthenticatedHireAdvocateShell(
                             vm.adminToggleDisputeChargebackHold(disp, hold, note)
                         },
                         emailSettings = emailSettings,
+                        directEmailConfig = preferences.directEmailConfig,
                         emailOutboxState = adminEmailOutboxState,
+                        emailBusy = emailBusy,
+                        emailDispatchFeedback = emailDispatchFeedback,
+                        onClearEmailFeedback = { vm.clearEmailDispatchFeedback() },
                         onSaveEmailSettings = { vm.adminSaveEmailSettings(it) },
-                        onSendTestEmail = { to, name, ev -> vm.adminSendTestEmail(to, name, ev) },
+                        onSaveDirectEmailConfig = { cfg, sec, clr -> vm.adminSaveDirectEmailConfig(cfg, sec, clr) },
+                        onTestDirectEmailConnection = { cfg, sec -> vm.adminTestDirectEmailConnection(cfg, sec) },
+                        onSendTestEmail = { to, name, ev, bypass -> vm.adminSendTestEmail(to, name, ev, bypass) },
+                        onComposeAndSendEmail = { to, name, rUid, role, subj, body, cat, ref, qOnly, onDone ->
+                            vm.adminComposeAndSendEmail(to, name, rUid, role, subj, body, cat, ref, qOnly, onDone)
+                        },
+                        onDispatchOutboxRecord = { rec, override -> vm.adminDispatchOutboxRecord(rec, override) },
+                        onDispatchPendingQueue = { vm.adminDispatchPendingQueue() },
                         onUpdateEmailRecord = { rec, st, email, mode, err ->
                             vm.adminUpdateEmailRecord(rec, st, email, mode, err)
                         },

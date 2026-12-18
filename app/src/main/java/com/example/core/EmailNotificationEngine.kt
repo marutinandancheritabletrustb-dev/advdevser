@@ -183,8 +183,93 @@ object EmailNotificationEngine {
     }
 
     /**
+     * Builds a privilege-safe custom Admin communication email with full HTML escaping,
+     * responsive navy/gold executive layout, and plain-text counterpart.
+     */
+    fun buildCustomAdminEmail(
+        settings: EmailSettings,
+        recipientName: String,
+        subject: String,
+        bodyParagraphs: String,
+        categoryLabel: String = "Official Admin Notice",
+        referenceId: String? = null
+    ): RenderedEmail {
+        val safeRecipient = recipientName.trim().ifBlank { "Valued User" }.take(100)
+        val cleanSubject = subject
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .trim()
+            .ifBlank { "Official Notice from Hire Advocate" }
+            .take(195)
+        val cleanBody = bodyParagraphs.trim().ifBlank { "Official communication from Hire Advocate Admin Desk." }.take(3200)
+        val cleanCategory = categoryLabel.trim().ifBlank { "Official Admin Notice" }.take(80)
+
+        val plainText = buildString {
+            appendLine("Dear $safeRecipient,")
+            appendLine()
+            appendLine(cleanBody)
+            appendLine()
+            if (!referenceId.isNullOrBlank()) {
+                appendLine("Reference ID: ${referenceId.trim()}")
+                appendLine()
+            }
+            appendLine("Regards,")
+            appendLine(settings.senderName.ifBlank { "Hire Advocate Notifications" })
+            appendLine("Reply-To: ${settings.replyToEmail}")
+            appendLine("---")
+            appendLine(settings.footerLegalText)
+        }.take(3950)
+
+        val htmlParagraphs = cleanBody
+            .split("\n")
+            .joinToString("") { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) "<div style=\"height:10px;\"></div>"
+                else "<p style=\"margin:0 0 10px 0;font-size:14px;color:#334155;line-height:1.6;\">${escapeHtml(trimmed)}</p>"
+            }
+
+        val refHtml = if (!referenceId.isNullOrBlank()) {
+            """<p style="margin:14px 0 0 0;font-size:12px;color:#64748B;">Reference ID: <strong>${escapeHtml(referenceId.trim())}</strong></p>"""
+        } else {
+            ""
+        }
+
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <body style="margin:0;padding:24px;background:#F4F6FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1E293B;">
+              <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid #E2E8F0;">
+                <div style="background:#102442;padding:20px 24px;border-bottom:3px solid #C5A059;">
+                  <div style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#E7D3A3;font-weight:700;">${escapeHtml(settings.senderName)}</div>
+                  <div style="font-size:19px;font-weight:700;color:#FFFFFF;margin-top:4px;">${escapeHtml(cleanCategory)}</div>
+                </div>
+                <div style="padding:24px;">
+                  <p style="margin:0 0 14px 0;font-size:14px;color:#102442;">Dear <strong>${escapeHtml(safeRecipient)}</strong>,</p>
+                  <div style="border-left:4px solid #C5A059;padding:12px 16px;background:#F8FAFC;border-radius:8px;">
+                    $htmlParagraphs
+                  </div>
+                  $refHtml
+                </div>
+                <div style="background:#F8FAFC;padding:16px 24px;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;line-height:1.5;">
+                  <div><strong>${escapeHtml(settings.senderName)}</strong> &bull; Reply-To: ${escapeHtml(settings.replyToEmail)}</div>
+                  <div style="margin-top:6px;">${escapeHtml(settings.footerLegalText)}</div>
+                </div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent().take(15800)
+
+        return RenderedEmail(
+            subject = cleanSubject,
+            text = plainText,
+            html = html,
+            summaryPreview = "$cleanCategory • ${cleanBody.replace("\n", " ").take(240)}"
+        )
+    }
+
+    /**
      * Launches the Android email client (`ACTION_SENDTO`) pre-filled with recipient, subject,
-     * and body so Super Admin can manually dispatch or test any queued email immediately.
+     * and body so Super Admin can manually dispatch or inspect any email via external mail app.
      */
     fun openInDeviceEmailClient(
         context: Context,
@@ -194,14 +279,20 @@ object EmailNotificationEngine {
     ): Result<Unit> = runCatching {
         val cleanTo = toEmail.trim()
         require(cleanTo.contains("@")) { "Recipient email address is required." }
+        val trimmedBody = plainTextBody.take(3500)
         val mailtoUri = Uri.parse(
             "mailto:${Uri.encode(cleanTo)}" +
                 "?subject=${Uri.encode(subject)}" +
-                "&body=${Uri.encode(plainTextBody)}"
+                "&body=${Uri.encode(trimmedBody)}"
         )
         val intent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(cleanTo))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, trimmedBody)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Send Email Notification"))
+        context.startActivity(Intent.createChooser(intent, "Send Email Notification").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
     }
 }

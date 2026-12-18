@@ -10,6 +10,9 @@ import com.example.auth.mapFirebaseAuthException
 import com.example.auth.provisionUserLoginViaSecondaryApp
 import com.example.auth.updateAuthDisplayName
 import com.example.core.BackupEngine
+import com.example.core.DirectEmailPayload
+import com.example.core.DirectEmailSender
+import com.example.core.DirectSendResult
 import com.example.core.DisputeEngine
 import com.example.core.EmailNotificationEngine
 import com.example.core.EncodedAttachment
@@ -21,6 +24,7 @@ import com.example.core.INDIA_LEGAL_POLICY_VERSION
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.OperationType
 import com.example.core.PaymentGatewayRegistry
+import com.example.core.PreferencesManager
 import com.example.core.SecurityEngine
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
@@ -41,14 +45,32 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
+data class AdminEmailDispatchOutcome(
+    val mailId: String,
+    val finalStatus: EmailDeliveryStatus,
+    val resolvedEmail: String,
+    val providerSummary: String,
+    val errorMessage: String? = null
+)
+
+data class BulkEmailDispatchSummary(
+    val attempted: Int,
+    val sentCount: Int,
+    val failedCount: Int,
+    val skippedNoEmailCount: Int,
+    val lastError: String? = null
+)
+
 class HireAdvocateRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val preferencesManager: PreferencesManager? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        preferencesManager = PreferencesManager(context.applicationContext)
     )
 
     private fun requireUserId(): String {
@@ -6467,15 +6489,46 @@ class HireAdvocateRepository(
         )
 
         val safeRole = recipientRole.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "CLIENT"
-        val deliveryMode = if (settings.sandboxHoldMode) {
+        var deliveryMode = if (settings.sandboxHoldMode) {
             EmailDeliveryMode.SANDBOX_OUTBOX.wireValue
         } else {
             EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
         }
-        val initialStatus = when {
+        var initialStatus = when {
             resolvedEmail.isNullOrBlank() -> EmailDeliveryStatus.PENDING_RELAY.wireValue
             settings.sandboxHoldMode -> EmailDeliveryStatus.SANDBOX_QUEUED.wireValue
             else -> EmailDeliveryStatus.QUEUED.wireValue
+        }
+        var directError: String? = null
+        var summaryPreviewText = rendered.summaryPreview.take(400)
+
+        // If Admin triggered this while Live + Direct SMTP/API is ready, transmit directly immediately
+        if (isAdminActor && !settings.sandboxHoldMode && !resolvedEmail.isNullOrBlank() && preferencesManager != null) {
+            val (directConfig, secret) = preferencesManager.readDirectEmailConfigAndSecret()
+            if (directConfig.isReadyForDirectSend && directConfig.autoDispatchLiveEmails) {
+                val sendRes = DirectEmailSender.sendEmail(
+                    config = directConfig,
+                    secret = secret,
+                    payload = DirectEmailPayload(
+                        fromName = settings.senderName,
+                        fromEmail = settings.senderEmail,
+                        replyToEmail = settings.replyToEmail,
+                        toEmail = resolvedEmail,
+                        toName = recipientName,
+                        subject = rendered.subject,
+                        textBody = rendered.text,
+                        htmlBody = rendered.html
+                    )
+                )
+                deliveryMode = EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
+                if (sendRes.success) {
+                    initialStatus = EmailDeliveryStatus.SENT.wireValue
+                    summaryPreviewText = "[${sendRes.providerSummary}] ${rendered.summaryPreview}".take(400)
+                } else {
+                    initialStatus = EmailDeliveryStatus.FAILED.wireValue
+                    directError = sendRes.errorDetail?.take(480)
+                }
+            }
         }
 
         val mailId = "mail_${UUID.randomUUID().toString().replace("-", "").take(18)}"
@@ -6494,13 +6547,13 @@ class HireAdvocateRepository(
                 "recipientRole" to safeRole,
                 "recipientEmail" to resolvedEmail,
                 "subjectPreview" to rendered.subject.take(200),
-                "summaryPreview" to rendered.summaryPreview.take(400),
+                "summaryPreview" to summaryPreviewText,
                 "status" to initialStatus,
                 "deliveryMode" to deliveryMode,
                 "referenceId" to referenceId?.take(128),
                 "triggeredByUid" to uid.take(128),
                 "sandboxMode" to settings.sandboxHoldMode,
-                "errorMessage" to null,
+                "errorMessage" to directError,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -6512,43 +6565,83 @@ class HireAdvocateRepository(
     suspend fun adminSendTestEmail(
         toEmail: String,
         recipientName: String,
-        eventType: EmailEventType
-    ): Result<String> {
+        eventType: EmailEventType,
+        bypassSandboxForDirectTest: Boolean = true
+    ): Result<AdminEmailDispatchOutcome> {
         val path = "mail"
         return try {
             val uid = requireUserId()
             val cleanEmail = toEmail.trim()
-            require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Enter a valid test recipient email address." }
+            require(DirectEmailSender.isValidEmail(cleanEmail)) { "Enter a valid test recipient email address." }
             val settings = fetchEmailSettingsOnce()
+            val (directConfig, secret) = preferencesManager?.readDirectEmailConfigAndSecret()
+                ?: (com.example.core.DirectEmailConfig() to "")
+            val sendLiveDirectly = directConfig.isReadyForDirectSend && (bypassSandboxForDirectTest || !settings.sandboxHoldMode)
+            val effectiveSettings = if (sendLiveDirectly) settings.copy(sandboxHoldMode = false) else settings
+
             val rendered = EmailNotificationEngine.buildEmail(
-                settings = settings,
+                settings = effectiveSettings,
                 eventType = eventType,
-                recipientName = recipientName.ifBlank { "Super Admin Test Recipient" },
-                headline = "Test Verification Notice (${eventType.label})",
-                introLine = "This test email verifies template formatting, XSS escaping, and Firebase Trigger Email queue schema for Hire Advocate.",
+                recipientName = recipientName.ifBlank { "Super Admin QA" },
+                headline = "Live Delivery Verification (${eventType.label})",
+                introLine = if (sendLiveDirectly) {
+                    "This email was sent directly from the Hire Advocate Admin Console via ${directConfig.transport.label}."
+                } else {
+                    "This test email verifies template formatting, XSS escaping, and Firestore /mail queue schema."
+                },
                 details = listOf(
                     "Event Template" to eventType.label,
-                    "Delivery Mode" to if (settings.sandboxHoldMode) "Sandbox Outbox Hold" else "Live Trigger Email Extension",
-                    "Sender Identity" to "${settings.senderName} <${settings.senderEmail}>",
+                    "Delivery Engine" to if (sendLiveDirectly) directConfig.transport.label else if (effectiveSettings.sandboxHoldMode) "Sandbox Outbox Hold" else "Firebase Trigger Extension",
+                    "Sender Identity" to "${effectiveSettings.senderName} <${effectiveSettings.senderEmail}>",
                     "Triggered By" to currentUserEmail()
                 ),
                 referenceId = "TEST-${(10000..99999).random()}"
             )
+
+            var statusEnum = if (effectiveSettings.sandboxHoldMode) {
+                EmailDeliveryStatus.SANDBOX_QUEUED
+            } else {
+                EmailDeliveryStatus.QUEUED
+            }
+            var modeEnum = if (effectiveSettings.sandboxHoldMode) {
+                EmailDeliveryMode.SANDBOX_OUTBOX
+            } else {
+                EmailDeliveryMode.TRIGGER_EMAIL_LIVE
+            }
+            var providerSummary = modeEnum.label
+            var errorMessage: String? = null
+
+            if (sendLiveDirectly) {
+                val sendRes = DirectEmailSender.sendEmail(
+                    config = directConfig,
+                    secret = secret,
+                    payload = DirectEmailPayload(
+                        fromName = effectiveSettings.senderName,
+                        fromEmail = effectiveSettings.senderEmail,
+                        replyToEmail = effectiveSettings.replyToEmail,
+                        toEmail = cleanEmail,
+                        toName = recipientName.ifBlank { "Super Admin QA" },
+                        subject = rendered.subject,
+                        textBody = rendered.text,
+                        htmlBody = rendered.html
+                    )
+                )
+                providerSummary = sendRes.providerSummary
+                if (sendRes.success) {
+                    statusEnum = EmailDeliveryStatus.SENT
+                    modeEnum = EmailDeliveryMode.TRIGGER_EMAIL_LIVE
+                } else {
+                    statusEnum = EmailDeliveryStatus.FAILED
+                    modeEnum = EmailDeliveryMode.TRIGGER_EMAIL_LIVE
+                    errorMessage = sendRes.errorDetail?.take(480)
+                }
+            }
+
             val mailId = "mail_${UUID.randomUUID().toString().replace("-", "").take(18)}"
-            val status = if (settings.sandboxHoldMode) {
-                EmailDeliveryStatus.SANDBOX_QUEUED.wireValue
-            } else {
-                EmailDeliveryStatus.QUEUED.wireValue
-            }
-            val mode = if (settings.sandboxHoldMode) {
-                EmailDeliveryMode.SANDBOX_OUTBOX.wireValue
-            } else {
-                EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
-            }
             val payload = sanitizeMap(
                 mapOf(
                     "to" to listOf(cleanEmail.take(150)),
-                    "replyTo" to settings.replyToEmail.trim().take(150),
+                    "replyTo" to effectiveSettings.replyToEmail.trim().take(150),
                     "message" to mapOf(
                         "subject" to rendered.subject,
                         "text" to rendered.text,
@@ -6560,12 +6653,13 @@ class HireAdvocateRepository(
                     "recipientRole" to "ADMIN",
                     "recipientEmail" to cleanEmail.take(150),
                     "subjectPreview" to rendered.subject.take(200),
-                    "summaryPreview" to rendered.summaryPreview.take(400),
-                    "status" to status,
-                    "deliveryMode" to mode,
+                    "summaryPreview" to "[$providerSummary] ${rendered.summaryPreview}".take(400),
+                    "status" to statusEnum.wireValue,
+                    "deliveryMode" to modeEnum.wireValue,
                     "referenceId" to "ADMIN_TEST",
                     "triggeredByUid" to uid.take(128),
-                    "sandboxMode" to settings.sandboxHoldMode,
+                    "sandboxMode" to effectiveSettings.sandboxHoldMode,
+                    "errorMessage" to errorMessage,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -6573,16 +6667,289 @@ class HireAdvocateRepository(
             db.collection("mail").document(mailId).set(payload).await()
             recordAuditLog(
                 actorRole = "ADMIN",
-                action = "ADMIN_TEST_EMAIL_QUEUED",
+                action = "ADMIN_TEST_EMAIL_${statusEnum.wireValue}",
                 category = "SECURITY",
+                severity = if (statusEnum == EmailDeliveryStatus.FAILED) "WARNING" else "INFO",
                 targetId = mailId,
-                details = "Queued test email (${eventType.wireValue}) to $cleanEmail [$status]"
+                details = "Test email (${eventType.wireValue}) to $cleanEmail -> ${statusEnum.wireValue} via $providerSummary"
             )
-            Result.success(mailId)
+            Result.success(
+                AdminEmailDispatchOutcome(
+                    mailId = mailId,
+                    finalStatus = statusEnum,
+                    resolvedEmail = cleanEmail,
+                    providerSummary = providerSummary,
+                    errorMessage = errorMessage
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminComposeAndSendEmail(
+        toEmail: String,
+        recipientName: String,
+        recipientUid: String?,
+        recipientRole: String,
+        subject: String,
+        body: String,
+        categoryLabel: String,
+        referenceId: String?,
+        queueOnly: Boolean = false
+    ): Result<AdminEmailDispatchOutcome> {
+        val path = "mail"
+        return try {
+            val uid = requireUserId()
+            val cleanEmail = toEmail.trim().take(150)
+            require(DirectEmailSender.isValidEmail(cleanEmail)) { "Enter a valid recipient email address." }
+            val cleanSubject = subject.trim()
+            require(cleanSubject.length >= 2) { "Enter a clear email subject (at least 2 characters)." }
+            val cleanBody = body.trim()
+            require(cleanBody.length >= 4) { "Enter the email message body before sending." }
+
+            val settings = fetchEmailSettingsOnce()
+            val rendered = EmailNotificationEngine.buildCustomAdminEmail(
+                settings = settings,
+                recipientName = recipientName.ifBlank { cleanEmail.substringBefore("@") },
+                subject = cleanSubject,
+                bodyParagraphs = cleanBody,
+                categoryLabel = categoryLabel,
+                referenceId = referenceId
+            )
+
+            val (directConfig, secret) = preferencesManager?.readDirectEmailConfigAndSecret()
+                ?: (com.example.core.DirectEmailConfig() to "")
+
+            var statusEnum = EmailDeliveryStatus.QUEUED
+            var providerSummary = "Outbox Queue (/mail)"
+            var errorMessage: String? = null
+
+            if (!queueOnly) {
+                require(directConfig.isReadyForDirectSend) {
+                    "Direct SMTP or Resend/Brevo API is not configured yet. Open 'Delivery Setup' tab to add Gmail App Password or API key."
+                }
+                val sendRes = DirectEmailSender.sendEmail(
+                    config = directConfig,
+                    secret = secret,
+                    payload = DirectEmailPayload(
+                        fromName = settings.senderName,
+                        fromEmail = settings.senderEmail,
+                        replyToEmail = settings.replyToEmail,
+                        toEmail = cleanEmail,
+                        toName = recipientName.ifBlank { cleanEmail.substringBefore("@") },
+                        subject = rendered.subject,
+                        textBody = rendered.text,
+                        htmlBody = rendered.html
+                    )
+                )
+                providerSummary = sendRes.providerSummary
+                if (sendRes.success) {
+                    statusEnum = EmailDeliveryStatus.SENT
+                } else {
+                    statusEnum = EmailDeliveryStatus.FAILED
+                    errorMessage = sendRes.errorDetail?.take(480)
+                }
+            } else if (settings.sandboxHoldMode) {
+                statusEnum = EmailDeliveryStatus.SANDBOX_QUEUED
+                providerSummary = EmailDeliveryMode.SANDBOX_OUTBOX.label
+            }
+
+            val safeRole = recipientRole.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "CLIENT"
+            val mailId = "mail_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+            val payload = sanitizeMap(
+                mapOf(
+                    "to" to listOf(cleanEmail),
+                    "replyTo" to settings.replyToEmail.trim().take(150),
+                    "message" to mapOf(
+                        "subject" to rendered.subject,
+                        "text" to rendered.text,
+                        "html" to rendered.html
+                    ),
+                    "eventType" to "ADMIN_CUSTOM_NOTICE",
+                    "recipientUid" to (recipientUid?.takeIf { it.isNotBlank() } ?: "external_${cleanEmail.hashCode().toUInt()}").take(128),
+                    "recipientName" to recipientName.trim().ifBlank { cleanEmail.substringBefore("@") }.take(120),
+                    "recipientRole" to safeRole,
+                    "recipientEmail" to cleanEmail,
+                    "subjectPreview" to rendered.subject.take(200),
+                    "summaryPreview" to "[$providerSummary] ${rendered.summaryPreview}".take(400),
+                    "status" to statusEnum.wireValue,
+                    "deliveryMode" to EmailDeliveryMode.ADMIN_MANUAL_CLIENT.wireValue,
+                    "referenceId" to referenceId?.trim()?.takeIf { it.isNotBlank() }?.take(128),
+                    "triggeredByUid" to uid.take(128),
+                    "sandboxMode" to false,
+                    "errorMessage" to errorMessage,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("mail").document(mailId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_CUSTOM_EMAIL_${statusEnum.wireValue}",
+                category = "SECURITY",
+                severity = if (statusEnum == EmailDeliveryStatus.FAILED) "WARNING" else "INFO",
+                targetId = mailId,
+                details = "Admin composed email '$cleanSubject' to $cleanEmail -> ${statusEnum.wireValue} ($providerSummary)"
+            )
+            Result.success(
+                AdminEmailDispatchOutcome(
+                    mailId = mailId,
+                    finalStatus = statusEnum,
+                    resolvedEmail = cleanEmail,
+                    providerSummary = providerSummary,
+                    errorMessage = errorMessage
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDispatchOutboxRecord(
+        record: EmailOutboxRecord,
+        overrideEmail: String? = null
+    ): Result<AdminEmailDispatchOutcome> {
+        val path = "mail/${record.id}"
+        return try {
+            requireUserId()
+            val candidateEmail = overrideEmail?.trim()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                ?: record.recipientEmail?.trim()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                ?: record.to.firstOrNull()?.trim()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                ?: runCatching {
+                    if (record.recipientUid.isNotBlank() && !record.recipientUid.startsWith("external_")) {
+                        db.collection("users").document(record.recipientUid).get().await()
+                            .getString("email")?.trim()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                    } else null
+                }.getOrNull()
+
+            require(!candidateEmail.isNullOrBlank()) {
+                "No verified recipient email found for ${record.recipientName}. Enter an email address to dispatch."
+            }
+
+            val settings = fetchEmailSettingsOnce()
+            val (directConfig, secret) = preferencesManager?.readDirectEmailConfigAndSecret()
+                ?: (com.example.core.DirectEmailConfig() to "")
+            require(directConfig.isReadyForDirectSend) {
+                "Direct SMTP / Resend / Brevo is not configured yet. Open 'Delivery Setup' tab to enable direct sending."
+            }
+
+            val cleanSubject = record.messageSubject.ifBlank { "Notification from ${settings.senderName}" }
+            val cleanText = record.messageText.ifBlank { record.summaryPreview.orEmpty().ifBlank { cleanSubject } }
+            val cleanHtml = record.messageHtml.ifBlank {
+                "<html><body><p>${EmailNotificationEngine.escapeHtml(cleanText)}</p></body></html>"
+            }
+
+            val sendRes = DirectEmailSender.sendEmail(
+                config = directConfig,
+                secret = secret,
+                payload = DirectEmailPayload(
+                    fromName = settings.senderName,
+                    fromEmail = settings.senderEmail,
+                    replyToEmail = settings.replyToEmail,
+                    toEmail = candidateEmail,
+                    toName = record.recipientName,
+                    subject = cleanSubject,
+                    textBody = cleanText,
+                    htmlBody = cleanHtml
+                )
+            )
+
+            val nextStatus = if (sendRes.success) EmailDeliveryStatus.SENT else EmailDeliveryStatus.FAILED
+            val errMsg = if (sendRes.success) "" else (sendRes.errorDetail ?: "Direct dispatch failed.").take(480)
+            val updates = LinkedHashMap<String, Any>()
+            updates["status"] = nextStatus.wireValue
+            updates["to"] = listOf(candidateEmail.take(150))
+            updates["recipientEmail"] = candidateEmail.take(150)
+            updates["deliveryMode"] = EmailDeliveryMode.TRIGGER_EMAIL_LIVE.wireValue
+            updates["errorMessage"] = errMsg
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("mail").document(record.id).update(updates).await()
+
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_EMAIL_DIRECT_${nextStatus.wireValue}",
+                category = "SECURITY",
+                severity = if (sendRes.success) "INFO" else "WARNING",
+                targetId = record.id,
+                details = "Direct send ${record.id} to $candidateEmail -> ${nextStatus.wireValue} via ${sendRes.providerSummary}"
+            )
+
+            Result.success(
+                AdminEmailDispatchOutcome(
+                    mailId = record.id,
+                    finalStatus = nextStatus,
+                    resolvedEmail = candidateEmail,
+                    providerSummary = sendRes.providerSummary,
+                    errorMessage = if (sendRes.success) null else errMsg
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDispatchPendingQueue(
+        records: List<EmailOutboxRecord>,
+        usersByUid: Map<String, UserProfile>
+    ): Result<BulkEmailDispatchSummary> {
+        return try {
+            requireUserId()
+            val (directConfig, _) = preferencesManager?.readDirectEmailConfigAndSecret()
+                ?: (com.example.core.DirectEmailConfig() to "")
+            require(directConfig.isReadyForDirectSend) {
+                "Configure Direct SMTP or Resend/Brevo API in Delivery Setup first."
+            }
+
+            val targets = records.filter {
+                it.status == EmailDeliveryStatus.QUEUED.wireValue ||
+                    it.status == EmailDeliveryStatus.PENDING_RELAY.wireValue
+            }
+            var sent = 0
+            var failed = 0
+            var skipped = 0
+            var lastErr: String? = null
+
+            for (rec in targets) {
+                val hintEmail = rec.recipientEmail?.takeIf { DirectEmailSender.isValidEmail(it) }
+                    ?: rec.to.firstOrNull()?.takeIf { DirectEmailSender.isValidEmail(it) }
+                    ?: usersByUid[rec.recipientUid]?.email?.takeIf { DirectEmailSender.isValidEmail(it) }
+                val res = adminDispatchOutboxRecord(rec, hintEmail)
+                res.onSuccess { outcome ->
+                    if (outcome.finalStatus == EmailDeliveryStatus.SENT) sent++ else {
+                        failed++
+                        if (lastErr == null) lastErr = outcome.errorMessage
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage.orEmpty()
+                    if (msg.contains("No verified recipient email", ignoreCase = true)) skipped++ else {
+                        failed++
+                        if (lastErr == null) lastErr = msg
+                    }
+                }
+            }
+
+            Result.success(
+                BulkEmailDispatchSummary(
+                    attempted = targets.size,
+                    sentCount = sent,
+                    failedCount = failed,
+                    skippedNoEmailCount = skipped,
+                    lastError = lastErr
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

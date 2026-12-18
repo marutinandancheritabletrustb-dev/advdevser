@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppPreferences
 import com.example.core.BackupEngine
+import com.example.core.DirectEmailConfig
+import com.example.core.DirectEmailSender
 import com.example.core.DisputeEngine
 import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
@@ -192,6 +194,13 @@ class HireAdvocateViewModel(
 
     private val _ledgerAuditResult = MutableStateFlow<LedgerIntegrityAuditResult?>(null)
     val ledgerAuditResult: StateFlow<LedgerIntegrityAuditResult?> = _ledgerAuditResult.asStateFlow()
+
+    // Super Admin Direct Email Dispatch State
+    private val _emailBusy = MutableStateFlow(false)
+    val emailBusy: StateFlow<Boolean> = _emailBusy.asStateFlow()
+
+    private val _emailDispatchFeedback = MutableStateFlow<Pair<Boolean, String>?>(null)
+    val emailDispatchFeedback: StateFlow<Pair<Boolean, String>?> = _emailDispatchFeedback.asStateFlow()
 
     private var dueBackupCheckedThisSession = false
 
@@ -2402,26 +2411,224 @@ class HireAdvocateViewModel(
 
     // ==================== SUPER ADMIN EMAIL MANAGEMENT ====================
 
+    fun clearEmailDispatchFeedback() {
+        _emailDispatchFeedback.value = null
+    }
+
     fun adminSaveEmailSettings(settings: EmailSettings) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
+            _emailBusy.value = true
             repository.adminSaveEmailSettings(settings)
                 .onSuccess {
-                    val modeText = if (settings.sandboxHoldMode) "Sandbox Outbox Hold" else "Live Firebase Trigger Email"
-                    showMessage("Email settings saved ($modeText • ${settings.enabledEvents.size} active events).")
+                    val modeText = if (settings.sandboxHoldMode) "Sandbox Outbox Hold" else "Live Auto-Delivery"
+                    val msg = "Email settings saved ($modeText • ${settings.enabledEvents.size} active events)."
+                    _emailDispatchFeedback.value = true to msg
+                    showMessage(msg)
                 }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to save email settings.") }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Failed to save email settings."
+                    _emailDispatchFeedback.value = false to msg
+                    showMessage(msg)
+                }
+            _emailBusy.value = false
         }
     }
 
-    fun adminSendTestEmail(toEmail: String, recipientName: String, eventType: EmailEventType) {
+    fun adminSaveDirectEmailConfig(
+        config: DirectEmailConfig,
+        newSecret: String?,
+        clearSecret: Boolean = false
+    ) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
-            repository.adminSendTestEmail(toEmail, recipientName, eventType)
-                .onSuccess { mailId ->
-                    showMessage("Test email queued ($mailId) to $toEmail.")
+            _emailBusy.value = true
+            runCatching {
+                preferencesManager.saveDirectEmailConfig(config, newSecret, clearSecret)
+            }.onSuccess {
+                val (updated, _) = preferencesManager.readDirectEmailConfigAndSecret()
+                val msg = if (updated.isReadyForDirectSend) {
+                    "Direct delivery configured (${updated.transport.label}). App can now send live emails directly!"
+                } else {
+                    "Delivery settings saved on this device."
                 }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to queue test email.") }
+                _emailDispatchFeedback.value = true to msg
+                showMessage(msg)
+            }.onFailure {
+                val msg = it.localizedMessage ?: "Failed to save delivery configuration."
+                _emailDispatchFeedback.value = false to msg
+                showMessage(msg)
+            }
+            _emailBusy.value = false
+        }
+    }
+
+    fun adminTestDirectEmailConnection(
+        draftConfig: DirectEmailConfig,
+        typedSecret: String?
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _emailBusy.value = true
+            val (_, savedSecret) = preferencesManager.readDirectEmailConfigAndSecret()
+            val effectiveSecret = typedSecret?.trim()?.takeIf { it.isNotBlank() } ?: savedSecret
+            val result = DirectEmailSender.verifyConnection(draftConfig, effectiveSecret)
+            if (result.success) {
+                val msg = "Connection verified (${result.providerSummary}) in ${result.latencyMs} ms! Ready to send mail directly."
+                _emailDispatchFeedback.value = true to msg
+                showMessage(msg)
+            } else {
+                val msg = result.errorDetail ?: "SMTP / API connection failed."
+                _emailDispatchFeedback.value = false to msg
+                showMessage(msg)
+            }
+            _emailBusy.value = false
+        }
+    }
+
+    fun adminSendTestEmail(
+        toEmail: String,
+        recipientName: String,
+        eventType: EmailEventType,
+        bypassSandbox: Boolean = true
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _emailBusy.value = true
+            repository.adminSendTestEmail(toEmail, recipientName, eventType, bypassSandbox)
+                .onSuccess { outcome ->
+                    when (outcome.finalStatus) {
+                        EmailDeliveryStatus.SENT -> {
+                            val msg = "Test email sent directly to ${outcome.resolvedEmail} via ${outcome.providerSummary}!"
+                            _emailDispatchFeedback.value = true to msg
+                            showMessage(msg)
+                        }
+                        EmailDeliveryStatus.FAILED -> {
+                            val msg = outcome.errorMessage ?: "Direct send failed (${outcome.providerSummary})."
+                            _emailDispatchFeedback.value = false to msg
+                            showMessage(msg)
+                        }
+                        else -> {
+                            val msg = "Saved to outbox (${outcome.finalStatus.label}) for ${outcome.resolvedEmail}. Configure SMTP/API in Delivery Setup for direct live sending."
+                            _emailDispatchFeedback.value = true to msg
+                            showMessage(msg)
+                        }
+                    }
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Failed to send test email."
+                    _emailDispatchFeedback.value = false to msg
+                    showMessage(msg)
+                }
+            _emailBusy.value = false
+        }
+    }
+
+    fun adminComposeAndSendEmail(
+        toEmail: String,
+        recipientName: String,
+        recipientUid: String?,
+        recipientRole: String,
+        subject: String,
+        body: String,
+        categoryLabel: String,
+        referenceId: String?,
+        queueOnly: Boolean = false,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _emailBusy.value = true
+            repository.adminComposeAndSendEmail(
+                toEmail = toEmail,
+                recipientName = recipientName,
+                recipientUid = recipientUid,
+                recipientRole = recipientRole,
+                subject = subject,
+                body = body,
+                categoryLabel = categoryLabel,
+                referenceId = referenceId,
+                queueOnly = queueOnly
+            ).onSuccess { outcome ->
+                when (outcome.finalStatus) {
+                    EmailDeliveryStatus.SENT -> {
+                        val msg = "Email delivered directly to ${outcome.resolvedEmail} via ${outcome.providerSummary}."
+                        _emailDispatchFeedback.value = true to msg
+                        showMessage(msg)
+                        onComplete(true)
+                    }
+                    EmailDeliveryStatus.FAILED -> {
+                        val msg = outcome.errorMessage ?: "Direct email send failed."
+                        _emailDispatchFeedback.value = false to msg
+                        showMessage(msg)
+                        onComplete(false)
+                    }
+                    else -> {
+                        val msg = "Email queued (${outcome.finalStatus.label}) to ${outcome.resolvedEmail}."
+                        _emailDispatchFeedback.value = true to msg
+                        showMessage(msg)
+                        onComplete(true)
+                    }
+                }
+            }.onFailure {
+                val msg = it.localizedMessage ?: "Failed to compose/send email."
+                _emailDispatchFeedback.value = false to msg
+                showMessage(msg)
+                onComplete(false)
+            }
+            _emailBusy.value = false
+        }
+    }
+
+    fun adminDispatchOutboxRecord(record: EmailOutboxRecord, overrideEmail: String? = null) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _emailBusy.value = true
+            repository.adminDispatchOutboxRecord(record, overrideEmail)
+                .onSuccess { outcome ->
+                    if (outcome.finalStatus == EmailDeliveryStatus.SENT) {
+                        val msg = "Sent directly to ${outcome.resolvedEmail} via ${outcome.providerSummary}!"
+                        _emailDispatchFeedback.value = true to msg
+                        showMessage(msg)
+                    } else {
+                        val msg = outcome.errorMessage ?: "Failed to dispatch email."
+                        _emailDispatchFeedback.value = false to msg
+                        showMessage(msg)
+                    }
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Unable to dispatch email directly."
+                    _emailDispatchFeedback.value = false to msg
+                    showMessage(msg)
+                }
+            _emailBusy.value = false
+        }
+    }
+
+    fun adminDispatchPendingQueue() {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            val outbox = (adminEmailOutboxState.value as? UiState.Success)?.data.orEmpty()
+            val usersMap = (adminUsersState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+            _emailBusy.value = true
+            repository.adminDispatchPendingQueue(outbox, usersMap)
+                .onSuccess { summary ->
+                    val ok = summary.failedCount == 0 && (summary.sentCount > 0 || summary.attempted == 0)
+                    val msg = buildString {
+                        append("Queue dispatch complete: ${summary.sentCount}/${summary.attempted} sent")
+                        if (summary.failedCount > 0) append(", ${summary.failedCount} failed")
+                        if (summary.skippedNoEmailCount > 0) append(", ${summary.skippedNoEmailCount} missing email")
+                        summary.lastError?.let { append(" • ${it.take(120)}") }
+                    }
+                    _emailDispatchFeedback.value = ok to msg
+                    showMessage(msg)
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Queue dispatch failed."
+                    _emailDispatchFeedback.value = false to msg
+                    showMessage(msg)
+                }
+            _emailBusy.value = false
         }
     }
 
