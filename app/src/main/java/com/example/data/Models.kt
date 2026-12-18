@@ -897,8 +897,13 @@ data class LedgerIntegrityAuditResult(
     val verifiedPayments: Int = 0,
     val unsealedOrLegacyPayments: Int = 0,
     val tamperedPayments: Int = 0,
+    val gatewaySignedPayments: Int = 0,
+    val verifiedGatewaySignatures: Int = 0,
+    val failedGatewaySignatures: Int = 0,
     val totalWithdrawalsChecked: Int = 0,
     val verifiedWithdrawals: Int = 0,
+    val unsealedWithdrawals: Int = 0,
+    val tamperedWithdrawals: Int = 0,
     val flaggedIds: List<String> = emptyList(),
     val auditedAtMillis: Long = System.currentTimeMillis()
 )

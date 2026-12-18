@@ -245,6 +245,23 @@ class FutureLiveGatewayStub(
     override fun verifyGatewaySignature(orderId: String, transactionId: String, providedSignature: String): Boolean = false
 }
 
+data class SandboxDiagnosticsReport(
+    val provider: PaymentGatewayProvider,
+    val environment: PaymentEnvironment,
+    val orderCreated: Boolean,
+    val orderId: String?,
+    val captureSucceeded: Boolean,
+    val transactionId: String?,
+    val signatureVerified: Boolean,
+    val refundSimulated: Boolean,
+    val refundId: String?,
+    val summary: String,
+    val testedAtMillis: Long = System.currentTimeMillis()
+) {
+    val allPassed: Boolean
+        get() = orderCreated && captureSucceeded && signatureVerified && refundSimulated
+}
+
 object PaymentGatewayRegistry {
     /**
      * Generates a unique idempotency key per checkout attempt so double-taps or network retries
@@ -270,13 +287,141 @@ object PaymentGatewayRegistry {
             SandboxGatewayAdapter(provider)
         }
     }
+
+    /**
+     * Runs an end-to-end ₹0 in-memory gateway self-test (Order -> Capture -> Signature Verify -> Refund)
+     * strictly using SandboxAdapter regardless of future provider slot selection.
+     */
+    fun runSandboxDiagnostics(providerWire: String?): SandboxDiagnosticsReport {
+        val provider = PaymentGatewayProvider.fromWire(providerWire)
+        val adapter = SandboxGatewayAdapter(provider)
+        val idem = newIdempotencyKey()
+        val orderRes = adapter.createOrder(
+            GatewayOrderRequest(
+                invoiceNumber = "INV-DIAG-1001",
+                enquiryId = "diag_enq",
+                milestoneId = null,
+                clientId = "diag_client",
+                advocateId = "diag_adv",
+                amountInr = 1180L,
+                paymentMethod = "SANDBOX_UPI",
+                idempotencyKey = idem
+            )
+        )
+        val order = orderRes.getOrNull()
+        if (order == null) {
+            return SandboxDiagnosticsReport(
+                provider = provider,
+                environment = adapter.environment,
+                orderCreated = false,
+                orderId = null,
+                captureSucceeded = false,
+                transactionId = null,
+                signatureVerified = false,
+                refundSimulated = false,
+                refundId = null,
+                summary = orderRes.exceptionOrNull()?.localizedMessage ?: "Sandbox order creation failed."
+            )
+        }
+
+        val capture = adapter.authorizeAndCapture(
+            GatewayCaptureRequest(
+                orderId = order.orderId,
+                amountInr = 1180L,
+                paymentMethod = "SANDBOX_UPI",
+                idempotencyKey = idem,
+                payerHint = "diagnostics@upi",
+                sandboxScenario = SandboxCheckoutScenario.OTP_3DS_SUCCESS
+            )
+        )
+        val captured = capture as? GatewayCaptureResult.Captured
+        if (captured == null) {
+            val declined = capture as? GatewayCaptureResult.Declined
+            return SandboxDiagnosticsReport(
+                provider = provider,
+                environment = adapter.environment,
+                orderCreated = true,
+                orderId = order.orderId,
+                captureSucceeded = false,
+                transactionId = null,
+                signatureVerified = false,
+                refundSimulated = false,
+                refundId = null,
+                summary = declined?.userMessage ?: "Sandbox capture failed."
+            )
+        }
+
+        val sigOk = adapter.verifyGatewaySignature(
+            orderId = captured.orderId,
+            transactionId = captured.transactionId,
+            providedSignature = captured.signature
+        )
+        val refund = adapter.initiateRefund(
+            originalTransactionId = captured.transactionId,
+            refundAmountInr = 590L,
+            reason = "Super Admin Gateway Self-Test"
+        ).getOrNull()
+
+        val allOk = sigOk && refund != null
+        val summary = if (allOk && refund != null) {
+            "All 4 checks passed (${provider.displayName}): Order ${order.orderId}, Txn ${captured.transactionId}, Signature VERIFIED, Refund ${refund.refundId}."
+        } else {
+            "Diagnostic anomaly detected (sigOk=$sigOk, refund=${refund != null})."
+        }
+        return SandboxDiagnosticsReport(
+            provider = provider,
+            environment = adapter.environment,
+            orderCreated = true,
+            orderId = order.orderId,
+            captureSucceeded = true,
+            transactionId = captured.transactionId,
+            signatureVerified = sigOk,
+            refundSimulated = refund != null,
+            refundId = refund?.refundId,
+            summary = summary
+        )
+    }
 }
 
 /**
  * Full-ledger cryptographic integrity auditor for Super Admin Payment & Security Console.
- * Independently recomputes SHA-256 ledger seals across every payment and withdrawal record.
+ * Independently recomputes SHA-256 ledger seals, GST math, refund bounds, and gateway signatures
+ * across every payment and withdrawal record.
  */
 object PaymentSecurityAuditor {
+    fun hasValidGstAndAmountMath(p: PaymentRecord): Boolean {
+        val total = p.effectiveTotalInr
+        if (total <= 0L || p.amountInr <= 0L) return false
+        val hasTaxFields = p.baseAmountInr != null || p.gstAmountInr != null || p.totalAmountInr != null || p.gstRatePercent != null
+        if (hasTaxFields) {
+            val base = p.baseAmountInr ?: return false
+            val gst = p.gstAmountInr ?: return false
+            val tot = p.totalAmountInr ?: return false
+            val rate = p.gstRatePercent ?: if (gst > 0L) 18L else 0L
+            if (base <= 0L || gst < 0L || rate !in listOf(0L, 18L)) return false
+            val expectedGst = if (rate == 18L) (base * 18L) / 100L else 0L
+            if (gst != expectedGst) return false
+            if (base + gst != tot || p.amountInr != tot) return false
+        }
+        val refunded = p.effectiveRefundedInr
+        if (refunded < 0L || refunded > total) return false
+        return when (p.status) {
+            "PENDING" -> refunded == 0L
+            "PARTIALLY_REFUNDED" -> refunded in 1L until total
+            "REFUNDED" -> p.refundedAmountInr == null || p.refundedAmountInr == total
+            else -> true
+        }
+    }
+
+    fun hasValidGatewaySignature(p: PaymentRecord): Boolean? {
+        val orderId = p.gatewayOrderId?.takeIf { it.isNotBlank() } ?: return null
+        val txnId = p.gatewayTransactionId?.takeIf { it.isNotBlank() } ?: return null
+        val sig = p.gatewaySignature?.takeIf { it.isNotBlank() } ?: return null
+        if (p.sandboxMode == false) return null
+        val provider = PaymentGatewayProvider.fromWire(p.gatewayProvider)
+        return SandboxGatewayAdapter(provider).verifyGatewaySignature(orderId, txnId, sig)
+    }
+
     fun auditLedger(
         payments: List<PaymentRecord>,
         withdrawals: List<PayoutWithdrawal>
@@ -284,17 +429,28 @@ object PaymentSecurityAuditor {
         var verifiedPayments = 0
         var unsealedPayments = 0
         var tamperedPayments = 0
+        var gatewaySignedPayments = 0
+        var verifiedGatewaySignatures = 0
+        var failedGatewaySignatures = 0
         val flagged = mutableListOf<String>()
 
         for (p in payments) {
-            val mathOk = if (p.baseAmountInr != null && p.gstAmountInr != null && p.totalAmountInr != null) {
-                (p.baseAmountInr + p.gstAmountInr == p.totalAmountInr) && (p.amountInr == p.totalAmountInr)
-            } else true
+            val tag = p.invoiceNumber.ifBlank { p.id.ifBlank { "UNKNOWN" } }
+            val mathOk = hasValidGstAndAmountMath(p)
+            val gwCheck = hasValidGatewaySignature(p)
+            if (gwCheck != null) {
+                gatewaySignedPayments++
+                if (gwCheck) verifiedGatewaySignatures++ else failedGatewaySignatures++
+            }
 
             when {
                 !mathOk -> {
                     tamperedPayments++
-                    flagged.add("PAY:${p.invoiceNumber.ifBlank { p.id }} (GST/Total mismatch)")
+                    flagged.add("PAY:$tag (GST/Amount/Refund mismatch)")
+                }
+                gwCheck == false -> {
+                    tamperedPayments++
+                    flagged.add("PAY:$tag (Gateway signature mismatch)")
                 }
                 p.ledgerHash.isNullOrBlank() || p.lastActorUid.isNullOrBlank() -> {
                     unsealedPayments++
@@ -304,21 +460,26 @@ object PaymentSecurityAuditor {
                 }
                 else -> {
                     tamperedPayments++
-                    flagged.add("PAY:${p.invoiceNumber.ifBlank { p.id }} (SHA-256 mismatch)")
+                    flagged.add("PAY:$tag (SHA-256 ledger mismatch)")
                 }
             }
         }
 
         var verifiedWithdrawals = 0
+        var unsealedWithdrawals = 0
+        var tamperedWithdrawals = 0
         for (w in withdrawals) {
-            if (w.platformFeeInr != 0L || w.netPayoutInr != w.amountInr) {
-                flagged.add("WDR:${w.id} (Fee/Net mismatch)")
+            val tag = w.id.ifBlank { w.advocateName.ifBlank { "UNKNOWN" } }
+            if (w.amountInr <= 0L || w.platformFeeInr != 0L || w.netPayoutInr != w.amountInr) {
+                tamperedWithdrawals++
+                flagged.add("WDR:$tag (Fee/Net amount mismatch)")
             } else if (w.ledgerHash.isNullOrBlank() || w.lastActorUid.isNullOrBlank()) {
-                // Legacy unsealed withdrawal
+                unsealedWithdrawals++
             } else if (w.verifyLedgerIntegrity()) {
                 verifiedWithdrawals++
             } else {
-                flagged.add("WDR:${w.id} (SHA-256 mismatch)")
+                tamperedWithdrawals++
+                flagged.add("WDR:$tag (SHA-256 payout seal mismatch)")
             }
         }
 
@@ -327,8 +488,13 @@ object PaymentSecurityAuditor {
             verifiedPayments = verifiedPayments,
             unsealedOrLegacyPayments = unsealedPayments,
             tamperedPayments = tamperedPayments,
+            gatewaySignedPayments = gatewaySignedPayments,
+            verifiedGatewaySignatures = verifiedGatewaySignatures,
+            failedGatewaySignatures = failedGatewaySignatures,
             totalWithdrawalsChecked = withdrawals.size,
             verifiedWithdrawals = verifiedWithdrawals,
+            unsealedWithdrawals = unsealedWithdrawals,
+            tamperedWithdrawals = tamperedWithdrawals,
             flaggedIds = flagged,
             auditedAtMillis = System.currentTimeMillis()
         )

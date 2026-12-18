@@ -30,10 +30,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +78,7 @@ import com.example.data.AdvocateReview
 import com.example.data.EnquiryStatus
 import com.example.data.LegalEnquiry
 import com.example.data.VerificationDocument
+import com.example.data.VerificationStatus
 import com.example.ui.components.AdvocateRatingSummaryPill
 import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.EmptyStateCard
@@ -633,41 +637,90 @@ fun AdvocateProfileFormScreen(
     existing: AdvocateProfile?,
     defaultName: String,
     isAdminOnboarding: Boolean = false,
+    defaultPhone: String? = null,
+    defaultCity: String? = null,
+    defaultDistrict: String? = null,
+    defaultState: String? = null,
+    defaultPhotoUrl: String? = null,
+    existingEnrollmentNumbers: Set<String> = emptySet(),
     onSave: (AdvocateProfile) -> Unit,
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val formKey = existing?.id?.ifBlank { existing.userId } ?: "new_${defaultName}_${defaultCity.orEmpty()}"
 
-    var fullName by remember(existing) { mutableStateOf(existing?.fullName ?: if (defaultName.startsWith("Adv.")) defaultName else "Adv. $defaultName") }
-    var photoUrl by remember(existing) { mutableStateOf(existing?.photoUrl) }
-    var chamberLogoUrl by remember(existing) { mutableStateOf(existing?.chamberLogoUrl) }
-    var enrollmentNumber by remember(existing) { mutableStateOf(existing?.enrollmentNumber ?: "G/") }
-    var enrollmentDate by remember(existing) { mutableStateOf(existing?.enrollmentDate ?: "2018-08-15") }
-    var stateBarCouncil by remember(existing) { mutableStateOf(existing?.stateBarCouncil ?: "Bar Council of Gujarat") }
-    var barAssociation by remember(existing) { mutableStateOf(existing?.barAssociation ?: "Surat District Bar Association") }
-    var qualifications by remember(existing) { mutableStateOf(existing?.qualifications ?: "B.A. LL.B., LL.M.") }
-    var officeAddress by remember(existing) { mutableStateOf(existing?.officeAddress ?: "") }
-    var chamberAddress by remember(existing) { mutableStateOf(existing?.chamberAddress ?: "") }
-    var city by remember(existing) { mutableStateOf(existing?.city ?: "Surat") }
-    var district by remember(existing) { mutableStateOf(existing?.district ?: "Surat") }
-    var state by remember(existing) { mutableStateOf(existing?.state ?: "Gujarat") }
-    var pinCode by remember(existing) { mutableStateOf(existing?.pinCode ?: "395001") }
-    var lat by remember(existing) { mutableStateOf(existing?.latitude ?: 21.1702) }
-    var lng by remember(existing) { mutableStateOf(existing?.longitude ?: 72.8311) }
-    var workingHours by remember(existing) { mutableStateOf(existing?.workingHours ?: "Mon-Sat, 10:00 AM - 6:30 PM") }
-    var contact by remember(existing) { mutableStateOf(existing?.professionalContact ?: "") }
-    var yearsStr by remember(existing) { mutableStateOf((existing?.yearsOfPractice ?: 5L).toString()) }
-    var bio by remember(existing) { mutableStateOf(existing?.bioSummary ?: "") }
-    var listedPublicly by remember(existing) { mutableStateOf(existing?.listedPublicly ?: true) }
+    val initialCity = existing?.city?.takeIf { it.isNotBlank() }
+        ?: defaultCity?.takeIf { it.isNotBlank() }
+        ?: "Surat"
+    val initialState = existing?.state?.takeIf { it.isNotBlank() }
+        ?: defaultState?.takeIf { it.isNotBlank() }
+        ?: "Gujarat"
+    val initialDistrict = existing?.district?.takeIf { it.isNotBlank() }
+        ?: defaultDistrict?.takeIf { it.isNotBlank() }
+        ?: initialCity
+    val resolvedInitialCoords = remember(formKey) {
+        if (existing != null) {
+            existing.latitude to existing.longitude
+        } else {
+            IndiaLegalDirectoryData.resolveCityCoords(initialCity, initialState)
+        }
+    }
+
+    var fullName by remember(formKey) {
+        mutableStateOf(
+            existing?.fullName
+                ?: if (defaultName.isBlank()) ""
+                else if (defaultName.trim().startsWith("Adv.", ignoreCase = true)) defaultName.trim()
+                else "Adv. ${defaultName.trim()}"
+        )
+    }
+    var photoUrl by remember(formKey) { mutableStateOf(existing?.photoUrl ?: defaultPhotoUrl) }
+    var chamberLogoUrl by remember(formKey) { mutableStateOf(existing?.chamberLogoUrl) }
+    var enrollmentNumber by remember(formKey) { mutableStateOf(existing?.enrollmentNumber ?: "G/") }
+    var enrollmentDate by remember(formKey) { mutableStateOf(existing?.enrollmentDate ?: "2018-08-15") }
+    var stateBarCouncil by remember(formKey) { mutableStateOf(existing?.stateBarCouncil ?: "Bar Council of Gujarat") }
+    var barAssociation by remember(formKey) { mutableStateOf(existing?.barAssociation ?: "Surat District Bar Association") }
+    var qualifications by remember(formKey) { mutableStateOf(existing?.qualifications ?: "B.A. LL.B., LL.M.") }
+    var officeAddress by remember(formKey) { mutableStateOf(existing?.officeAddress ?: "") }
+    var chamberAddress by remember(formKey) { mutableStateOf(existing?.chamberAddress ?: "") }
+    var city by remember(formKey) { mutableStateOf(initialCity) }
+    var district by remember(formKey) { mutableStateOf(initialDistrict) }
+    var state by remember(formKey) { mutableStateOf(initialState) }
+    var pinCode by remember(formKey) { mutableStateOf(existing?.pinCode ?: "395001") }
+    var lat by remember(formKey) { mutableStateOf(resolvedInitialCoords.first) }
+    var lng by remember(formKey) { mutableStateOf(resolvedInitialCoords.second) }
+    var hasCustomGpsCoords by remember(formKey) { mutableStateOf(existing != null) }
+    var workingHours by remember(formKey) { mutableStateOf(existing?.workingHours ?: "Mon-Sat, 10:00 AM - 6:30 PM") }
+    var contact by remember(formKey) { mutableStateOf(existing?.professionalContact ?: defaultPhone.orEmpty()) }
+    var yearsStr by remember(formKey) { mutableStateOf((existing?.yearsOfPractice ?: 5L).toString()) }
+    var bio by remember(formKey) { mutableStateOf(existing?.bioSummary ?: "") }
+    var listedPublicly by remember(formKey) { mutableStateOf(existing?.listedPublicly ?: true) }
+    var verificationStatus by remember(formKey) {
+        mutableStateOf(
+            existing?.verificationStatus
+                ?: if (isAdminOnboarding) VerificationStatus.VERIFIED.wireValue else VerificationStatus.PENDING.wireValue
+        )
+    }
+    var verificationNote by remember(formKey) {
+        mutableStateOf(
+            existing?.verificationNote
+                ?: if (isAdminOnboarding && existing == null) "Verified & onboarded by Super Admin." else ""
+        )
+    }
+    var availabilityStatus by remember(formKey) { mutableStateOf(existing?.availabilityStatus ?: "AVAILABLE") }
     var gpsStatus by remember { mutableStateOf<String?>(null) }
+    var formError by remember { mutableStateOf<String?>(null) }
 
     val advPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
-                    .onSuccess { encoded -> photoUrl = encoded }
-                    .onFailure { err -> gpsStatus = err.localizedMessage }
+                    .onSuccess { encoded ->
+                        photoUrl = encoded
+                        formError = null
+                    }
+                    .onFailure { err -> formError = err.localizedMessage ?: "Could not load portrait photo." }
             }
         }
     }
@@ -676,23 +729,36 @@ fun AdvocateProfileFormScreen(
         if (uri != null) {
             scope.launch {
                 DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
-                    .onSuccess { encoded -> chamberLogoUrl = encoded }
-                    .onFailure { err -> gpsStatus = err.localizedMessage }
+                    .onSuccess { encoded ->
+                        chamberLogoUrl = encoded
+                        formError = null
+                    }
+                    .onFailure { err -> formError = err.localizedMessage ?: "Could not load chamber logo." }
             }
         }
     }
 
-    val selectedAreas = remember(existing) {
+    val areaChoices = remember(formKey) {
+        (IndiaLegalDirectoryData.practiceAreas + existing?.practiceAreas.orEmpty()).distinct()
+    }
+    val courtChoices = remember(formKey) {
+        (IndiaLegalDirectoryData.courts + existing?.courts.orEmpty()).distinct()
+    }
+    val languageChoices = remember(formKey) {
+        (IndiaLegalDirectoryData.languages + existing?.languages.orEmpty()).distinct()
+    }
+
+    val selectedAreas = remember(formKey) {
         mutableStateListOf<String>().apply {
             addAll(existing?.practiceAreas?.ifEmpty { listOf("Civil", "Property") } ?: listOf("Civil", "Property"))
         }
     }
-    val selectedCourts = remember(existing) {
+    val selectedCourts = remember(formKey) {
         mutableStateListOf<String>().apply {
             addAll(existing?.courts?.ifEmpty { listOf("Surat District & Sessions Court") } ?: listOf("Surat District & Sessions Court"))
         }
     }
-    val selectedLanguages = remember(existing) {
+    val selectedLanguages = remember(formKey) {
         mutableStateListOf<String>().apply {
             addAll(existing?.languages?.ifEmpty { listOf("English", "Gujarati", "Hindi") } ?: listOf("English", "Gujarati", "Hindi"))
         }
@@ -709,6 +775,7 @@ fun AdvocateProfileFormScreen(
                     .onSuccess { loc ->
                         lat = loc.latitude
                         lng = loc.longitude
+                        hasCustomGpsCoords = true
                         if (loc.city.isNotBlank()) city = loc.city
                         if (loc.district.isNotBlank()) district = loc.district
                         if (loc.state.isNotBlank()) state = loc.state
@@ -718,12 +785,37 @@ fun AdvocateProfileFormScreen(
                     .onFailure { gpsStatus = it.localizedMessage }
             }
         } else {
-            gpsStatus = "GPS denied; select city preset below to set coordinates."
+            gpsStatus = "GPS denied; select city preset below or enter city & state to auto-resolve coordinates."
         }
     }
 
     val semantic = MaterialTheme.appColors
     val fieldColors = AppDesignTokens.outlinedTextFieldColors()
+    val cleanEnrollment = enrollmentNumber.trim()
+    val duplicateEnrollmentConflict = remember(cleanEnrollment, existingEnrollmentNumbers, existing) {
+        if (cleanEnrollment.length < 3) false
+        else {
+            val ownNorm = existing?.enrollmentNumber?.trim()?.lowercase()
+            val candidateNorm = cleanEnrollment.lowercase()
+            candidateNorm != ownNorm && existingEnrollmentNumbers.any { it.trim().lowercase() == candidateNorm }
+        }
+    }
+
+    val yearsParsed = yearsStr.toLongOrNull()
+    val missingFields = buildList {
+        if (fullName.trim().length < 2) add("Full Name (min 2 chars)")
+        if (cleanEnrollment.length < 3) add("Bar Enrollment No (min 3 chars)")
+        if (enrollmentDate.trim().length < 4) add("Enrollment Date (e.g. 2018-08-15)")
+        if (stateBarCouncil.trim().length < 3) add("State Bar Council")
+        if (qualifications.trim().length < 2) add("Qualifications")
+        if (officeAddress.trim().length < 4) add("Office Address (min 4 chars)")
+        if (city.trim().length < 2) add("City (min 2 chars)")
+        if (state.trim().length < 2) add("State (min 2 chars)")
+        if (pinCode.trim().length < 4) add("PIN Code (min 4 digits)")
+        if (yearsParsed != null && yearsParsed > 70L) add("Years of Practice (max 70)")
+    }
+    val canSave = missingFields.isEmpty()
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -738,9 +830,29 @@ fun AdvocateProfileFormScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PremiumSectionHeader(
-                title = if (isAdminOnboarding) "Onboard Verified Advocate" else "Advocate Professional Profile",
-                subtitle = "Only professional particulars permitted under Bar Council of India rules are shown publicly."
+                title = when {
+                    isAdminOnboarding && existing != null -> "Edit Advocate Directory Record"
+                    isAdminOnboarding -> "Onboard Verified Advocate"
+                    else -> "Advocate Professional Profile"
+                },
+                subtitle = "Only factual professional particulars permitted under Bar Council of India rules are shown publicly."
             )
+
+            if (!formError.isNullOrBlank()) {
+                Surface(
+                    shape = AppDesignTokens.InputShape,
+                    color = semantic.errorBg,
+                    border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = formError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.error,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             PremiumSurfaceCard {
                 Row(
@@ -749,22 +861,42 @@ fun AdvocateProfileFormScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     UserAvatar(
-                        name = fullName,
+                        name = fullName.ifBlank { "Advocate" },
                         photoUrl = photoUrl,
                         sizeDp = 64,
                         showGoldRing = true
                     )
-                    OutlinedButton(
-                        onClick = {
-                            advPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        shape = AppDesignTokens.InputShape,
-                        border = BorderStroke(1.dp, semantic.goldBorder),
-                        modifier = Modifier.height(48.dp).testTag("advocate_form_photo_button")
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (photoUrl.isNullOrBlank()) "Upload Portrait Photo" else "Change Portrait Photo")
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Advocate Portrait Photo",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    advPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                shape = AppDesignTokens.InputShape,
+                                border = BorderStroke(1.dp, semantic.goldBorder),
+                                modifier = Modifier.height(48.dp).testTag("advocate_form_photo_button")
+                            ) {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (photoUrl.isNullOrBlank()) "Upload Photo" else "Change Photo")
+                            }
+                            if (!photoUrl.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = { photoUrl = null },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Remove")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -810,7 +942,10 @@ fun AdvocateProfileFormScreen(
                                 Text(if (chamberLogoUrl.isNullOrBlank()) "Upload Logo" else "Change Logo")
                             }
                             if (!chamberLogoUrl.isNullOrBlank()) {
-                                TextButton(onClick = { chamberLogoUrl = null }) {
+                                TextButton(
+                                    onClick = { chamberLogoUrl = null },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
                                     Text("Remove")
                                 }
                             }
@@ -819,49 +954,131 @@ fun AdvocateProfileFormScreen(
                 }
             }
 
-            OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Full Name *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = fullName,
+                onValueChange = { fullName = it.take(120) },
+                label = { Text("Full Name * (e.g. Adv. Rajesh Patel)") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth().testTag("advocate_form_name_input")
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = enrollmentNumber, onValueChange = { enrollmentNumber = it }, label = { Text("Bar Enrollment No *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = enrollmentDate, onValueChange = { enrollmentDate = it }, label = { Text("Enrollment Date *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = enrollmentNumber,
+                    onValueChange = { enrollmentNumber = it.take(60) },
+                    label = { Text("Bar Enrollment No *") },
+                    singleLine = true,
+                    isError = duplicateEnrollmentConflict,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f).testTag("advocate_form_enrollment_input")
+                )
+                OutlinedTextField(
+                    value = enrollmentDate,
+                    onValueChange = { enrollmentDate = it.take(30) },
+                    label = { Text("Enrollment Date *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            OutlinedTextField(value = stateBarCouncil, onValueChange = { stateBarCouncil = it }, label = { Text("State Bar Council *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = barAssociation, onValueChange = { barAssociation = it }, label = { Text("Bar Association Membership") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            if (duplicateEnrollmentConflict) {
+                Surface(
+                    shape = AppDesignTokens.InputShape,
+                    color = semantic.warningBg,
+                    border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Notice: Another chamber in the directory already uses Bar Enrollment '$cleanEnrollment'. Verify to avoid duplicate profiles.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.warning,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = stateBarCouncil,
+                onValueChange = { stateBarCouncil = it.take(120) },
+                label = { Text("State Bar Council *") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = barAssociation,
+                onValueChange = { barAssociation = it.take(140) },
+                label = { Text("Bar Association Membership") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = qualifications, onValueChange = { qualifications = it }, label = { Text("Qualifications *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1.4f))
-                OutlinedTextField(value = yearsStr, onValueChange = { yearsStr = it.filter { ch -> ch.isDigit() } }, label = { Text("Years") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(0.6f))
+                OutlinedTextField(
+                    value = qualifications,
+                    onValueChange = { qualifications = it.take(180) },
+                    label = { Text("Qualifications *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1.4f)
+                )
+                OutlinedTextField(
+                    value = yearsStr,
+                    onValueChange = { yearsStr = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = { Text("Years (0-70)") },
+                    singleLine = true,
+                    isError = yearsParsed != null && yearsParsed > 70L,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(0.6f)
+                )
             }
 
-            Text("Areas of Practice *", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("Areas of Practice * (max 12)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IndiaLegalDirectoryData.practiceAreas.forEach { area ->
+                areaChoices.forEach { area ->
                     val checked = area in selectedAreas
                     FilterChip(
                         selected = checked,
-                        onClick = { if (checked && selectedAreas.size > 1) selectedAreas.remove(area) else if (!checked) selectedAreas.add(area) },
+                        onClick = {
+                            if (checked && selectedAreas.size > 1) selectedAreas.remove(area)
+                            else if (!checked && selectedAreas.size < 12) selectedAreas.add(area)
+                        },
                         label = { Text(area) }
                     )
                 }
             }
 
-            Text("Court Jurisdictions *", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("Court Jurisdictions * (max 12)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IndiaLegalDirectoryData.courts.take(8).forEach { court ->
+                courtChoices.forEach { court ->
                     val checked = court in selectedCourts
                     FilterChip(
                         selected = checked,
-                        onClick = { if (checked && selectedCourts.size > 1) selectedCourts.remove(court) else if (!checked) selectedCourts.add(court) },
+                        onClick = {
+                            if (checked && selectedCourts.size > 1) selectedCourts.remove(court)
+                            else if (!checked && selectedCourts.size < 12) selectedCourts.add(court)
+                        },
                         label = { Text(court, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
 
-            Text("Languages Known *", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("Languages Known * (max 10)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IndiaLegalDirectoryData.languages.take(6).forEach { lang ->
+                languageChoices.forEach { lang ->
                     val checked = lang in selectedLanguages
                     FilterChip(
                         selected = checked,
-                        onClick = { if (checked && selectedLanguages.size > 1) selectedLanguages.remove(lang) else if (!checked) selectedLanguages.add(lang) },
+                        onClick = {
+                            if (checked && selectedLanguages.size > 1) selectedLanguages.remove(lang)
+                            else if (!checked && selectedLanguages.size < 10) selectedLanguages.add(lang)
+                        },
                         label = { Text(lang) }
                     )
                 }
@@ -881,11 +1098,14 @@ fun AdvocateProfileFormScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Capture Office GPS Coordinates")
             }
-            if (gpsStatus != null) {
-                Text(gpsStatus!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
+            Text(
+                text = gpsStatus
+                    ?: "Map Coordinates: ${String.format(java.util.Locale.US, "%.4f, %.4f", lat, lng)} (${if (hasCustomGpsCoords) "pinned" else "auto-matched from city"})",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (gpsStatus != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IndiaLegalDirectoryData.majorCities.take(7).forEach { preset ->
+                IndiaLegalDirectoryData.majorCities.forEach { preset ->
                     FilterChip(
                         selected = city.equals(preset.city, ignoreCase = true),
                         onClick = {
@@ -895,44 +1115,201 @@ fun AdvocateProfileFormScreen(
                             pinCode = preset.pinCode
                             lat = preset.latitude
                             lng = preset.longitude
+                            hasCustomGpsCoords = true
+                            gpsStatus = "Selected ${preset.city} coordinates (${String.format(java.util.Locale.US, "%.4f, %.4f", lat, lng)})"
                         },
                         label = { Text(preset.city) }
                     )
                 }
             }
 
-            OutlinedTextField(value = officeAddress, onValueChange = { officeAddress = it }, label = { Text("Office Address * (Never private home)") }, minLines = 2, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = chamberAddress, onValueChange = { chamberAddress = it }, label = { Text("Court Chamber Address (Optional)") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = officeAddress,
+                onValueChange = { officeAddress = it.take(300) },
+                label = { Text("Office Address * (Never private home)") },
+                minLines = 2,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth().testTag("advocate_form_office_address_input")
+            )
+            OutlinedTextField(
+                value = chamberAddress,
+                onValueChange = { chamberAddress = it.take(250) },
+                label = { Text("Court Chamber Address (Optional)") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = pinCode, onValueChange = { pinCode = it }, label = { Text("PIN *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(0.8f))
+                OutlinedTextField(
+                    value = city,
+                    onValueChange = {
+                        city = it.take(80)
+                        hasCustomGpsCoords = false
+                    },
+                    label = { Text("City *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = pinCode,
+                    onValueChange = { pinCode = it.take(12) },
+                    label = { Text("PIN *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(0.8f)
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = district, onValueChange = { district = it }, label = { Text("District *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = state, onValueChange = { state = it }, label = { Text("State *") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = district,
+                    onValueChange = { district = it.take(80) },
+                    label = { Text("District *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = state,
+                    onValueChange = {
+                        state = it.take(80)
+                        hasCustomGpsCoords = false
+                    },
+                    label = { Text("State *") },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            OutlinedTextField(value = workingHours, onValueChange = { workingHours = it }, label = { Text("Chamber / Working Hours") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Official Professional Contact") }, singleLine = true, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Factual Practice Summary (BCI Rule 36 Compliant)") }, minLines = 3, shape = AppDesignTokens.InputShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = workingHours,
+                onValueChange = { workingHours = it.take(120) },
+                label = { Text("Chamber / Working Hours") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = contact,
+                onValueChange = { contact = it.take(100) },
+                label = { Text("Official Professional Contact") },
+                singleLine = true,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = bio,
+                onValueChange = { bio = it.take(800) },
+                label = { Text("Factual Practice Summary (BCI Rule 36 Compliant)") },
+                minLines = 3,
+                shape = AppDesignTokens.InputShape,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("List in Public Nearby Directory", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = listedPublicly, onCheckedChange = { listedPublicly = it })
+            if (isAdminOnboarding) {
+                PremiumSurfaceCard(
+                    accentBorder = semantic.goldBorder,
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = semantic.gold, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Super Admin Verification & Status Controls",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text("Verification Status", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            VerificationStatus.entries.forEach { st ->
+                                FilterChip(
+                                    selected = verificationStatus == st.wireValue,
+                                    onClick = {
+                                        verificationStatus = st.wireValue
+                                        if (st == VerificationStatus.REJECTED) {
+                                            listedPublicly = false
+                                        }
+                                    },
+                                    label = { Text(st.label) }
+                                )
+                            }
+                        }
+                        Text("Chamber Availability", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("AVAILABLE", "BUSY", "IN_COURT", "UNAVAILABLE").forEach { av ->
+                                FilterChip(
+                                    selected = availabilityStatus == av,
+                                    onClick = { availabilityStatus = av },
+                                    label = { Text(av.replace('_', ' ')) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = verificationNote,
+                            onValueChange = { verificationNote = it.take(400) },
+                            label = { Text("Super Admin Verification Note") },
+                            minLines = 2,
+                            shape = AppDesignTokens.InputShape,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
 
-            val canSave = fullName.trim().length >= 2 &&
-                enrollmentNumber.trim().length >= 3 &&
-                enrollmentDate.trim().length >= 4 &&
-                stateBarCouncil.trim().length >= 3 &&
-                qualifications.trim().length >= 2 &&
-                officeAddress.trim().length >= 4 &&
-                city.trim().length >= 2 &&
-                state.trim().length >= 2 &&
-                pinCode.trim().length >= 4
+            PremiumSurfaceCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("List in Public Nearby Directory", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (verificationStatus == VerificationStatus.REJECTED.wireValue) {
+                                "Rejected profiles stay hidden from public client discovery."
+                            } else if (listedPublicly) {
+                                "Visible to clients & agents in nearby search."
+                            } else {
+                                "Hidden from public search while keeping records intact."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = listedPublicly && verificationStatus != VerificationStatus.REJECTED.wireValue,
+                        enabled = verificationStatus != VerificationStatus.REJECTED.wireValue,
+                        onCheckedChange = { listedPublicly = it }
+                    )
+                }
+            }
+
+            if (missingFields.isNotEmpty()) {
+                Surface(
+                    shape = AppDesignTokens.InputShape,
+                    color = semantic.warningBg,
+                    border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Required before saving: ${missingFields.joinToString(" • ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.warning,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
@@ -944,36 +1321,43 @@ fun AdvocateProfileFormScreen(
                 }
                 Button(
                     onClick = {
+                        val finalCoords = if (hasCustomGpsCoords) {
+                            lat to lng
+                        } else {
+                            IndiaLegalDirectoryData.resolveCityCoords(city, state)
+                        }
+                        val effectiveListed = if (verificationStatus == VerificationStatus.REJECTED.wireValue) false else listedPublicly
+                        val cleanDistrict = district.trim().let { if (it.length >= 2) it else city.trim() }
                         onSave(
                             AdvocateProfile(
                                 fullName = fullName.trim(),
                                 photoUrl = photoUrl,
                                 chamberLogoUrl = chamberLogoUrl,
-                                enrollmentNumber = enrollmentNumber.trim(),
+                                enrollmentNumber = cleanEnrollment,
                                 enrollmentDate = enrollmentDate.trim(),
                                 stateBarCouncil = stateBarCouncil.trim(),
                                 barAssociation = barAssociation.trim().takeIf { it.isNotBlank() },
                                 qualifications = qualifications.trim(),
-                                practiceAreas = selectedAreas.toList(),
-                                courts = selectedCourts.toList(),
-                                languages = selectedLanguages.toList(),
+                                practiceAreas = selectedAreas.take(12),
+                                courts = selectedCourts.take(12),
+                                languages = selectedLanguages.take(10),
                                 officeAddress = officeAddress.trim(),
                                 chamberAddress = chamberAddress.trim().takeIf { it.isNotBlank() },
                                 city = city.trim(),
-                                district = district.trim().ifBlank { city.trim() },
+                                district = cleanDistrict,
                                 state = state.trim(),
                                 pinCode = pinCode.trim().ifBlank { "395001" },
-                                latitude = lat,
-                                longitude = lng,
-                                workingLocations = listOf(city.trim(), district.trim()).distinct(),
-                                availabilityStatus = existing?.availabilityStatus ?: "AVAILABLE",
+                                latitude = finalCoords.first,
+                                longitude = finalCoords.second,
+                                workingLocations = listOf(city.trim(), cleanDistrict).distinct(),
+                                availabilityStatus = if (isAdminOnboarding) availabilityStatus else (existing?.availabilityStatus ?: "AVAILABLE"),
                                 workingHours = workingHours.trim().takeIf { it.isNotBlank() },
                                 professionalContact = contact.trim().takeIf { it.isNotBlank() },
-                                yearsOfPractice = yearsStr.toLongOrNull() ?: 0L,
+                                yearsOfPractice = (yearsStr.toLongOrNull() ?: 0L).coerceIn(0L, 70L),
                                 bioSummary = bio.trim().takeIf { it.isNotBlank() },
-                                verificationStatus = if (isAdminOnboarding) "VERIFIED" else (existing?.verificationStatus ?: "PENDING"),
-                                verificationNote = if (isAdminOnboarding) "Verified & onboarded by Super Admin." else existing?.verificationNote,
-                                listedPublicly = listedPublicly
+                                verificationStatus = if (isAdminOnboarding) verificationStatus else (existing?.verificationStatus ?: "PENDING"),
+                                verificationNote = if (isAdminOnboarding) verificationNote.trim().takeIf { it.isNotBlank() } else existing?.verificationNote,
+                                listedPublicly = effectiveListed
                             )
                         )
                     },
@@ -984,7 +1368,14 @@ fun AdvocateProfileFormScreen(
                         .height(50.dp)
                         .testTag("save_advocate_profile_button")
                 ) {
-                    Text(if (isAdminOnboarding) "Onboard Verified" else "Save Profile", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = when {
+                            existing != null -> "Save Changes"
+                            isAdminOnboarding -> "Onboard Verified"
+                            else -> "Save Profile"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))

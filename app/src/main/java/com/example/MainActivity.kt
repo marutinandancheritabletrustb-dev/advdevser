@@ -534,6 +534,7 @@ private fun AuthenticatedHireAdvocateShell(
     // Admin streams (active only when isAdmin == true)
     val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
     val adminAdvocatesState by vm.adminAdvocatesState.collectAsStateWithLifecycle()
+    val selectedAdminAdvocateDocsState by vm.selectedAdminAdvocateDocsState.collectAsStateWithLifecycle()
     val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
     val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
     val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
@@ -801,8 +802,12 @@ private fun AuthenticatedHireAdvocateShell(
                         reviews = allReviews,
                         complianceConfig = complianceConfig,
                         onToggleUserStatus = { vm.adminToggleUserStatus(it) },
-                        onVerifyAdvocate = { adv, st, note -> vm.adminVerifyAdvocate(adv, st, note) },
-                        onOnboardAdvocate = { vm.adminOnboardAdvocate(it) },
+                        onVerifyAdvocate = { adv, st, note, listed -> vm.adminVerifyAdvocate(adv, st, note, listed) },
+                        onToggleAdvocateListing = { adv, listed -> vm.adminToggleAdvocateListing(adv, listed) },
+                        selectedAdminAdvocateDocsState = selectedAdminAdvocateDocsState,
+                        onSelectAdminAdvocateForDocs = { vm.selectAdminAdvocateForDocs(it) },
+                        onReviewAdvocateDoc = { adv, doc, st, note -> vm.adminReviewVerificationDoc(adv, doc, st, note) },
+                        onOnboardAdvocate = { profile, linkedUid -> vm.adminOnboardAdvocate(profile, linkedUid) },
                         onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
                         onUpdateComplaint = { id, st, note, actionTaken, officer ->
                             vm.adminUpdateComplaint(id, st, note, actionTaken, officer)

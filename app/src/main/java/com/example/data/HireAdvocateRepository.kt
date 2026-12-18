@@ -670,19 +670,27 @@ class HireAdvocateRepository(
             if (docExists) {
                 val updates = LinkedHashMap<String, Any>()
                 updates["fullName"] = profile.fullName.trim().take(120)
-                resolvedPhotoUrl?.let { updates["photoUrl"] = it }
-                resolvedChamberLogo?.let { updates["chamberLogoUrl"] = it }
+                if (resolvedPhotoUrl != null) {
+                    updates["photoUrl"] = resolvedPhotoUrl
+                } else if (!isAdminAction || profile.photoUrl == null) {
+                    updates["photoUrl"] = FieldValue.delete()
+                }
+                if (resolvedChamberLogo != null) {
+                    updates["chamberLogoUrl"] = resolvedChamberLogo
+                } else {
+                    updates["chamberLogoUrl"] = FieldValue.delete()
+                }
                 updates["enrollmentNumber"] = profile.enrollmentNumber.trim().take(60)
                 updates["enrollmentDate"] = safeEnrollmentDate
                 updates["stateBarCouncil"] = safeBarCouncil
-                profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.let { updates["barAssociation"] = it.take(140) }
+                updates["barAssociation"] = profile.barAssociation?.trim()?.takeIf { it.isNotBlank() }?.take(140) ?: FieldValue.delete()
                 updates["qualifications"] = safeQualifications
-                profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.let { updates["professionalQualifications"] = it.take(200) }
+                updates["professionalQualifications"] = profile.professionalQualifications?.trim()?.takeIf { it.isNotBlank() }?.take(200) ?: FieldValue.delete()
                 updates["practiceAreas"] = profile.practiceAreas.take(12)
                 updates["courts"] = profile.courts.take(12)
                 updates["languages"] = profile.languages.take(10)
                 updates["officeAddress"] = profile.officeAddress.trim().take(300)
-                profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.let { updates["chamberAddress"] = it.take(250) }
+                updates["chamberAddress"] = profile.chamberAddress?.trim()?.takeIf { it.isNotBlank() }?.take(250) ?: FieldValue.delete()
                 updates["city"] = safeCity
                 updates["district"] = safeDistrict
                 updates["state"] = safeState
@@ -691,14 +699,14 @@ class HireAdvocateRepository(
                 updates["longitude"] = profile.longitude.coerceIn(-180.0, 180.0)
                 updates["workingLocations"] = profile.workingLocations.take(15)
                 updates["availabilityStatus"] = profile.availabilityStatus
-                profile.workingHours?.trim()?.takeIf { it.isNotBlank() }?.let { updates["workingHours"] = it.take(120) }
-                profile.professionalContact?.trim()?.takeIf { it.isNotBlank() }?.let { updates["professionalContact"] = it.take(100) }
+                updates["workingHours"] = profile.workingHours?.trim()?.takeIf { it.isNotBlank() }?.take(120) ?: FieldValue.delete()
+                updates["professionalContact"] = profile.professionalContact?.trim()?.takeIf { it.isNotBlank() }?.take(100) ?: FieldValue.delete()
                 updates["yearsOfPractice"] = profile.yearsOfPractice.coerceIn(0L, 70L)
-                profile.bioSummary?.trim()?.takeIf { it.isNotBlank() }?.let { updates["bioSummary"] = it.take(800) }
+                updates["bioSummary"] = profile.bioSummary?.trim()?.takeIf { it.isNotBlank() }?.take(800) ?: FieldValue.delete()
                 updates["listedPublicly"] = profile.listedPublicly
                 if (isAdminAction) {
                     updates["verificationStatus"] = profile.verificationStatus
-                    profile.verificationNote?.trim()?.let { updates["verificationNote"] = it.take(400) }
+                    updates["verificationNote"] = profile.verificationNote?.trim()?.takeIf { it.isNotBlank() }?.take(400) ?: FieldValue.delete()
                 }
                 updates["updatedAt"] = FieldValue.serverTimestamp()
                 db.collection("advocates").document(advocateId).update(updates).await()
@@ -746,7 +754,7 @@ class HireAdvocateRepository(
 
             recordAuditLog(
                 actorRole = if (isAdminAction) "ADMIN" else "ADVOCATE",
-                action = if (isExisting) "ADVOCATE_PROFILE_UPDATED" else "ADVOCATE_PROFILE_CREATED",
+                action = if (docExists) "ADVOCATE_PROFILE_UPDATED" else "ADVOCATE_PROFILE_CREATED",
                 category = "VERIFICATION",
                 targetId = advocateId,
                 details = "Saved advocate profile for ${profile.fullName} (${profile.enrollmentNumber})"
@@ -756,9 +764,18 @@ class HireAdvocateRepository(
                     recipientId = ADMIN_NOTIFICATION_RECIPIENT,
                     recipientRole = "ADMIN",
                     category = NotificationCategory.VERIFICATION,
-                    title = if (isExisting) "Advocate Profile Updated" else "New Advocate Verification Needed",
+                    title = if (docExists) "Advocate Profile Updated" else "New Advocate Verification Needed",
                     body = "${profile.fullName} (Bar Reg: ${profile.enrollmentNumber}, ${profile.city}) submitted professional details for verification.",
                     senderNameOverride = profile.fullName
+                )
+            } else if (!advocateId.startsWith("adv_") && docExists) {
+                sendNotification(
+                    recipientId = advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.VERIFICATION,
+                    title = "Advocate Profile Updated by Admin",
+                    body = "Platform Administration updated your professional directory details (${profile.verificationStatus}).",
+                    senderNameOverride = "Hire Advocate Admin"
                 )
             }
             Result.success(Unit)
@@ -2971,49 +2988,159 @@ class HireAdvocateRepository(
         advocateId: String,
         advocateName: String,
         newStatus: VerificationStatus,
-        note: String
+        note: String,
+        listedPublicly: Boolean? = null
     ): Result<Unit> {
         val path = "advocates/$advocateId"
         return try {
             requireUserId()
-            db.collection("advocates").document(advocateId).update(
-                mapOf(
-                    "verificationStatus" to newStatus.wireValue,
-                    "verificationNote" to note.trim().take(400),
-                    "listedPublicly" to (newStatus != VerificationStatus.REJECTED),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            require(advocateId.isNotBlank()) { "Advocate ID is missing." }
+            val cleanNote = note.trim().take(400)
+            val resolvedListed = if (newStatus == VerificationStatus.REJECTED) {
+                false
+            } else {
+                listedPublicly ?: true
+            }
+            val updates = LinkedHashMap<String, Any>()
+            updates["verificationStatus"] = newStatus.wireValue
+            updates["verificationNote"] = cleanNote.ifBlank { FieldValue.delete() }
+            updates["listedPublicly"] = resolvedListed
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("advocates").document(advocateId).update(updates).await()
             recordAuditLog(
                 actorRole = "ADMIN",
                 action = "ADVOCATE_${newStatus.wireValue}",
                 category = "VERIFICATION",
                 severity = if (newStatus == VerificationStatus.REJECTED) "WARNING" else "INFO",
                 targetId = advocateId,
-                details = "Super Admin marked $advocateName as ${newStatus.label}: ${note.take(180)}"
+                details = "Super Admin marked $advocateName as ${newStatus.label} (listed=$resolvedListed): ${cleanNote.take(180)}"
             )
-            sendNotification(
-                recipientId = advocateId,
-                recipientRole = "ADVOCATE",
-                category = NotificationCategory.VERIFICATION,
-                title = "Bar Council Verification: ${newStatus.label}",
-                body = "Your Advocate credentials status is now ${newStatus.label}.${note.trim().takeIf { it.isNotBlank() }?.let { " Note: ${it.take(160)}" } ?: ""}",
-                senderNameOverride = "Hire Advocate Verification Desk"
+            if (!advocateId.startsWith("adv_")) {
+                sendNotification(
+                    recipientId = advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.VERIFICATION,
+                    title = "Bar Council Verification: ${newStatus.label}",
+                    body = "Your Advocate credentials status is now ${newStatus.label}.${cleanNote.takeIf { it.isNotBlank() }?.let { " Note: ${it.take(160)}" } ?: ""}",
+                    senderNameOverride = "Hire Advocate Verification Desk"
+                )
+                queueTransactionalEmail(
+                    eventType = EmailEventType.ADVOCATE_VERIFICATION,
+                    recipientUid = advocateId,
+                    recipientName = advocateName,
+                    recipientRole = "ADVOCATE",
+                    headline = "Bar Council Verification: ${newStatus.label}",
+                    introLine = "The Hire Advocate Verification Desk has updated your Bar Council enrollment verification status.",
+                    details = listOf(
+                        "Advocate" to advocateName,
+                        "Verification Decision" to newStatus.label,
+                        "Directory Visibility" to if (resolvedListed) "Publicly Listed" else "Hidden from Directory",
+                        "Reviewer Note" to cleanNote.ifBlank { "No additional remarks." }
+                    ),
+                    referenceId = advocateId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetAdvocateListing(
+        advocateId: String,
+        advocateName: String,
+        listedPublicly: Boolean
+    ): Result<Unit> {
+        val path = "advocates/$advocateId"
+        return try {
+            requireUserId()
+            require(advocateId.isNotBlank()) { "Advocate ID is missing." }
+            db.collection("advocates").document(advocateId).update(
+                mapOf(
+                    "listedPublicly" to listedPublicly,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = if (listedPublicly) "ADVOCATE_LISTED_PUBLIC" else "ADVOCATE_UNLISTED",
+                category = "VERIFICATION",
+                severity = if (listedPublicly) "INFO" else "WARNING",
+                targetId = advocateId,
+                details = "Super Admin set public directory visibility for $advocateName to ${if (listedPublicly) "PUBLIC" else "HIDDEN"}."
             )
-            queueTransactionalEmail(
-                eventType = EmailEventType.ADVOCATE_VERIFICATION,
-                recipientUid = advocateId,
-                recipientName = advocateName,
-                recipientRole = "ADVOCATE",
-                headline = "Bar Council Verification: ${newStatus.label}",
-                introLine = "The Hire Advocate Verification Desk has updated your Bar Council enrollment verification status.",
-                details = listOf(
-                    "Advocate" to advocateName,
-                    "Verification Decision" to newStatus.label,
-                    "Reviewer Note" to note.trim().ifBlank { "No additional remarks." }
-                ),
-                referenceId = advocateId
+            if (!advocateId.startsWith("adv_")) {
+                sendNotification(
+                    recipientId = advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.VERIFICATION,
+                    title = if (listedPublicly) "Directory Listing Restored" else "Directory Listing Paused",
+                    body = if (listedPublicly) {
+                        "Your advocate chamber profile is now visible in public client discovery."
+                    } else {
+                        "Platform Administration temporarily hid your chamber profile from public discovery."
+                    },
+                    senderNameOverride = "Hire Advocate Verification Desk"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReviewVerificationDoc(
+        advocateId: String,
+        advocateName: String,
+        docId: String,
+        documentTitle: String,
+        reviewStatus: String,
+        reviewerNote: String?
+    ): Result<Unit> {
+        val path = "advocates/$advocateId/verification_docs/$docId"
+        return try {
+            requireUserId()
+            require(advocateId.isNotBlank() && docId.isNotBlank()) { "Advocate and document IDs are required." }
+            val normalizedStatus = reviewStatus.trim().uppercase()
+            require(normalizedStatus in setOf("SUBMITTED", "APPROVED", "REJECTED")) {
+                "Unsupported document review status: $reviewStatus"
+            }
+            val cleanNote = reviewerNote?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+            val updates = LinkedHashMap<String, Any>()
+            updates["reviewStatus"] = normalizedStatus
+            updates["reviewerNote"] = cleanNote ?: FieldValue.delete()
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("advocates").document(advocateId)
+                .collection("verification_docs").document(docId)
+                .update(updates)
+                .await()
+
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "VERIFICATION_DOC_$normalizedStatus",
+                category = "VERIFICATION",
+                severity = if (normalizedStatus == "REJECTED") "WARNING" else "INFO",
+                targetId = advocateId,
+                details = "Super Admin marked '$documentTitle' for $advocateName as $normalizedStatus${cleanNote?.let { ": $it" } ?: "."}"
             )
+            if (!advocateId.startsWith("adv_")) {
+                sendNotification(
+                    recipientId = advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.VERIFICATION,
+                    title = "Document Review: $normalizedStatus",
+                    body = "Your uploaded document '$documentTitle' was marked $normalizedStatus.${cleanNote?.let { " Note: $it" } ?: ""}",
+                    senderNameOverride = "Hire Advocate Verification Desk"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3029,14 +3156,46 @@ class HireAdvocateRepository(
         resolutionNote: String,
         refundAmountInr: Long? = null
     ): Result<Unit> {
+        if (payment.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing payment document ID."))
+        }
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
+            val currentStatus = PaymentStatus.fromWire(payment.status)
+            val cleanNote = resolutionNote.trim()
+            require(cleanNote.length >= 5) {
+                "Please enter a binding arbitration order note (at least 5 characters)."
+            }
             val total = payment.effectiveTotalInr
+            require(total > 0L) { "Payment total must be greater than ₹0." }
+
+            if ((newStatus == PaymentStatus.REFUNDED || newStatus == PaymentStatus.PARTIALLY_REFUNDED) &&
+                currentStatus == PaymentStatus.PENDING
+            ) {
+                return Result.failure(
+                    IllegalStateException("Cannot issue a refund on an unfunded (Awaiting Funding) invoice. Mark as Resolved or Paid instead.")
+                )
+            }
+
             val finalRefund = when (newStatus) {
                 PaymentStatus.REFUNDED -> total
-                PaymentStatus.PARTIALLY_REFUNDED -> (refundAmountInr ?: (total / 2L)).coerceIn(1L, total)
-                else -> payment.effectiveRefundedInr
+                PaymentStatus.PARTIALLY_REFUNDED -> {
+                    if (total <= 1L) {
+                        return Result.failure(
+                            IllegalArgumentException("Invoice total (₹$total) is too small for a split refund. Choose Full Refund or Release instead.")
+                        )
+                    }
+                    val requested = refundAmountInr
+                        ?: return Result.failure(IllegalArgumentException("Enter a valid client refund share between ₹1 and ₹${total - 1}."))
+                    if (requested !in 1L until total) {
+                        return Result.failure(
+                            IllegalArgumentException("Split refund share must be between ₹1 and ₹${total - 1}. For 100% refund, select Full Refund.")
+                        )
+                    }
+                    requested
+                }
+                else -> payment.effectiveRefundedInr.coerceIn(0L, total)
             }
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
@@ -3051,17 +3210,20 @@ class HireAdvocateRepository(
             )
             val updates = LinkedHashMap<String, Any>()
             updates["status"] = newStatus.wireValue
-            updates["adminResolutionNote"] = resolutionNote.trim().take(600)
+            updates["adminResolutionNote"] = cleanNote.take(600)
             updates["previousLedgerHash"] = prevHash
             updates["ledgerHash"] = nextHash
             updates["lastActorUid"] = uid
             if (newStatus == PaymentStatus.REFUNDED || newStatus == PaymentStatus.PARTIALLY_REFUNDED) {
                 updates["direction"] = "ADVOCATE_TO_CLIENT"
                 updates["refundedAmountInr"] = finalRefund
-                updates["refundReason"] = resolutionNote.trim().take(600)
-                updates["creditNoteNumber"] = "CN-ADM-${(10000..99999).random()}"
+                updates["refundReason"] = cleanNote.take(600)
+                updates["creditNoteNumber"] = payment.creditNoteNumber?.takeIf { it.isNotBlank() } ?: "CN-ADM-${(10000..99999).random()}"
                 updates["refundedAt"] = FieldValue.serverTimestamp()
-            } else if (newStatus == PaymentStatus.RELEASED) {
+                if (newStatus == PaymentStatus.PARTIALLY_REFUNDED && payment.releasedAt == null) {
+                    updates["releasedAt"] = FieldValue.serverTimestamp()
+                }
+            } else if (newStatus == PaymentStatus.RELEASED && payment.releasedAt == null) {
                 updates["releasedAt"] = FieldValue.serverTimestamp()
             }
             updates["updatedAt"] = FieldValue.serverTimestamp()
@@ -3069,7 +3231,7 @@ class HireAdvocateRepository(
             payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
                 val msNext = when (newStatus) {
                     PaymentStatus.REFUNDED -> MilestoneStatus.REFUNDED.wireValue
-                    PaymentStatus.RELEASED, PaymentStatus.RESOLVED -> MilestoneStatus.APPROVED.wireValue
+                    PaymentStatus.RELEASED, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.RESOLVED -> MilestoneStatus.APPROVED.wireValue
                     else -> null
                 }
                 if (msNext != null) {
@@ -3816,9 +3978,22 @@ class HireAdvocateRepository(
     }
 
     suspend fun adminFastForwardPaymentClearing(payment: PaymentRecord): Result<Unit> {
+        if (payment.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing payment document ID."))
+        }
         val path = "payments/${payment.id}"
         return try {
             requireUserId()
+            val st = PaymentStatus.fromWire(payment.status)
+            require(st in listOf(PaymentStatus.RELEASED, PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)) {
+                "Only Released, Paid, or Partially Refunded payments can unlock the 72-hour clearing period."
+            }
+            require(payment.netReleasedInr > 0L) {
+                "This payment has ₹0 net advocate balance remaining to clear."
+            }
+            require(payment.clearingReleasedEarly != true) {
+                "Clearing window is already unlocked for ${payment.invoiceNumber}."
+            }
             db.collection("payments").document(payment.id).update(
                 mapOf(
                     "clearingReleasedEarly" to true,
@@ -4300,13 +4475,14 @@ class HireAdvocateRepository(
             require(baseAmountInr in 1L..50000000L) { "Amount must be between ₹1 and ₹5,00,00,000." }
             require(description.trim().length >= 3) { "Description must be at least 3 characters." }
             val gst = SecurityEngine.computeGstBreakdown(baseAmountInr, applyGst18)
+            val initialRefunded = if (status == PaymentStatus.REFUNDED) gst.totalAmountInr else 0L
             val invNum = "INV-${(100000..999999).random()}"
             val initialHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = paymentId,
                 enquiryId = enquiry.id,
                 milestoneId = null,
                 totalAmountInr = gst.totalAmountInr,
-                refundedAmountInr = 0L,
+                refundedAmountInr = initialRefunded,
                 status = status.wireValue,
                 actorUid = uid,
                 previousHash = "GENESIS"
@@ -4324,8 +4500,8 @@ class HireAdvocateRepository(
                     "gstRatePercent" to gst.gstRatePercent,
                     "gstAmountInr" to gst.gstAmountInr,
                     "totalAmountInr" to gst.totalAmountInr,
-                    "refundedAmountInr" to 0L,
-                    "direction" to "CLIENT_TO_ADVOCATE",
+                    "refundedAmountInr" to initialRefunded,
+                    "direction" to if (initialRefunded > 0L) "ADVOCATE_TO_CLIENT" else "CLIENT_TO_ADVOCATE",
                     "description" to description.trim().take(500),
                     "status" to status.wireValue,
                     "sandboxMode" to true,

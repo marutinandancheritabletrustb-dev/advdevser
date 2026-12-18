@@ -372,9 +372,11 @@ class HireAdvocateViewModel(
 
             val clearingItems = payments.mapNotNull { pay ->
                 val st = PaymentStatus.fromWire(pay.status)
+                val wasFunded = pay.escrowFundedAt != null || pay.releasedAt != null || !pay.gatewayTransactionId.isNullOrBlank()
                 val isEligible = st == PaymentStatus.RELEASED ||
                     st == PaymentStatus.PAID ||
-                    st == PaymentStatus.PARTIALLY_REFUNDED
+                    st == PaymentStatus.PARTIALLY_REFUNDED ||
+                    (st == PaymentStatus.RESOLVED && wasFunded)
                 val net = pay.netReleasedInr
                 val linkedDisputes = disputesByPayment[pay.id].orEmpty()
                 val frozenByDispute = linkedDisputes.any { d ->
@@ -471,6 +473,18 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAllAdvocatesForAdmin() else flowOf(emptyList())
         }.toSafeUiState("all advocates")
+
+    private val _selectedAdminAdvocateId = MutableStateFlow<String?>(null)
+    val selectedAdminAdvocateDocsState: StateFlow<UiState<List<VerificationDocument>>> =
+        combine(_selectedAdminAdvocateId, _isAdmin) { advId, admin -> advId to admin }
+            .flatMapLatest { (advId, admin) ->
+                if (!admin || advId.isNullOrBlank()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeVerificationDocs(advId)
+                }
+            }
+            .toSafeUiState("advocate verification documents")
 
     val adminEnquiriesState: StateFlow<UiState<List<LegalEnquiry>>> =
         _isAdmin.flatMapLatest { admin ->
@@ -1569,26 +1583,89 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun adminVerifyAdvocate(advocate: AdvocateProfile, status: VerificationStatus, note: String) {
+    fun selectAdminAdvocateForDocs(advocateId: String?) {
+        _selectedAdminAdvocateId.value = advocateId?.takeIf { it.isNotBlank() }
+    }
+
+    fun adminVerifyAdvocate(
+        advocate: AdvocateProfile,
+        status: VerificationStatus,
+        note: String,
+        listedPublicly: Boolean? = null
+    ) {
         if (!_isAdmin.value) return
+        val advId = advocate.id.ifBlank { advocate.userId }
+        if (advId.isBlank()) {
+            showMessage("Advocate document ID is missing.")
+            return
+        }
         viewModelScope.launch {
-            repository.adminVerifyAdvocate(advocate.id, advocate.fullName, status, note)
+            repository.adminVerifyAdvocate(advId, advocate.fullName, status, note, listedPublicly)
                 .onSuccess { showMessage("${advocate.fullName} marked ${status.label}") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to update verification") }
         }
     }
 
-    fun adminOnboardAdvocate(profile: AdvocateProfile) {
+    fun adminToggleAdvocateListing(advocate: AdvocateProfile, listedPublicly: Boolean) {
+        if (!_isAdmin.value) return
+        val advId = advocate.id.ifBlank { advocate.userId }
+        if (advId.isBlank()) {
+            showMessage("Advocate document ID is missing.")
+            return
+        }
+        viewModelScope.launch {
+            repository.adminSetAdvocateListing(advId, advocate.fullName, listedPublicly)
+                .onSuccess {
+                    showMessage(
+                        if (listedPublicly) "${advocate.fullName} is now listed publicly."
+                        else "${advocate.fullName} hidden from public directory."
+                    )
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update public listing") }
+        }
+    }
+
+    fun adminReviewVerificationDoc(
+        advocate: AdvocateProfile,
+        doc: VerificationDocument,
+        reviewStatus: String,
+        reviewerNote: String?
+    ) {
+        if (!_isAdmin.value) return
+        val advId = advocate.id.ifBlank { advocate.userId }
+        val docId = doc.id
+        if (advId.isBlank() || docId.isBlank()) {
+            showMessage("Document reference is incomplete.")
+            return
+        }
+        viewModelScope.launch {
+            repository.adminReviewVerificationDoc(
+                advocateId = advId,
+                advocateName = advocate.fullName,
+                docId = docId,
+                documentTitle = doc.documentTitle,
+                reviewStatus = reviewStatus,
+                reviewerNote = reviewerNote
+            ).onSuccess {
+                showMessage("'${doc.documentTitle}' marked $reviewStatus.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to review verification document")
+            }
+        }
+    }
+
+    fun adminOnboardAdvocate(profile: AdvocateProfile, linkedUserId: String? = null) {
         if (!_isAdmin.value) return
         viewModelScope.launch {
-            val id = "adv_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val id = linkedUserId?.trim()?.takeIf { it.isNotBlank() }
+                ?: "adv_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
             repository.saveAdvocateProfile(
                 advocateId = id,
                 profile = profile.copy(userId = id),
                 isExisting = false,
                 isAdminAction = true
             ).onSuccess {
-                showMessage("Onboarded ${profile.fullName} into verified directory.")
+                showMessage("Saved ${profile.fullName} into verified directory.")
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not onboard advocate")
             }
@@ -2073,10 +2150,14 @@ class HireAdvocateViewModel(
         val withdrawals = (adminWithdrawalsState.value as? UiState.Success)?.data.orEmpty()
         val result = PaymentSecurityAuditor.auditLedger(payments, withdrawals)
         _ledgerAuditResult.value = result
-        if (result.tamperedPayments == 0 && result.flaggedIds.isEmpty()) {
-            showMessage("SHA-256 Audit Passed: ${result.verifiedPayments}/${result.totalPaymentsChecked} payments & ${result.verifiedWithdrawals}/${result.totalWithdrawalsChecked} payouts intact.")
+        if (result.tamperedPayments == 0 && result.tamperedWithdrawals == 0 && result.failedGatewaySignatures == 0 && result.flaggedIds.isEmpty()) {
+            showMessage(
+                "SHA-256 Audit Passed: ${result.verifiedPayments}/${result.totalPaymentsChecked} payments, " +
+                    "${result.verifiedGatewaySignatures}/${result.gatewaySignedPayments} gateway sigs, and " +
+                    "${result.verifiedWithdrawals}/${result.totalWithdrawalsChecked} payouts verified."
+            )
         } else {
-            showMessage("Audit Alert: ${result.flaggedIds.size} ledger record(s) flagged for review.")
+            showMessage("Security Alert: ${result.flaggedIds.size} ledger record(s) flagged for Super Admin review.")
         }
     }
 

@@ -87,7 +87,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,7 +96,6 @@ import com.example.auth.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.core.CERT_IN_REPORTING_WINDOW
 import com.example.core.GRIEVANCE_OFFICER_NAME
 import com.example.core.IndiaLegalDocuments
-import com.example.core.ProDocumentPrintEngine
 import com.example.data.AdminAccountOnboardingMode
 import com.example.data.AdminAuthSecurityState
 import com.example.data.AdminDatabaseTable
@@ -126,7 +124,6 @@ import com.example.data.EscrowDispute
 import com.example.data.GrievanceTrack
 import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
-import com.example.data.PaymentGatewayProvider
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutWithdrawal
@@ -135,6 +132,7 @@ import com.example.data.PreRegisteredUserRecord
 import com.example.data.ProvisionableRole
 import com.example.data.RequirementStatus
 import com.example.data.UserProfile
+import com.example.data.VerificationDocument
 import com.example.data.VerificationStatus
 import com.example.data.WithdrawalStatus
 import com.example.ui.components.AppDesignTokens
@@ -147,7 +145,6 @@ import com.example.ui.components.PremiumShimmerLoadingList
 import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.PremiumSubScreenTopBar
 import com.example.ui.components.PremiumSurfaceCard
-import com.example.ui.components.VerificationBadgeChip
 import com.example.ui.components.formatShortDate
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.AppSpacing
@@ -189,8 +186,12 @@ fun SuperAdminConsoleScreen(
     reviews: List<AdvocateReview> = emptyList(),
     complianceConfig: PlatformComplianceConfig,
     onToggleUserStatus: (UserProfile) -> Unit,
-    onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
-    onOnboardAdvocate: (AdvocateProfile) -> Unit,
+    onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String, Boolean?) -> Unit,
+    onToggleAdvocateListing: (AdvocateProfile, Boolean) -> Unit = { _, _ -> },
+    selectedAdminAdvocateDocsState: UiState<List<VerificationDocument>> = UiState.Success(emptyList()),
+    onSelectAdminAdvocateForDocs: (String?) -> Unit = {},
+    onReviewAdvocateDoc: (AdvocateProfile, VerificationDocument, String, String?) -> Unit = { _, _, _, _ -> },
+    onOnboardAdvocate: (AdvocateProfile, String?) -> Unit,
     onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
     onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit,
     onSaveCompliance: (PlatformComplianceConfig) -> Unit,
@@ -360,6 +361,7 @@ fun SuperAdminConsoleScreen(
         }
     }
     var showOnboardForm by remember { mutableStateOf(false) }
+    var onboardTargetUser by remember { mutableStateOf<UserProfile?>(null) }
     var editingAdvocate by remember { mutableStateOf<AdvocateProfile?>(null) }
     var showCreateUserDialog by remember { mutableStateOf(false) }
     var createUserInitialRole by remember { mutableStateOf(ProvisionableRole.CLIENT) }
@@ -372,6 +374,7 @@ fun SuperAdminConsoleScreen(
             editingAdvocate = null
         } else if (showOnboardForm) {
             showOnboardForm = false
+            onboardTargetUser = null
         } else if (selectedSection != AdminSection.OVERVIEW) {
             selectedSection = AdminSection.OVERVIEW
         } else {
@@ -381,14 +384,27 @@ fun SuperAdminConsoleScreen(
 
     if (showOnboardForm || editingAdvocate != null) {
         val targetEdit = editingAdvocate
+        val targetUser = onboardTargetUser
+        val existingEnrollments = remember(advocatesState) {
+            (advocatesState as? UiState.Success)?.data
+                ?.map { it.enrollmentNumber.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet()
+        }
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
             topBar = {
                 PremiumSubScreenTopBar(
-                    title = if (targetEdit != null) "Edit Advocate Profile" else "Onboard Verified Advocate",
-                    subtitle = "Bar Council Directory Management",
+                    title = when {
+                        targetEdit != null -> "Edit Advocate Profile"
+                        targetUser != null -> "Complete Advocate Profile"
+                        else -> "Onboard Verified Advocate"
+                    },
+                    subtitle = targetUser?.email ?: "Bar Council Directory Management",
                     onBack = {
                         showOnboardForm = false
+                        onboardTargetUser = null
                         editingAdvocate = null
                     }
                 )
@@ -405,19 +421,27 @@ fun SuperAdminConsoleScreen(
                 Box(modifier = Modifier.fillMaxSize().widthIn(max = AppDesignTokens.MaxContentWidth)) {
                     AdvocateProfileFormScreen(
                         existing = targetEdit,
-                        defaultName = targetEdit?.fullName.orEmpty(),
+                        defaultName = targetEdit?.fullName ?: targetUser?.displayName.orEmpty(),
                         isAdminOnboarding = true,
+                        defaultPhone = targetUser?.phone,
+                        defaultCity = targetUser?.city,
+                        defaultDistrict = targetUser?.district,
+                        defaultState = targetUser?.state,
+                        defaultPhotoUrl = targetUser?.photoUrl,
+                        existingEnrollmentNumbers = existingEnrollments,
                         onSave = { profile ->
                             if (targetEdit != null) {
                                 onAdminUpdateAdvocate(targetEdit.id.ifBlank { targetEdit.userId }, profile)
                                 editingAdvocate = null
                             } else {
-                                onOnboardAdvocate(profile)
+                                onOnboardAdvocate(profile, targetUser?.let { it.id.ifBlank { it.userId } })
                                 showOnboardForm = false
+                                onboardTargetUser = null
                             }
                         },
                         onCancel = {
                             showOnboardForm = false
+                            onboardTargetUser = null
                             editingAdvocate = null
                         }
                     )
@@ -590,7 +614,10 @@ fun SuperAdminConsoleScreen(
                             caseRequirements = caseReqsList,
                             caseBids = caseBidsList,
                             onJumpTo = { selectedSection = it },
-                            onOpenOnboard = { showOnboardForm = true }
+                            onOpenOnboard = {
+                                onboardTargetUser = null
+                                showOnboardForm = true
+                            }
                         )
 
                         AdminSection.PROFILE -> AdminProfileTab(
@@ -642,7 +669,10 @@ fun SuperAdminConsoleScreen(
                             withdrawals = withdrawalsList,
                             complaints = complaintsList,
                             reviews = reviews,
-                            onOpenOnboardAdvocate = { showOnboardForm = true },
+                            onOpenOnboardAdvocate = {
+                                onboardTargetUser = null
+                                showOnboardForm = true
+                            },
                             onOpenCreateAuthUser = {
                                 createUserInitialRole = ProvisionableRole.CLIENT
                                 createUserDialogError = null
@@ -716,19 +746,37 @@ fun SuperAdminConsoleScreen(
                             }
                         )
 
-                        AdminSection.VERIFICATIONS -> AdminVerificationsTab(
+                        AdminSection.VERIFICATIONS -> AdminAdvocatesTab(
                             advocatesState = advocatesState,
+                            users = usersList,
+                            enquiries = enquiriesList,
+                            reviews = reviews,
+                            selectedAdvocateDocsState = selectedAdminAdvocateDocsState,
+                            onSelectAdvocateForDocs = onSelectAdminAdvocateForDocs,
                             onVerifyAdvocate = onVerifyAdvocate,
-                            onOpenOnboard = { showOnboardForm = true }
+                            onToggleAdvocateListing = onToggleAdvocateListing,
+                            onReviewVerificationDoc = onReviewAdvocateDoc,
+                            onEditAdvocate = { adv -> editingAdvocate = adv },
+                            onDeleteAdvocate = onAdminDeleteAdvocate,
+                            onOpenOnboard = { user ->
+                                onboardTargetUser = user
+                                showOnboardForm = true
+                            }
                         )
 
                         AdminSection.PAYMENTS -> AdminPaymentsTab(
                             paymentsState = paymentsState,
+                            withdrawals = withdrawalsList,
+                            disputes = disputesList,
+                            auditLogs = auditLogsList,
                             complianceConfig = complianceConfig,
                             ledgerAuditResult = ledgerAuditResult,
                             onRunLedgerAudit = onRunLedgerIntegrityAudit,
                             onSaveGatewayConfig = onSaveCompliance,
                             onResolvePayment = onResolvePayment,
+                            onFastForwardClearing = onAdminFastForwardClearing,
+                            onJumpToDisputes = { selectedSection = AdminSection.DISPUTES },
+                            onJumpToPayouts = { selectedSection = AdminSection.PAYOUTS },
                             onShowMessage = onShowMessage
                         )
 
@@ -1301,592 +1349,6 @@ private fun AdminUsersTab(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AdminVerificationsTab(
-    advocatesState: UiState<List<AdvocateProfile>>,
-    onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String) -> Unit,
-    onOpenOnboard: () -> Unit
-) {
-    var statusFilter by remember { mutableStateOf("ALL") }
-    var reviewTarget by remember { mutableStateOf<AdvocateProfile?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = AppSpacing.md)
-    ) {
-        Spacer(modifier = Modifier.height(10.dp))
-        PremiumPrimaryButton(
-            text = "Onboard Verified Advocate",
-            onClick = onOpenOnboard,
-            icon = Icons.Filled.Add,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("admin_onboard_advocate_button")
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("ALL", "PENDING", "VERIFIED", "REJECTED").forEach { st ->
-                FilterChip(
-                    selected = statusFilter == st,
-                    onClick = { statusFilter = st },
-                    label = { Text(st) }
-                )
-            }
-        }
-
-        when (advocatesState) {
-            is UiState.Loading -> PremiumShimmerLoadingList(itemCount = 3)
-            is UiState.Error -> EmptyStateCard(
-                title = "Advocate queue unavailable",
-                subtitle = advocatesState.message,
-                illustrationRes = R.drawable.img_empty_chambers_1797421712140
-            )
-            is UiState.Success -> {
-                val filtered = advocatesState.data.filter {
-                    statusFilter == "ALL" || it.verificationStatus == statusFilter
-                }
-                if (filtered.isEmpty()) {
-                    EmptyStateCard(
-                        icon = Icons.Filled.Gavel,
-                        title = "No advocates in this queue",
-                        subtitle = "Use 'Onboard Verified Advocate' above or wait for advocate registrations.",
-                        actionLabel = "Onboard Advocate",
-                        onAction = onOpenOnboard,
-                        illustrationRes = R.drawable.img_empty_chambers_1797421712140
-                    )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(filtered, key = { it.id }) { adv ->
-                            PremiumSurfaceCard {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(adv.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        Spacer(Modifier.width(8.dp))
-                                        VerificationBadgeChip(adv.verificationStatus)
-                                    }
-                                    Text(
-                                        text = "Enrollment: ${adv.enrollmentNumber} (${adv.enrollmentDate}) • ${adv.stateBarCouncil}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Text(
-                                        text = "${adv.city}, ${adv.district}, ${adv.state} - ${adv.pinCode} • ${adv.practiceAreas.joinToString(", ")}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (!adv.verificationNote.isNullOrBlank()) {
-                                        Text(
-                                            text = "Admin Note: ${adv.verificationNote}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = { onVerifyAdvocate(adv, VerificationStatus.VERIFIED, "State Bar enrollment details reviewed and approved by Super Admin.") },
-                                            shape = AppDesignTokens.InputShape,
-                                            modifier = Modifier.weight(1f).height(48.dp)
-                                        ) {
-                                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Verify", fontWeight = FontWeight.Bold)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { reviewTarget = adv },
-                                            shape = AppDesignTokens.InputShape,
-                                            modifier = Modifier.weight(1f).height(48.dp)
-                                        ) {
-                                            Text("Review / Reject")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    reviewTarget?.let { adv ->
-        var selectedStatus by remember { mutableStateOf(VerificationStatus.fromWire(adv.verificationStatus)) }
-        var remark by remember { mutableStateOf(adv.verificationNote ?: "") }
-        AlertDialog(
-            onDismissRequest = { reviewTarget = null },
-            shape = AppDesignTokens.CardShape,
-            title = { Text("Verification Review: ${adv.fullName}", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enrollment: ${adv.enrollmentNumber} • ${adv.stateBarCouncil}", style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VerificationStatus.entries.forEach { st ->
-                            FilterChip(
-                                selected = selectedStatus == st,
-                                onClick = { selectedStatus = st },
-                                label = { Text(st.name) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = remark,
-                        onValueChange = { remark = it },
-                        label = { Text("Admin Verification Remark") },
-                        minLines = 2,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = AppDesignTokens.InputShape,
-                    onClick = {
-                        onVerifyAdvocate(adv, selectedStatus, remark.trim().ifBlank { "Updated by Super Admin." })
-                        reviewTarget = null
-                    },
-                    modifier = Modifier.height(48.dp)
-                ) { Text("Save Decision", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { reviewTarget = null },
-                    modifier = Modifier.height(48.dp)
-                ) { Text("Cancel") }
-            }
-        )
-    }
-}
-
-@Composable
-private fun AdminPaymentsTab(
-    paymentsState: UiState<List<PaymentRecord>>,
-    complianceConfig: PlatformComplianceConfig,
-    ledgerAuditResult: LedgerIntegrityAuditResult?,
-    onRunLedgerAudit: () -> Unit,
-    onSaveGatewayConfig: (PlatformComplianceConfig) -> Unit,
-    onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
-    onShowMessage: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val semantic = MaterialTheme.appColors
-    var filter by remember { mutableStateOf("ALL") }
-    var searchQuery by remember { mutableStateOf("") }
-    var resolveTarget by remember { mutableStateOf<PaymentRecord?>(null) }
-
-    val selectedProvider = PaymentGatewayProvider.fromWire(complianceConfig.paymentGatewayProvider)
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = AppSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-        contentPadding = PaddingValues(top = AppSpacing.sm, bottom = AppSpacing.xl)
-    ) {
-        // 1. Sovereign Navy Payment Gateway Readiness & Security Audit Console
-        item {
-            PremiumHeroCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(22.dp))
-                            Column {
-                                Text("Pro Payment Gateway & Security Desk", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = semantic.onHero)
-                                Text("Plug-and-Play Architecture • Future Live Ready", style = MaterialTheme.typography.labelSmall, color = semantic.goldBright)
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        PremiumStatusPill(
-                            label = "SANDBOX ONLY",
-                            foreground = Color.White,
-                            background = semantic.warning
-                        )
-                    }
-
-                    Surface(shape = AppDesignTokens.InputShape, color = semantic.onHero.copy(alpha = 0.08f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.Science, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "Real payment testing is LOCKED (₹0 real charge). All checkout & refund flows route safely through Sandbox Adapter with Order IDs, Idempotency Keys & SHA-256 seals.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.onHeroMuted
-                            )
-                        }
-                    }
-
-                    Text("Future Gateway Integration Slot (Sandbox Emulated):", style = MaterialTheme.typography.labelSmall, color = semantic.goldBright, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PaymentGatewayProvider.entries.forEach { provider ->
-                            FilterChip(
-                                selected = selectedProvider == provider,
-                                onClick = {
-                                    onSaveGatewayConfig(
-                                        complianceConfig.copy(
-                                            paymentEnvironment = "SANDBOX_TESTING",
-                                            paymentGatewayProvider = provider.wireValue
-                                        )
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = when (provider) {
-                                            PaymentGatewayProvider.SANDBOX_SIMULATOR -> "Sandbox Vault"
-                                            PaymentGatewayProvider.RAZORPAY -> "Razorpay (Future)"
-                                            PaymentGatewayProvider.CASHFREE -> "Cashfree (Future)"
-                                            PaymentGatewayProvider.PHONEPE_PG -> "PhonePe (Future)"
-                                            PaymentGatewayProvider.STRIPE_INDIA -> "Stripe IN (Future)"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                modifier = Modifier.testTag("admin_gateway_slot_${provider.wireValue}")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Mandatory Payment PIN / Biometric Gate", style = MaterialTheme.typography.labelMedium, color = semantic.onHero, fontWeight = FontWeight.SemiBold)
-                            Text("Require PBKDF2 PIN before every escrow lock, release & refund", style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
-                        }
-                        Switch(
-                            checked = complianceConfig.requirePaymentPinForAll,
-                            onCheckedChange = { enabled ->
-                                onSaveGatewayConfig(complianceConfig.copy(requirePaymentPinForAll = enabled))
-                            }
-                        )
-                    }
-
-                    Button(
-                        onClick = onRunLedgerAudit,
-                        shape = AppDesignTokens.InputShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.gold, contentColor = MaterialTheme.colorScheme.onSecondary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("admin_run_ledger_audit_btn")
-                    ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Run Full SHA-256 Ledger Integrity Audit", fontWeight = FontWeight.Bold)
-                    }
-
-                    ledgerAuditResult?.let { audit ->
-                        val allClean = audit.tamperedPayments == 0 && audit.flaggedIds.isEmpty()
-                        Surface(
-                            shape = AppDesignTokens.InputShape,
-                            color = if (allClean) semantic.escrowBg else semantic.errorBg,
-                            border = BorderStroke(0.8.dp, (if (allClean) semantic.escrow else semantic.error).copy(alpha = 0.35f))
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = if (allClean) "LEDGER AUDIT PASSED — ZERO TAMPERING DETECTED" else "ATTENTION: ${audit.flaggedIds.size} RECORD(S) FLAGGED",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (allClean) semantic.escrow else semantic.error
-                                )
-                                Text(
-                                    text = "Payments: ${audit.verifiedPayments}/${audit.totalPaymentsChecked} SHA-256 verified (${audit.unsealedOrLegacyPayments} legacy) • Withdrawals: ${audit.verifiedWithdrawals}/${audit.totalWithdrawalsChecked} verified",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (audit.flaggedIds.isNotEmpty()) {
-                                    Text(
-                                        text = "Flagged: ${audit.flaggedIds.take(4).joinToString(", ")}",
-                                        fontFamily = MonoFontFamily,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = semantic.error
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Search Bar & Filter Chips
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search invoice #, order ID, client, advocate...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                shape = AppDesignTokens.InputShape,
-                colors = AppDesignTokens.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth().testTag("admin_payments_search_input")
-            )
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    "ALL" to "All Records",
-                    "ISSUES" to "Disputes / Refunds",
-                    "ESCROW" to "In Escrow",
-                    "RELEASED" to "Released / Paid",
-                    "RESOLVED" to "Refunded / Resolved"
-                ).forEach { (key, label) ->
-                    FilterChip(
-                        selected = filter == key,
-                        onClick = { filter = key },
-                        label = { Text(label) }
-                    )
-                }
-            }
-        }
-
-        when (paymentsState) {
-            is UiState.Loading -> item {
-                PremiumShimmerLoadingList(itemCount = 3)
-            }
-            is UiState.Error -> item {
-                EmptyStateCard(
-                    title = "Payments unavailable",
-                    subtitle = paymentsState.message,
-                    illustrationRes = R.drawable.img_empty_chambers_1797421712140
-                )
-            }
-            is UiState.Success -> {
-                val q = searchQuery.trim().lowercase()
-                val filtered = paymentsState.data.filter { pay ->
-                    val statusMatch = when (filter) {
-                        "ISSUES" -> pay.status in listOf("DISPUTED", "REFUND_REQUESTED")
-                        "ESCROW" -> pay.status == "ESCROW_FUNDED"
-                        "ALL" -> true
-                        "RELEASED" -> pay.status in listOf("RELEASED", "PAID")
-                        "RESOLVED" -> pay.status in listOf("RESOLVED", "REFUNDED", "PARTIALLY_REFUNDED")
-                        else -> pay.status == filter
-                    }
-                    val queryMatch = q.isBlank() ||
-                        pay.invoiceNumber.lowercase().contains(q) ||
-                        pay.clientName.lowercase().contains(q) ||
-                        pay.advocateName.lowercase().contains(q) ||
-                        pay.description.lowercase().contains(q) ||
-                        (pay.gatewayOrderId?.lowercase()?.contains(q) == true) ||
-                        (pay.paymentReference?.lowercase()?.contains(q) == true)
-                    statusMatch && queryMatch
-                }
-                if (filtered.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            icon = Icons.Filled.Payments,
-                            title = "No payment records in this view",
-                            subtitle = "Escrow vaults, disputed invoices, refund requests, and credit notes appear here for Super Admin arbitration.",
-                            illustrationRes = R.drawable.img_empty_chambers_1797421712140
-                        )
-                    }
-                } else {
-                    items(filtered, key = { it.id }) { pay ->
-                        val st = PaymentStatus.fromWire(pay.status)
-                        val isIssue = st == PaymentStatus.DISPUTED || st == PaymentStatus.REFUND_REQUESTED
-                        val sealValid = remember(pay) { pay.verifyLedgerIntegrity() }
-                        PremiumSurfaceCard(
-                            accentBorder = if (isIssue) semantic.error.copy(alpha = 0.6f) else semantic.cardBorder
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("${pay.invoiceNumber} • ₹${pay.effectiveTotalInr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        PremiumStatusPill(
-                                            label = st.label,
-                                            foreground = if (isIssue) semantic.error else semantic.success,
-                                            background = if (isIssue) semantic.errorBg else semantic.successBg
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                ProDocumentPrintEngine.printPaymentReceipt(context, pay) { err ->
-                                                    onShowMessage(err)
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Print,
-                                                contentDescription = "Print Receipt",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Text("Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}", style = MaterialTheme.typography.bodySmall)
-                                Text(pay.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (!pay.gatewayOrderId.isNullOrBlank()) {
-                                    Text(
-                                        text = "Gateway: ${pay.gatewayProvider ?: "SANDBOX"} • Order: ${pay.gatewayOrderId}",
-                                        fontFamily = MonoFontFamily,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = semantic.teal
-                                    )
-                                }
-                                if (pay.effectiveRefundedInr > 0L) {
-                                    Text(
-                                        "Refunded to Client: ₹${pay.effectiveRefundedInr} (${pay.creditNoteNumber ?: "Credit Note"})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (!pay.paymentReference.isNullOrBlank()) {
-                                    Text("Sandbox Ref: ${pay.paymentReference}", style = MaterialTheme.typography.labelSmall)
-                                }
-                                Text(
-                                    text = if (sealValid) "SHA-256 Ledger Verified" else "Pre-V2 / Unsealed Record",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (sealValid) semantic.success else semantic.warning
-                                )
-                                if (!pay.issueNote.isNullOrBlank()) {
-                                    Surface(
-                                        color = semantic.errorBg,
-                                        shape = AppDesignTokens.InputShape,
-                                        border = BorderStroke(0.8.dp, semantic.error.copy(alpha = 0.28f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "Reported Issue: ${pay.issueNote}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = semantic.error,
-                                            modifier = Modifier.padding(8.dp)
-                                        )
-                                    }
-                                }
-                                if (!pay.adminResolutionNote.isNullOrBlank()) {
-                                    Text("Admin Arbitration: ${pay.adminResolutionNote}", style = MaterialTheme.typography.labelSmall, color = semantic.success)
-                                }
-                                Text(formatTimestamp(pay.updatedAt ?: pay.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Button(
-                                    onClick = { resolveTarget = pay },
-                                    shape = AppDesignTokens.InputShape,
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    Text("Arbitrate Escrow / Update Status", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    resolveTarget?.let { pay ->
-        var nextStatus by remember { mutableStateOf(PaymentStatus.RESOLVED) }
-        var partialRefundText by remember { mutableStateOf((pay.effectiveTotalInr / 2L).coerceAtLeast(1L).toString()) }
-        var note by remember { mutableStateOf(pay.adminResolutionNote ?: "") }
-        AlertDialog(
-            onDismissRequest = { resolveTarget = null },
-            shape = AppDesignTokens.CardShape,
-            title = { Text("Arbitrate Escrow (${pay.invoiceNumber})", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Gross Total: ₹${pay.effectiveTotalInr} • Client: ${pay.clientName} ↔ Advocate: ${pay.advocateName}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            PaymentStatus.RELEASED to "Release to Adv",
-                            PaymentStatus.REFUNDED to "Full Refund",
-                            PaymentStatus.PARTIALLY_REFUNDED to "Split Refund",
-                            PaymentStatus.RESOLVED to "Resolved"
-                        ).forEach { (st, lbl) ->
-                            FilterChip(
-                                selected = nextStatus == st,
-                                onClick = { nextStatus = st },
-                                label = { Text(lbl) }
-                            )
-                        }
-                    }
-                    if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) {
-                        OutlinedTextField(
-                            value = partialRefundText,
-                            onValueChange = { partialRefundText = it.filter { ch -> ch.isDigit() }.take(8) },
-                            label = { Text("Client Refund Share (₹1..₹${pay.effectiveTotalInr})") },
-                            singleLine = true,
-                            shape = AppDesignTokens.InputShape,
-                            colors = AppDesignTokens.outlinedTextFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text("Binding Arbitration Order *") },
-                        minLines = 3,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = AppDesignTokens.InputShape,
-                    onClick = {
-                        val splitAmt = if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) partialRefundText.toLongOrNull() else null
-                        onResolvePayment(pay, nextStatus, note.trim().ifBlank { "Reviewed and arbitrated by Super Admin." }, splitAmt)
-                        resolveTarget = null
-                    },
-                    modifier = Modifier.height(48.dp)
-                ) { Text("Seal Arbitration", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { resolveTarget = null },
-                    modifier = Modifier.height(48.dp)
-                ) { Text("Cancel") }
-            }
-        )
     }
 }
 
