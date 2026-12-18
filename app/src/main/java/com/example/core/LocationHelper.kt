@@ -66,9 +66,7 @@ object LocationHelper {
         latitude: Double,
         longitude: Double
     ): ResolvedLocation {
-        val fallbackNearest = IndiaLegalDirectoryData.majorCities.minByOrNull { city ->
-            IndiaLegalDirectoryData.calculateDistanceKm(latitude, longitude, city.latitude, city.longitude)
-        }
+        val fallbackNearest = IndiaLocationDirectory.nearestLocation(latitude, longitude)
         return try {
             val geocoder = Geocoder(context, Locale.getDefault())
             val address: Address? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

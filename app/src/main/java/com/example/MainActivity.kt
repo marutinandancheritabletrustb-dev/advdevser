@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1686,18 +1687,22 @@ private fun AuthenticatedHireAdvocateShell(
                                                 TopAppBar(
                                                     title = {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            BrandCrestBadge(sizeDp = 36)
-                                                            Spacer(modifier = Modifier.width(10.dp))
+                                                            BrandCrestBadge(sizeDp = 32)
+                                                            Spacer(modifier = Modifier.width(8.dp))
                                                             Column {
                                                                 Text(
                                                                     text = strings.appTitle,
                                                                     style = MaterialTheme.typography.titleMedium,
-                                                                    fontWeight = FontWeight.Bold
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
                                                                     text = "${if (profile.role == "ADMIN") "SUPER ADMIN" else role.name} • ${activeLocation.city}",
                                                                     style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
                                                         }

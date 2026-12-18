@@ -69,21 +69,17 @@ object IndiaLegalDirectoryData {
         "Punjabi"
     )
 
-    val majorCities = listOf(
-        IndianCityCoord("Surat", "Surat", "Gujarat", "395001", 21.1702, 72.8311),
-        IndianCityCoord("Ahmedabad", "Ahmedabad", "Gujarat", "380001", 23.0225, 72.5714),
-        IndianCityCoord("Vadodara", "Vadodara", "Gujarat", "390001", 22.3072, 73.1812),
-        IndianCityCoord("Rajkot", "Rajkot", "Gujarat", "360001", 22.3039, 70.8022),
-        IndianCityCoord("Gandhinagar", "Gandhinagar", "Gujarat", "382010", 23.2156, 72.6369),
-        IndianCityCoord("Mumbai", "Mumbai", "Maharashtra", "400001", 18.9388, 72.8354),
-        IndianCityCoord("Pune", "Pune", "Maharashtra", "411001", 18.5204, 73.8567),
-        IndianCityCoord("New Delhi", "New Delhi", "Delhi", "110001", 28.6139, 77.2090),
-        IndianCityCoord("Bengaluru", "Bengaluru Urban", "Karnataka", "560001", 12.9716, 77.5946),
-        IndianCityCoord("Jaipur", "Jaipur", "Rajasthan", "302001", 26.9124, 75.7873),
-        IndianCityCoord("Hyderabad", "Hyderabad", "Telangana", "500001", 17.3850, 78.4867),
-        IndianCityCoord("Chennai", "Chennai", "Tamil Nadu", "600001", 13.0827, 80.2707),
-        IndianCityCoord("Kolkata", "Kolkata", "West Bengal", "700001", 22.5726, 88.3639)
-    )
+    val majorCities: List<IndianCityCoord>
+        get() = IndiaLocationDirectory.majorCities
+
+    val allIndiaLocations: List<IndianCityCoord>
+        get() = IndiaLocationDirectory.allLocations
+
+    val allStatesAndUts: List<IndianStateOrUt>
+        get() = IndiaLocationDirectory.statesAndUts
+
+    fun districtsForState(state: String): List<IndianCityCoord> =
+        IndiaLocationDirectory.districtsForState(state)
 
     fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val earthRadiusKm = 6371.0
@@ -96,14 +92,8 @@ object IndiaLegalDirectoryData {
         return earthRadiusKm * c
     }
 
-    fun resolveCityCoords(city: String, state: String): Pair<Double, Double> {
-        val cNorm = city.trim().lowercase()
-        val sNorm = state.trim().lowercase()
-        val match = majorCities.firstOrNull { it.city.lowercase() == cNorm }
-            ?: majorCities.firstOrNull { it.state.lowercase() == sNorm }
-            ?: majorCities.first()
-        return match.latitude to match.longitude
-    }
+    fun resolveCityCoords(city: String, state: String): Pair<Double, Double> =
+        IndiaLocationDirectory.resolveCoords(city, state)
 }
 
 data class AppStrings(

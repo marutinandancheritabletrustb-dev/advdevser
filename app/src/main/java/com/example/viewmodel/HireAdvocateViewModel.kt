@@ -729,9 +729,10 @@ class HireAdvocateViewModel(
             preferencesManager.preferencesFlow.collect { prefs ->
                 if (!_activeLocation.value.fromGps) {
                     val currentLoc = _activeLocation.value
-                    val matchedPreset = IndiaLegalDirectoryData.majorCities.firstOrNull {
-                        it.city.equals(prefs.manualCity, ignoreCase = true)
-                    }
+                    val matchedPreset = com.example.core.IndiaLocationDirectory.resolveLocation(
+                        cityOrDistrict = prefs.manualCity,
+                        stateName = prefs.manualState
+                    )
                     val resolvedPin = when {
                         matchedPreset != null -> matchedPreset.pinCode
                         currentLoc.city.equals(prefs.manualCity, ignoreCase = true) -> currentLoc.pinCode

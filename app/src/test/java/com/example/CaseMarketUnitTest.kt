@@ -18,8 +18,9 @@ class CaseMarketUnitTest {
         assertEquals(21.1702, suratLat, 0.001)
         assertEquals(72.8311, suratLon, 0.001)
 
-        val (mhLat, _) = IndiaLegalDirectoryData.resolveCityCoords("Nagpur", "Maharashtra")
-        assertEquals(18.9388, mhLat, 0.001)
+        val (mhLat, mhLon) = IndiaLegalDirectoryData.resolveCityCoords("Nagpur", "Maharashtra")
+        assertEquals(21.1458, mhLat, 0.01)
+        assertEquals(79.0882, mhLon, 0.01)
 
         val distSuratToAhmedabad = IndiaLegalDirectoryData.calculateDistanceKm(
             21.1702, 72.8311,
