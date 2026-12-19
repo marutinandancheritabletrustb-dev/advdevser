@@ -137,8 +137,7 @@ fun PostOrEditRequirementDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -439,8 +438,7 @@ fun SubmitOrEditBidDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

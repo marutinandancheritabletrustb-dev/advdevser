@@ -359,7 +359,6 @@ fun DiaryCaseEditorDialog(
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 520.dp)
                 .heightIn(max = 740.dp)
-                .imePadding()
                 .testTag("diary_case_editor_dialog"),
             shape = RoundedCornerShape(26.dp),
             color = semantic.cardSurface,
@@ -987,7 +986,6 @@ fun LogHearingDialog(
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 480.dp)
                 .heightIn(max = 700.dp)
-                .imePadding()
                 .testTag("log_hearing_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = semantic.cardSurface,
@@ -1212,7 +1210,7 @@ fun AddOrderLinkDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = Modifier.fillMaxWidth().imePadding(),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = semantic.cardSurface,
             border = BorderStroke(1.dp, semantic.goldBorder.copy(alpha = 0.6f))

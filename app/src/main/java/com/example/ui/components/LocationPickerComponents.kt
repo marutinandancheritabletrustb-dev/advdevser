@@ -171,7 +171,6 @@ fun LocationPickerDialog(
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 460.dp)
                 .heightIn(max = 680.dp)
-                .imePadding()
                 .testTag("location_picker_dialog"),
             shape = RoundedCornerShape(28.dp),
             color = semantic.cardSurface,
@@ -1596,8 +1595,7 @@ fun StateDistrictDropdownPair(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .widthIn(max = 460.dp)
-                    .heightIn(max = 600.dp)
-                    .imePadding(),
+                    .heightIn(max = 600.dp),
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.appColors.cardSurface,
                 border = BorderStroke(1.dp, MaterialTheme.appColors.goldBorder.copy(alpha = 0.5f))

@@ -750,7 +750,6 @@ fun CaseTypePickerDialog(
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 480.dp)
                 .heightIn(max = 700.dp)
-                .imePadding()
                 .testTag("case_type_picker_dialog"),
             shape = RoundedCornerShape(28.dp),
             color = semantic.cardSurface,

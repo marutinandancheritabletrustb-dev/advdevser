@@ -26,6 +26,7 @@ import com.example.core.OperationType
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.PreferencesManager
 import com.example.core.SecurityEngine
+import com.example.core.StorageScaleHelper
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -192,6 +193,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("notifications")
                 .whereEqualTo("recipientId", userId)
+                .limit(StorageScaleHelper.NOTIFICATIONS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -207,6 +209,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("notifications")
                 .whereEqualTo("recipientId", ADMIN_NOTIFICATION_RECIPIENT)
+                .limit(StorageScaleHelper.ADMIN_NOTIFICATIONS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -606,12 +609,13 @@ class HireAdvocateRepository(
 
     // ==================== ADVOCATE DIRECTORY & PROFILE ====================
 
-    fun observePublicAdvocates(): Flow<List<AdvocateProfile>> = flow {
+    fun observePublicAdvocates(limit: Long = StorageScaleHelper.ADVOCATES_PAGE_SIZE): Flow<List<AdvocateProfile>> = flow {
         val uid = requireUserId()
         val path = "advocates"
         emitAll(
             db.collection("advocates")
                 .whereEqualTo("listedPublicly", true)
+                .limit(limit.coerceIn(10L, StorageScaleHelper.ADMIN_LIST_LIMIT))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AdvocateProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -884,6 +888,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("enquiries")
                 .whereArrayContains("participantUids", userId)
+                .limit(StorageScaleHelper.ENQUIRIES_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(LegalEnquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1198,6 +1203,7 @@ class HireAdvocateRepository(
         // Privileged Attorney-Client chats are strictly participant-scoped (no default Admin blanket read)
         val query = db.collection("enquiries").document(enquiryId).collection("messages")
             .whereArrayContains("participantUids", userId)
+            .limit(StorageScaleHelper.CHAT_MESSAGES_LIMIT)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -1303,6 +1309,7 @@ class HireAdvocateRepository(
         // Privileged Case Documents are strictly participant-scoped (BSA s.132 / DPDP confidentiality)
         val query = db.collection("enquiries").document(enquiryId).collection("documents")
             .whereArrayContains("participantUids", uid)
+            .limit(StorageScaleHelper.CASE_DOCUMENTS_LIMIT)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -1330,11 +1337,15 @@ class HireAdvocateRepository(
             if (EnquiryStatus.fromWire(enquiry.status).terminal() && uploaderRole != "ADMIN") {
                 return Result.failure(IllegalStateException("Work is ${EnquiryStatus.fromWire(enquiry.status).label}. Uploading new case files is disabled on archived matters."))
             }
+            val budgetCheck = StorageScaleHelper.checkInlineFileBudget(attachment.sizeBytes)
+            if (budgetCheck is StorageScaleHelper.PayloadBudgetCheck.TooLarge) {
+                return Result.failure(IllegalStateException(budgetCheck.message))
+            }
             val safeTitle = title.trim().ifBlank { attachment.fileName.substringBeforeLast('.') }.let {
                 if (it.length >= 2) it else "Case Document"
             }.take(160)
-            val resolvedPhoto = uploaderPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(140000)
-                ?: auth.currentUser?.photoUrl?.toString()?.take(140000)
+            val resolvedPhoto = uploaderPhotoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(StorageScaleHelper.MAX_INLINE_PHOTO_URL_CHARS)
+                ?: auth.currentUser?.photoUrl?.toString()?.take(StorageScaleHelper.MAX_INLINE_PHOTO_URL_CHARS)
             val payload = sanitizeMap(
                 mapOf(
                     "enquiryId" to enquiry.id,
@@ -1426,6 +1437,7 @@ class HireAdvocateRepository(
         val path = "reviews"
         emitAll(
             db.collection("reviews")
+                .limit(StorageScaleHelper.REVIEWS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AdvocateReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1511,6 +1523,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("payments")
                 .whereArrayContains("participantUids", userId)
+                .limit(StorageScaleHelper.PAYMENTS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1526,7 +1539,8 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         val path = "enquiries/$enquiryId/milestones"
         val baseRef = db.collection("enquiries").document(enquiryId).collection("milestones")
-        val query = if (isAdmin) baseRef else baseRef.whereArrayContains("participantUids", uid)
+        val query = (if (isAdmin) baseRef else baseRef.whereArrayContains("participantUids", uid))
+            .limit(StorageScaleHelper.MILESTONES_LIMIT)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -2756,6 +2770,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("complaints")
                 .whereEqualTo("reporterId", userId)
+                .limit(StorageScaleHelper.COMPLAINTS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ComplaintRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2854,6 +2869,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("users")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2867,6 +2883,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("advocates")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AdvocateProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2880,6 +2897,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("enquiries")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(LegalEnquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2893,6 +2911,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("payments")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2906,6 +2925,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("complaints")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ComplaintRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -2919,6 +2939,7 @@ class HireAdvocateRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("audit_logs")
+                .limit(StorageScaleHelper.ADMIN_AUDIT_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -3454,6 +3475,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("payout_methods")
                 .whereEqualTo("advocateId", advocateId)
+                .limit(StorageScaleHelper.PAYOUT_METHODS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { doc ->
@@ -3477,6 +3499,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("withdrawals")
                 .whereEqualTo("advocateId", advocateId)
+                .limit(StorageScaleHelper.WITHDRAWALS_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { doc ->
@@ -3497,6 +3520,7 @@ class HireAdvocateRepository(
         }
         emitAll(
             db.collection("withdrawals")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { doc ->
@@ -5351,16 +5375,14 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("disputes")
                 .whereArrayContains("participantUids", userId)
+                .limit(StorageScaleHelper.DISPUTES_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.documents
-                        .mapNotNull { it.toObject(EscrowDispute::class.java) }
+                        .mapNotNull { it.toObject(EscrowDispute::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                         .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
                 }
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    emit(emptyList())
-                }
+                .logFirestoreErrors(userId, OperationType.LIST, "disputes")
         )
     }
 
@@ -5372,16 +5394,14 @@ class HireAdvocateRepository(
         }
         emitAll(
             db.collection("disputes")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.documents
-                        .mapNotNull { it.toObject(EscrowDispute::class.java) }
+                        .mapNotNull { it.toObject(EscrowDispute::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                         .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
                 }
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    emit(emptyList())
-                }
+                .logFirestoreErrors(uid, OperationType.LIST, "disputes")
         )
     }
 
@@ -5391,23 +5411,20 @@ class HireAdvocateRepository(
             emit(emptyList())
             return@flow
         }
-        val query = if (isAdmin) {
+        val query = (if (isAdmin) {
             db.collection("disputes").document(disputeId).collection("entries")
         } else {
             db.collection("disputes").document(disputeId).collection("entries")
                 .whereArrayContains("participantUids", uid)
-        }
+        }).limit(StorageScaleHelper.DISPUTE_ENTRIES_LIMIT)
         emitAll(
             query.snapshots()
                 .map { snap ->
                     snap.documents
-                        .mapNotNull { it.toObject(DisputeEntry::class.java) }
+                        .mapNotNull { it.toObject(DisputeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                         .sortedBy { it.createdAt?.seconds ?: 0L }
                 }
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    emit(emptyList())
-                }
+                .logFirestoreErrors(uid, OperationType.LIST, "disputes/$disputeId/entries")
         )
     }
 
@@ -6624,6 +6641,7 @@ class HireAdvocateRepository(
         val path = "mail"
         emitAll(
             db.collection("mail")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(EmailOutboxRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -6640,6 +6658,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("mail")
                 .whereEqualTo("recipientUid", userId)
+                .limit(StorageScaleHelper.EMAIL_HISTORY_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(EmailOutboxRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7232,7 +7251,9 @@ class HireAdvocateRepository(
 
     // ==================== CASE MARKETPLACE: REQUIREMENT POSTING & ADVOCATE BIDDING ====================
 
-    fun observeOpenCaseRequirements(): Flow<List<CaseRequirement>> = flow {
+    fun observeOpenCaseRequirements(
+        limit: Long = StorageScaleHelper.MARKET_PAGE_SIZE
+    ): Flow<List<CaseRequirement>> = flow {
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
             emit(emptyList())
@@ -7242,6 +7263,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("status", RequirementStatus.OPEN.wireValue)
+                .limit(limit.coerceIn(10L, StorageScaleHelper.MARKET_MAX_WINDOW))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7261,6 +7283,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("clientId", userId)
+                .limit(StorageScaleHelper.ENQUIRIES_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7279,6 +7302,7 @@ class HireAdvocateRepository(
         val path = "case_requirements"
         emitAll(
             db.collection(path)
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseRequirement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7299,13 +7323,13 @@ class HireAdvocateRepository(
             return@flow
         }
         val path = "case_bids"
-        val query = if (isAdmin) {
+        val query = (if (isAdmin) {
             db.collection(path).whereEqualTo("requirementId", requirementId)
         } else {
             db.collection(path)
                 .whereEqualTo("requirementId", requirementId)
                 .whereEqualTo("clientId", ownerClientId)
-        }
+        }).limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
         emitAll(
             query.snapshots()
                 .map { snap ->
@@ -7326,6 +7350,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("advocateId", advocateId)
+                .limit(StorageScaleHelper.ENQUIRIES_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseBid::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7344,6 +7369,7 @@ class HireAdvocateRepository(
         val path = "case_bids"
         emitAll(
             db.collection(path)
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseBid::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -7655,22 +7681,27 @@ class HireAdvocateRepository(
             val reqRef = db.collection("case_requirements").document(requirement.id)
             val bidRef = db.collection("case_bids").document(bidId)
 
+            val safeAdvPhoto = adv.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(StorageScaleHelper.MAX_INLINE_PHOTO_URL_CHARS)
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
+                val liveBidSnap = tx.get(bidRef)
                 val currentStatus = reqSnap.getString("status") ?: RequirementStatus.CLOSED.wireValue
                 if (currentStatus != RequirementStatus.OPEN.wireValue) {
                     throw IllegalStateException("This case requirement is no longer OPEN.")
                 }
                 val currentBidCount = reqSnap.getLong("bidCount") ?: 0L
+                val bidExistsInTx = liveBidSnap.exists()
+                val liveBidStatus = liveBidSnap.getString("status")
+                val shouldIncrementCount = !bidExistsInTx || liveBidStatus == BidStatus.WITHDRAWN.wireValue
 
-                if (matchingDoc == null) {
+                if (!bidExistsInTx) {
                     val createPayload = sanitizeMap(
                         mapOf(
                             "requirementId" to requirement.id,
                             "clientId" to requirement.clientId,
                             "advocateId" to uid,
                             "advocateName" to safeAdvName,
-                            "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
+                            "advocatePhotoUrl" to safeAdvPhoto,
                             "advocateEnrollmentNumber" to adv.enrollmentNumber.trim().ifBlank { "PENDING" }.take(60),
                             "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
                             "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
@@ -7701,7 +7732,7 @@ class HireAdvocateRepository(
                     val updatePayload = sanitizeMap(
                         mapOf(
                             "advocateName" to safeAdvName,
-                            "advocatePhotoUrl" to adv.photoUrl?.takeIf { it.isNotBlank() },
+                            "advocatePhotoUrl" to safeAdvPhoto,
                             "advocateRating" to advocateRating.coerceIn(0.0, 5.0),
                             "advocateTotalReviews" to advocateReviewCount.toLong().coerceAtLeast(0L),
                             "advocateVerified" to isVerified,
@@ -7728,7 +7759,7 @@ class HireAdvocateRepository(
                     tx.update(bidRef, updatePayload)
                 }
 
-                if (isNewCountedBid) {
+                if (shouldIncrementCount) {
                     tx.update(
                         reqRef,
                         mapOf(
@@ -9203,6 +9234,7 @@ class HireAdvocateRepository(
         emitAll(
             db.collection("case_diary")
                 .whereEqualTo("advocateId", advocateId)
+                .limit(StorageScaleHelper.CASE_DIARY_LIMIT)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CaseDiaryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

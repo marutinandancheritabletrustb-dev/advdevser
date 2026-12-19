@@ -665,8 +665,7 @@ fun EditCourtTrackingDialog(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 460.dp)
-                .heightIn(max = 680.dp)
-                .imePadding(),
+                .heightIn(max = 680.dp),
             shape = RoundedCornerShape(24.dp),
             color = semantic.cardSurface,
             border = BorderStroke(1.dp, semantic.goldBorder.copy(alpha = 0.55f))
@@ -938,8 +937,7 @@ fun LegalReferenceQuickDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 460.dp)
-                .heightIn(max = 640.dp)
-                .imePadding(),
+                .heightIn(max = 640.dp),
             shape = RoundedCornerShape(24.dp),
             color = semantic.cardSurface,
             border = BorderStroke(1.dp, semantic.goldBorder.copy(alpha = 0.55f))

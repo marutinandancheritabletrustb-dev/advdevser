@@ -658,6 +658,33 @@ service cloud.firestore {
       );
     }
 
+    function canCreateAwardedFromRequirement(d) {
+      let reqId = d.get('sourceRequirementId', null);
+      let reqData = (reqId is string && d.get('sourceBidId', null) is string)
+        ? get(/databases/$(database)/documents/case_requirements/$(reqId)).data
+        : null;
+      return d.status == 'CONFIRMED' &&
+             reqData != null &&
+             (reqData.clientId == d.clientId || reqData.get('agentId', '') == request.auth.uid);
+    }
+
+    function canCreateEnquiry(d) {
+      return isValidLegalEnquiry(d) &&
+             d.keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'nextHearingDate', 'nextHearingStage', 'nextHearingItemNo', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
+             d.consentDeclared == true &&
+             d.clientId in d.participantUids &&
+             d.advocateId in d.participantUids &&
+             exists(/databases/$(database)/documents/advocates/$(d.advocateId)) &&
+             (
+               isAdmin() ||
+               (
+                 request.auth.uid in d.participantUids &&
+                 (d.clientId == request.auth.uid || d.get('agentId', '') == request.auth.uid) &&
+                 (d.status == 'SUBMITTED' || canCreateAwardedFromRequirement(d))
+               )
+             );
+    }
+
     // 3. Legal Service Enquiries, Digital Agreements, Milestones & Confidential Chat
     match /enquiries/{enquiryId} {
       allow get: if isSignedIn() && isValidId(enquiryId) && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
@@ -665,28 +692,7 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(enquiryId) &&
-                       isValidLegalEnquiry(incoming()) &&
-                       incoming().keys().hasAll(['clientId', 'clientName', 'advocateId', 'advocateName', 'subject', 'practiceArea', 'description', 'state', 'district', 'preferredChannel', 'status', 'consentDeclared', 'participantUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['clientId', 'clientName', 'clientPhotoUrl', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'agentId', 'agentName', 'subject', 'practiceArea', 'description', 'state', 'district', 'courtName', 'cnrNumber', 'stateCourtCode', 'sciCategoryCode', 'isPil', 'nextHearingDate', 'nextHearingStage', 'nextHearingItemNo', 'conflictParty', 'preferredChannel', 'attachmentNames', 'status', 'advocateResponse', 'milestoneSummary', 'feeEstimateInr', 'agreementStatus', 'agreementTerms', 'agreementHash', 'agreementLogoUrl', 'includeAdvocateLogo', 'maxRevisions', 'advocateSignedAt', 'clientSignedAt', 'blockedByUids', 'consentDeclared', 'participantUids', 'sourceRequirementId', 'sourceBidId', 'createdAt', 'updatedAt']) &&
-                       (
-                         isAdmin() ||
-                         incoming().status == 'SUBMITTED' ||
-                         (incoming().status == 'CONFIRMED' &&
-                          incoming().get('sourceRequirementId', null) != null &&
-                          incoming().get('sourceBidId', null) != null &&
-                          exists(/databases/$(database)/documents/case_requirements/$(incoming().sourceRequirementId)) &&
-                          (get(/databases/$(database)/documents/case_requirements/$(incoming().sourceRequirementId)).data.clientId == incoming().clientId ||
-                           get(/databases/$(database)/documents/case_requirements/$(incoming().sourceRequirementId)).data.get('agentId', '') == request.auth.uid))
-                       ) &&
-                       incoming().consentDeclared == true &&
-                       incoming().clientId in incoming().participantUids &&
-                       incoming().advocateId in incoming().participantUids &&
-                       (
-                         (request.auth.uid in incoming().participantUids &&
-                          (incoming().clientId == request.auth.uid || (('agentId' in incoming()) && incoming().agentId == request.auth.uid))) ||
-                         isAdmin()
-                       ) &&
-                       exists(/databases/$(database)/documents/advocates/$(incoming().advocateId));
+                       canCreateEnquiry(request.resource.data);
 
       allow update: if isSignedIn() &&
                        isValidId(enquiryId) &&
@@ -1642,6 +1648,7 @@ service cloud.firestore {
              isOptStr(d, 'awardedAdvocateId', 128) &&
              isOptStr(d, 'linkedEnquiryId', 128) &&
              (d.get('closingAtMillis', null) == null || (d.closingAtMillis is int && d.closingAtMillis >= 0)) &&
+             (d.get('platformPostingFeeInr', null) == null || (d.platformPostingFeeInr is int && d.platformPostingFeeInr >= 0 && d.platformPostingFeeInr <= 50000)) &&
              isOptStr(d, 'moderationReason', 600) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);
@@ -1672,6 +1679,8 @@ service cloud.firestore {
              d.proposedMilestones is list && d.proposedMilestones.size() <= 8 &&
              d.isSealed is bool &&
              d.status in ['PENDING', 'SHORTLISTED', 'AWARDED', 'NOT_SELECTED', 'WITHDRAWN', 'MODERATED_REMOVED'] &&
+             (d.get('platformBidFeeInr', null) == null || (d.platformBidFeeInr is int && d.platformBidFeeInr >= 0 && d.platformBidFeeInr <= 50000)) &&
+             (d.get('platformFeePercentSnapshot', null) == null || (d.platformFeePercentSnapshot is number && d.platformFeePercentSnapshot >= 0.0 && d.platformFeePercentSnapshot <= 25.0)) &&
              isOptStr(d, 'clientNote', 600) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);
@@ -1700,7 +1709,7 @@ service cloud.firestore {
                        isValidId(reqId) &&
                        isValidCaseRequirement(incoming()) &&
                        incoming().keys().hasAll(['clientId', 'clientDisplayName', 'postedByRole', 'title', 'practiceArea', 'description', 'urgency', 'budgetType', 'budgetMinInr', 'budgetMaxInr', 'city', 'district', 'state', 'latitude', 'longitude', 'sealAllBids', 'status', 'bidCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['clientId', 'clientDisplayName', 'postedByRole', 'agentId', 'agentName', 'title', 'practiceArea', 'courtType', 'description', 'urgency', 'budgetType', 'budgetMinInr', 'budgetMaxInr', 'city', 'district', 'state', 'latitude', 'longitude', 'sealAllBids', 'status', 'bidCount', 'awardedBidId', 'awardedAdvocateId', 'linkedEnquiryId', 'closingAtMillis', 'moderationReason', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'clientDisplayName', 'postedByRole', 'agentId', 'agentName', 'title', 'practiceArea', 'courtType', 'description', 'urgency', 'budgetType', 'budgetMinInr', 'budgetMaxInr', 'city', 'district', 'state', 'latitude', 'longitude', 'sealAllBids', 'status', 'bidCount', 'awardedBidId', 'awardedAdvocateId', 'linkedEnquiryId', 'closingAtMillis', 'platformPostingFeeInr', 'moderationReason', 'createdAt', 'updatedAt']) &&
                        (
                          (caseMarketActive() &&
                           (incoming().clientId == request.auth.uid || incoming().get('agentId', '') == request.auth.uid) &&
@@ -1730,8 +1739,10 @@ service cloud.firestore {
                            existing().status == 'OPEN' &&
                            incoming().status == 'OPEN' &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['bidCount', 'updatedAt']) &&
-                           (incoming().bidCount == existing().bidCount + 1 || incoming().bidCount == existing().bidCount - 1) &&
-                           advocateEligibleToBid()
+                           (
+                             (incoming().bidCount == existing().bidCount + 1 && advocateEligibleToBid()) ||
+                             (incoming().bidCount == existing().bidCount - 1 && existing().bidCount > 0)
+                           )
                          )
                        );
 
@@ -1760,7 +1771,7 @@ service cloud.firestore {
                        isValidId(bidId) &&
                        isValidCaseBid(incoming()) &&
                        incoming().keys().hasAll(['requirementId', 'clientId', 'advocateId', 'advocateName', 'advocateEnrollmentNumber', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'distanceKmSnapshot', 'proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['requirementId', 'clientId', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'advocateEnrollmentNumber', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'advocateContactPhone', 'advocateContactEmail', 'distanceKmSnapshot', 'proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'clientNote', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['requirementId', 'clientId', 'advocateId', 'advocateName', 'advocatePhotoUrl', 'advocateEnrollmentNumber', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'advocateContactPhone', 'advocateContactEmail', 'distanceKmSnapshot', 'proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'platformBidFeeInr', 'platformFeePercentSnapshot', 'clientNote', 'createdAt', 'updatedAt']) &&
                        (
                          isAdmin() ||
                          (
@@ -1789,7 +1800,7 @@ service cloud.firestore {
                            incoming().status in ['PENDING', 'WITHDRAWN'] &&
                            exists(/databases/$(database)/documents/case_requirements/$(existing().requirementId)) &&
                            get(/databases/$(database)/documents/case_requirements/$(existing().requirementId)).data.status == 'OPEN' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'advocateName', 'advocatePhotoUrl', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'advocateContactPhone', 'advocateContactEmail', 'distanceKmSnapshot', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'platformBidFeeInr', 'platformFeePercentSnapshot', 'advocateName', 'advocatePhotoUrl', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'advocateContactPhone', 'advocateContactEmail', 'distanceKmSnapshot', 'updatedAt'])
                          ) ||
                          (
                            (existing().clientId == request.auth.uid ||

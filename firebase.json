@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-hireadvo-299abbd4-1444-4a9f-b7d0-936fea0dc2b1",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {

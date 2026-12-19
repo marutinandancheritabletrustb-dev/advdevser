@@ -2997,6 +2997,187 @@ test("13. Case Market enforces verified-advocate bidding gate, sealed-bid isolat
   );
 });
 
+test("13b. Case Market allows fee snapshot fields on create/update and unverified bid withdrawal decrement", async () => {
+  const COMPETING_ADV_UID = "advocate_fee_comp_01";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(
+      makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED" })
+    );
+    await db.collection("advocates").doc(COMPETING_ADV_UID).set(
+      makeAdvocatePayload(COMPETING_ADV_UID, {
+        fullName: "Adv. Priya Shah",
+        verificationStatus: "PENDING",
+      })
+    );
+    await db.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: false,
+      caseMarketEnabled: true,
+      requireVerifiedAdvocateToBid: true,
+      sealedBidsEnabled: true,
+      revealBidderContactBeforeAward: true,
+      maxOpenRequirementsPerClient: 10,
+      maxActiveBidsPerAdvocate: 25,
+      updatedBy: ADMIN_EMAIL,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const unverifiedAdvDb = testEnv.authenticatedContext(COMPETING_ADV_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const now = pastDate(8000);
+  const reqWithFee = {
+    clientId: CLIENT_UID,
+    clientDisplayName: "Aarav Patel",
+    postedByRole: "CLIENT",
+    title: "Cheque Bounce NI Act Sec 138 — Vadodara",
+    practiceArea: "Criminal",
+    courtType: "Vadodara District Court",
+    description: "Need representation for Sec 138 complaint filing and summons stage.",
+    urgency: "STANDARD",
+    budgetType: "FIXED",
+    budgetMinInr: 12000,
+    budgetMaxInr: 12000,
+    platformPostingFeeInr: 0,
+    city: "Vadodara",
+    district: "Vadodara",
+    state: "Gujarat",
+    latitude: 22.3072,
+    longitude: 73.1812,
+    sealAllBids: true,
+    status: "OPEN",
+    bidCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertSucceeds(clientDb.collection("case_requirements").doc("req_fee_1").set(reqWithFee));
+
+  // Reject out-of-range platformPostingFeeInr
+  await assertFails(
+    clientDb.collection("case_requirements").doc("req_fee_bad").set({
+      ...reqWithFee,
+      platformPostingFeeInr: 999999,
+    })
+  );
+
+  const bidWithFee = {
+    requirementId: "req_fee_1",
+    clientId: CLIENT_UID,
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    advocateEnrollmentNumber: "G/1482/2016",
+    advocateRating: 4.9,
+    advocateTotalReviews: 18,
+    advocateVerified: true,
+    advocateChamberAddress: "Chamber 18, District Court Complex, Surat",
+    advocateCity: "Surat",
+    advocateDistrict: "Surat",
+    advocateState: "Gujarat",
+    advocateLatitude: 21.1702,
+    advocateLongitude: 72.8311,
+    advocateContactPhone: "+919876543210",
+    advocateContactEmail: "meera@example.com",
+    distanceKmSnapshot: 120.5,
+    proposedFeeInr: 12000,
+    platformBidFeeInr: 0,
+    platformFeePercentSnapshot: 5.0,
+    estimatedDays: 10,
+    proposalSummary: "Statutory notice verification, complaint drafting, and filing.",
+    proposedMilestones: [
+      {
+        orderIndex: 1,
+        title: "Filing & Verification",
+        scopeDescription: "Draft and file NI Act Sec 138 complaint.",
+        amountInr: 12000,
+        dueLabel: "10 days",
+      },
+    ],
+    isSealed: true,
+    status: "PENDING",
+    createdAt: pastDate(6000),
+    updatedAt: pastDate(6000),
+  };
+
+  // Unverified advocate STILL cannot bid or increment bidCount while toggle is ON
+  await assertFails(
+    unverifiedAdvDb.collection("case_bids").doc("bid_fee_unver").set({
+      ...bidWithFee,
+      advocateId: COMPETING_ADV_UID,
+      advocateName: "Adv. Priya Shah",
+      advocateVerified: false,
+    })
+  );
+  await assertFails(
+    unverifiedAdvDb.collection("case_requirements").doc("req_fee_1").update({
+      bidCount: 1,
+      updatedAt: pastDate(5900),
+    })
+  );
+
+  // Verified advocate CAN create bid with fee snapshot fields and increment bidCount
+  await assertSucceeds(advDb.collection("case_bids").doc("bid_fee_1").set(bidWithFee));
+  await assertSucceeds(
+    advDb.collection("case_requirements").doc("req_fee_1").update({
+      bidCount: 1,
+      updatedAt: pastDate(5800),
+    })
+  );
+
+  // Competing advocate CANNOT read sealed bid
+  await assertFails(unverifiedAdvDb.collection("case_bids").doc("bid_fee_1").get());
+
+  // Verified advocate CAN update bid including platformBidFeeInr and platformFeePercentSnapshot
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_fee_1").update({
+      proposedFeeInr: 11500,
+      platformBidFeeInr: 100,
+      platformFeePercentSnapshot: 7.5,
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Reject out-of-range platformFeePercentSnapshot
+  await assertFails(
+    advDb.collection("case_bids").doc("bid_fee_1").update({
+      platformFeePercentSnapshot: 30.0,
+      updatedAt: pastDate(4900),
+    })
+  );
+
+  // Admin changes ADVOCATE_UID to PENDING while requireVerifiedAdvocateToBid remains true
+  await assertSucceeds(
+    adminDb.collection("advocates").doc(ADVOCATE_UID).update({
+      verificationStatus: "PENDING",
+      updatedAt: pastDate(4500),
+    })
+  );
+
+  // Advocate can STILL withdraw their existing bid and decrement bidCount!
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_fee_1").update({
+      status: "WITHDRAWN",
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    advDb.collection("case_requirements").doc("req_fee_1").update({
+      bidCount: 0,
+      updatedAt: pastDate(4000),
+    })
+  );
+});
+
 // ==================== 13. ADMIN PROFILE, VERIFIED EMAIL SYNC, ADMIN INVITES & PRE-REGISTERED USERS ====================
 
 test("Admin profile editing, verified email sync, invite claiming, pre-registered onboarding, and primary admin protections", async () => {

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -564,6 +566,8 @@ private fun AuthenticatedHireAdvocateShell(
     val selectedRequirementId by vm.selectedRequirementId.collectAsStateWithLifecycle()
     val advocateMarketSubTabHint by vm.advocateMarketSubTabHint.collectAsStateWithLifecycle()
     val openCaseRequirementsState by vm.openCaseRequirementsState.collectAsStateWithLifecycle()
+    val hasMoreOpenRequirements by vm.hasMoreOpenRequirements.collectAsStateWithLifecycle()
+    val isLoadingMoreOpenRequirements by vm.isLoadingMoreOpenRequirements.collectAsStateWithLifecycle()
     val myCaseRequirementsState by vm.myCaseRequirementsState.collectAsStateWithLifecycle()
     val myCaseBidsState by vm.myCaseBidsState.collectAsStateWithLifecycle()
     val selectedRequirementBidsState by vm.selectedRequirementBidsState.collectAsStateWithLifecycle()
@@ -1512,7 +1516,7 @@ private fun AuthenticatedHireAdvocateShell(
                             is ActiveSubScreen.EditAdvocateProfile -> {
                                 BackHandler { subScreen = ActiveSubScreen.None }
                                 Scaffold(
-                                    contentWindowInsets = WindowInsets.safeDrawing,
+                                    contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
                                     topBar = {
                                         PremiumSubScreenTopBar(
                                             title = "Advocate Professional Profile",
@@ -1744,7 +1748,7 @@ private fun AuthenticatedHireAdvocateShell(
                                     val useNavigationRail = maxWidth >= 720.dp
 
                                     Scaffold(
-                                        contentWindowInsets = WindowInsets.safeDrawing,
+                                        contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
                                         topBar = {
                                             Column {
                                                 TopAppBar(
@@ -2049,6 +2053,9 @@ private fun AuthenticatedHireAdvocateShell(
                             selectedRequirementId = selectedRequirementId,
                             selectedRequirementBidsState = selectedRequirementBidsState,
                             requestedAdvocateSubTab = advocateMarketSubTabHint,
+                            hasMoreOpenRequirements = hasMoreOpenRequirements,
+                            isLoadingMoreOpenRequirements = isLoadingMoreOpenRequirements,
+                            onLoadMoreOpenRequirements = { vm.loadMoreOpenCaseRequirements() },
                             onConsumeRequestedAdvocateSubTab = { vm.requestAdvocateMarketTab(null) },
                             onSelectRequirement = { vm.selectCaseRequirement(it) },
                             onPostOrUpdateRequirement = { editId, title, area, court, desc, urg, bt, minB, maxB, city, dist, st, lat, lon, sealed ->

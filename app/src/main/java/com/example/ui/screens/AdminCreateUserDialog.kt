@@ -167,7 +167,6 @@ fun AdminCreateUserOrAdminDialog(
                 .padding(horizontal = 16.dp, vertical = 16.dp)
                 .widthIn(max = 520.dp)
                 .heightIn(max = 700.dp)
-                .imePadding()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Dialog Title Header

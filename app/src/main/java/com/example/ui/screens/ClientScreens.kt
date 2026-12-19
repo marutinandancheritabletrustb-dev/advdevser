@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1378,7 +1380,7 @@ fun SubmitLegalEnquiryScreen(
     val semantic = MaterialTheme.appColors
     val fieldColors = AppDesignTokens.outlinedTextFieldColors()
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
         topBar = {
             PremiumSubScreenTopBar(
                 title = if (isAgentMode) "Submit Client Enquiry (Agent)" else "Submit Legal Enquiry",
@@ -2053,7 +2055,7 @@ fun PaymentsAndInvoicesScreen(
     var disputeDialogTarget by remember { mutableStateOf<PaymentRecord?>(null) }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
         topBar = {
             PremiumSubScreenTopBar(
                 title = "Payments, Invoices & Issues",

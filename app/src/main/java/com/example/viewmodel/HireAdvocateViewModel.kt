@@ -14,6 +14,7 @@ import com.example.core.IndiaLegalDirectoryData
 import com.example.core.PaymentSecurityAuditor
 import com.example.core.PreferencesManager
 import com.example.core.ResolvedLocation
+import com.example.core.StorageScaleHelper
 import com.example.data.AdminDatabaseTable
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
@@ -105,6 +106,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -599,8 +601,29 @@ class HireAdvocateViewModel(
     private val _advocateMarketSubTabHint = MutableStateFlow<String?>(null)
     val advocateMarketSubTabHint: StateFlow<String?> = _advocateMarketSubTabHint.asStateFlow()
 
+    private val _openRequirementsLimit = MutableStateFlow(StorageScaleHelper.MARKET_PAGE_SIZE)
+    private val _isLoadingMoreOpenRequirements = MutableStateFlow(false)
+    val isLoadingMoreOpenRequirements: StateFlow<Boolean> = _isLoadingMoreOpenRequirements.asStateFlow()
+
     val openCaseRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
-        repository.observeOpenCaseRequirements().toSafeUiState("open case requirements")
+        _openRequirementsLimit.flatMapLatest { limit ->
+            repository.observeOpenCaseRequirements(limit)
+                .onEach { _isLoadingMoreOpenRequirements.value = false }
+        }.toSafeUiState("open case requirements")
+
+    val hasMoreOpenRequirements: StateFlow<Boolean> =
+        combine(openCaseRequirementsState, _openRequirementsLimit) { state, limit ->
+            val count = (state as? UiState.Success)?.data?.size ?: 0
+            count >= limit.toInt() && limit < StorageScaleHelper.MARKET_MAX_WINDOW
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), false)
+
+    fun loadMoreOpenCaseRequirements() {
+        val current = _openRequirementsLimit.value
+        if (current >= StorageScaleHelper.MARKET_MAX_WINDOW || _isLoadingMoreOpenRequirements.value) return
+        _isLoadingMoreOpenRequirements.value = true
+        _openRequirementsLimit.value = (current + StorageScaleHelper.MARKET_PAGE_SIZE)
+            .coerceAtMost(StorageScaleHelper.MARKET_MAX_WINDOW)
+    }
 
     val myCaseRequirementsState: StateFlow<UiState<List<CaseRequirement>>> =
         repository.observeMyCaseRequirements(currentUserId).toSafeUiState("my case requirements")
@@ -2945,6 +2968,8 @@ class HireAdvocateViewModel(
         }
     }
 
+    private val _isSubmittingBid = MutableStateFlow(false)
+
     fun submitOrUpdateCaseBid(
         requirement: CaseRequirement,
         proposedFeeInr: Long,
@@ -2954,30 +2979,42 @@ class HireAdvocateViewModel(
         isSealed: Boolean,
         onSubmitted: (() -> Unit)? = null
     ) {
+        if (_isSubmittingBid.value) return
         viewModelScope.launch {
-            val adv = (myAdvocateProfileState.value as? UiState.Success)?.data
-            val user = (userProfileState.value as? UiState.Success)?.data
-            val allRevs = (allReviewsState.value as? UiState.Success)?.data.orEmpty()
-                .filter { it.advocateId == currentUserId }
-            val avgRating = if (allRevs.isNotEmpty()) allRevs.map { it.rating.toDouble() }.average() else 0.0
-            repository.submitOrUpdateCaseBid(
-                requirement = requirement,
-                advocateProfile = adv,
-                userProfile = user,
-                advocateRating = avgRating,
-                advocateReviewCount = allRevs.size,
-                proposedFeeInr = proposedFeeInr,
-                estimatedDays = estimatedDays,
-                proposalSummary = proposalSummary,
-                proposedMilestones = proposedMilestones,
-                isSealed = isSealed,
-                complianceConfig = complianceConfig.value
-            ).onSuccess {
-                val bidFee = complianceConfig.value.caseMarketBidFeeInr
-                showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹$bidFee bidding fee).")
-                onSubmitted?.invoke()
-            }.onFailure {
-                showMessage(it.localizedMessage ?: "Unable to submit bid.")
+            _isSubmittingBid.value = true
+            try {
+                val adv = (myAdvocateProfileState.value as? UiState.Success)?.data
+                val user = (userProfileState.value as? UiState.Success)?.data
+                val allRevs = (allReviewsState.value as? UiState.Success)?.data.orEmpty()
+                    .filter { it.advocateId == currentUserId }
+                val avgRating = if (allRevs.isNotEmpty()) allRevs.map { it.rating.toDouble() }.average() else 0.0
+                repository.submitOrUpdateCaseBid(
+                    requirement = requirement,
+                    advocateProfile = adv,
+                    userProfile = user,
+                    advocateRating = avgRating,
+                    advocateReviewCount = allRevs.size,
+                    proposedFeeInr = proposedFeeInr,
+                    estimatedDays = estimatedDays,
+                    proposalSummary = proposalSummary,
+                    proposedMilestones = proposedMilestones,
+                    isSealed = isSealed,
+                    complianceConfig = complianceConfig.value
+                ).onSuccess {
+                    val bidFee = complianceConfig.value.caseMarketBidFeeInr
+                    showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹$bidFee bidding fee).")
+                    onSubmitted?.invoke()
+                }.onFailure { err ->
+                    val raw = err.localizedMessage.orEmpty()
+                    val friendly = if (raw.contains("PERMISSION_DENIED", ignoreCase = true)) {
+                        "Unable to submit bid due to account/verification policy. Ensure your Advocate profile is complete and verified."
+                    } else {
+                        raw.ifBlank { "Unable to submit bid." }
+                    }
+                    showMessage(friendly)
+                }
+            } finally {
+                _isSubmittingBid.value = false
             }
         }
     }

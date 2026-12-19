@@ -163,7 +163,6 @@ fun GujaratPoliceStationPickerDialog(
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 480.dp)
                 .heightIn(max = 660.dp)
-                .imePadding()
                 .testTag("gujarat_police_station_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = semantic.cardSurface,

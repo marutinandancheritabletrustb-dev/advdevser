@@ -766,7 +766,7 @@ fun AdminCaseMarketTab(
             title = { Text("${if (targetStatus == RequirementStatus.OPEN) "Restore" else "Moderate"} Requirement", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth().imePadding(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("Requirement: ${req.title}", fontWeight = FontWeight.SemiBold)
