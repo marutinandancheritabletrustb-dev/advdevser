@@ -75,6 +75,7 @@ import com.example.data.DiarySourceType
 import com.example.data.LegalEnquiry
 import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.CaseTypeSingleSelectDropdown
+import com.example.ui.components.GujaratPoliceStationPickerField
 import com.example.ui.components.LegalReferenceQuickDialog
 import com.example.ui.components.StateDistrictDropdownPair
 import com.example.ui.theme.MonoFontFamily
@@ -84,7 +85,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 @Composable
-private fun ClickableDateField(
+fun ClickableDateField(
     label: String,
     value: String,
     onClick: () -> Unit,
@@ -708,14 +709,12 @@ fun DiaryCaseEditorDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = policeStation,
-                        onValueChange = { policeStation = it },
-                        label = { Text("Police Station (if criminal)") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = AppDesignTokens.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                    GujaratPoliceStationPickerField(
+                        label = "Police Station (if criminal)",
+                        selectedValue = policeStation,
+                        defaultDistrict = districtName,
+                        onSelected = { policeStation = it },
+                        testTag = "diary_police_station_picker"
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(

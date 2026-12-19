@@ -8,6 +8,8 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -962,72 +964,94 @@ fun LegalReferenceQuickDialog(onDismiss: () -> Unit) {
                         Icon(Icons.Filled.Close, contentDescription = "Close reference")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
                         selected = tab == 0,
                         onClick = { tab = 0; query = "" },
-                        label = { Text("BNS/BNSS ↔ IPC/CrPC") }
+                        label = { Text("BNS/BNSS ↔ IPC/CrPC") },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                     FilterChip(
                         selected = tab == 1,
                         onClick = { tab = 1; query = "" },
-                        label = { Text("SC 2025 Codes (18)") }
+                        label = { Text("SC 2025 Codes (18)") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    FilterChip(
+                        selected = tab == 2,
+                        onClick = { tab = 2; query = "" },
+                        label = { Text("GJ Police (33 Dist.)") },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = {
-                        Text(if (tab == 0) "Search bail, 482, 498A, 302, 65B..." else "Search arbitration, tax, IBC, PIL...")
-                    },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = AppDesignTokens.InputShape,
-                    colors = AppDesignTokens.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(min = 200.dp, max = 400.dp)) {
-                    if (tab == 0) {
-                        val list = EcourtsAndSciFramework.searchCriminalLawMappings(query)
-                        items(list, key = { it.topic }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(row.topic, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                    Text("${row.newLaw} ↔ ${row.legacyLaw}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                if (tab == 2) {
+                    GujaratPoliceStationBrowserContent(
+                        allowManualEntry = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = {
+                            Text(if (tab == 0) "Search bail, 482, 498A, 302, 65B..." else "Search arbitration, tax, IBC, PIL...")
+                        },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = AppDesignTokens.InputShape,
+                        colors = AppDesignTokens.outlinedTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.heightIn(min = 200.dp, max = 400.dp)) {
+                        if (tab == 0) {
+                            val list = EcourtsAndSciFramework.searchCriminalLawMappings(query)
+                            items(list, key = { it.topic }) { row ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(row.topic, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text("${row.newLaw} ↔ ${row.legacyLaw}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                    PremiumStatusPill(row.actGroup, semantic.onGoldBg, semantic.goldBg)
                                 }
-                                PremiumStatusPill(row.actGroup, semantic.onGoldBg, semantic.goldBg)
+                                HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
                             }
-                            HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
-                        }
-                    } else {
-                        val q = query.trim().lowercase()
-                        val list = EcourtsAndSciFramework.sciSubjectCategories.filter { cat ->
-                            q.isEmpty() || cat.code.contains(q) || cat.title.lowercase().contains(q) ||
-                                cat.keywords.any { it.contains(q) }
-                        }
-                        items(list, key = { it.code }) { cat ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                PremiumStatusPill(cat.code, semantic.onGoldBg, semantic.goldBg)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cat.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                    Text("PIL tag: ${cat.pilCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            val q = query.trim().lowercase()
+                            val list = EcourtsAndSciFramework.sciSubjectCategories.filter { cat ->
+                                q.isEmpty() || cat.code.contains(q) || cat.title.lowercase().contains(q) ||
+                                    cat.keywords.any { it.contains(q) }
+                            }
+                            items(list, key = { it.code }) { cat ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PremiumStatusPill(cat.code, semantic.onGoldBg, semantic.goldBg)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(cat.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text("PIL tag: ${cat.pilCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
+                                HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
                             }
-                            HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
                         }
                     }
                 }

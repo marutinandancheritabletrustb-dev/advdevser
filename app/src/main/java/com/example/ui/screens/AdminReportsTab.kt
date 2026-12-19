@@ -25,11 +25,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Payments
@@ -121,6 +123,18 @@ fun AdminReportsTab(
     var selectedRange by remember { mutableStateOf(ReportRangeOption.ALL) }
     var searchTerm by remember { mutableStateOf("") }
     var showAllRows by remember { mutableStateOf(false) }
+    var showQueryBuilder by remember { mutableStateOf(false) }
+
+    if (showQueryBuilder) {
+        AdminQueryBuilderScreen(
+            adminDisplayName = adminDisplayName,
+            enquiries = enquiries,
+            advocates = advocates,
+            onBack = { showQueryBuilder = false },
+            onShowMessage = onShowMessage
+        )
+        return
+    }
 
     val fullDataset = remember(
         users, advocates, enquiries, payments, withdrawals,
@@ -338,6 +352,75 @@ fun AdminReportsTab(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Share CSV", fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
+                        }
+                    }
+                }
+            }
+
+            // 1b. Admin-Only Query Builder Reports Launcher (eCourts / CIS style)
+            item(key = "admin_query_builder_launcher") {
+                PremiumSurfaceCard(accentBorder = semantic.gold.copy(alpha = 0.65f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Query Builder",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                PremiumStatusPill(
+                                    label = "CIS STYLE",
+                                    foreground = semantic.gold,
+                                    background = semantic.gold.copy(alpha = 0.14f)
+                                )
+                            }
+                            Text(
+                                text = "Custom Civil / Criminal, Case Type, Status, Purpose, Court, Act, Advocate, Party Details & Date reports",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { showQueryBuilder = true },
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_open_query_builder_btn")
+                        ) {
+                            Text("Open", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
