@@ -623,3 +623,502 @@ private fun GujaratDistrictFilterDialog(
         }
     }
 }
+
+/**
+ * Searchable District selector dialog listing all 33 official Gujarat districts with station
+ * counts, plus optional extra non-Gujarat districts present in platform matters.
+ */
+@Composable
+fun GujaratDistrictPickerDialog(
+    selectedDistrict: String,
+    extraDistricts: List<String> = emptyList(),
+    onPicked: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredGujarat = remember(searchQuery) {
+        val norm = searchQuery.trim().lowercase()
+        if (norm.isEmpty()) GujaratPoliceStationDirectory.districts
+        else GujaratPoliceStationDirectory.districts.filter { it.lowercase().contains(norm) }
+    }
+    val filteredExtras = remember(searchQuery, extraDistricts) {
+        val norm = searchQuery.trim().lowercase()
+        val gjSet = GujaratPoliceStationDirectory.districts.map { it.lowercase() }.toSet()
+        extraDistricts
+            .filter { it.isNotBlank() && it.lowercase() !in gjSet }
+            .distinctBy { it.lowercase() }
+            .filter { norm.isEmpty() || it.lowercase().contains(norm) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
+                .heightIn(max = 580.dp)
+                .testTag("qb_district_picker_dialog"),
+            shape = RoundedCornerShape(24.dp),
+            color = semantic.cardSurface,
+            border = BorderStroke(1.dp, semantic.goldBorder.copy(alpha = 0.55f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Select District",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "33 Gujarat districts • ${GujaratPoliceStationDirectory.totalCount} police stations",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close district selector")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search district (e.g., Surat, Ahmedabad)...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .testTag("qb_district_search_input")
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    item(key = "__all_districts__") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onPicked("") },
+                            color = if (selectedDistrict.isBlank()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                            shape = AppDesignTokens.InputShape
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("All Districts (No Filter)", fontWeight = FontWeight.Bold)
+                                if (selectedDistrict.isBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
+                    }
+
+                    if (filteredGujarat.isNotEmpty()) {
+                        item(key = "__hdr_gj__") {
+                            Text(
+                                text = "GUJARAT DISTRICTS (${filteredGujarat.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+                        items(filteredGujarat, key = { "gj_$it" }) { dist ->
+                            val count = GujaratPoliceStationDirectory.stationsForDistrict(dist).size
+                            val isSelected = selectedDistrict.equals(dist, ignoreCase = true)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onPicked(dist) },
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                                shape = AppDesignTokens.InputShape
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = dist,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "$count stations",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredExtras.isNotEmpty()) {
+                        item(key = "__hdr_other__") {
+                            Text(
+                                text = "OTHER DISTRICTS IN MATTERS (${filteredExtras.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 4.dp)
+                            )
+                        }
+                        items(filteredExtras, key = { "ext_$it" }) { dist ->
+                            val isSelected = selectedDistrict.equals(dist, ignoreCase = true)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onPicked(dist) },
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                                shape = AppDesignTokens.InputShape
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = dist,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Manual PS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredGujarat.isEmpty() && filteredExtras.isEmpty()) {
+                        item(key = "__empty_dist__") {
+                            Text(
+                                text = "No matching district found.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * District-locked Police Station selector dialog used in Admin Query Builder when Criminal is selected.
+ * Automatically shows only the police stations belonging to the selected district, with unit chips,
+ * live search, clear option, and manual fallback entry for rural outposts or other states.
+ */
+@Composable
+fun GujaratDistrictPoliceStationDialog(
+    district: String,
+    selectedPoliceStation: String,
+    onSelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    val matchedDistrict = remember(district) { GujaratPoliceStationDirectory.matchDistrict(district) }
+    val districtStations = remember(matchedDistrict) {
+        if (matchedDistrict == null) emptyList()
+        else GujaratPoliceStationDirectory.stationsForDistrict(matchedDistrict)
+    }
+    val availableUnits = remember(districtStations) {
+        PoliceStationUnit.entries.filter { u -> districtStations.any { it.unit == u } }
+    }
+
+    var selectedUnit by remember(district) { mutableStateOf<PoliceStationUnit?>(null) }
+    var searchQuery by remember(district) { mutableStateOf("") }
+
+    val filteredStations = remember(searchQuery, matchedDistrict, selectedUnit) {
+        if (matchedDistrict == null) emptyList()
+        else GujaratPoliceStationDirectory.search(
+            query = searchQuery,
+            district = matchedDistrict,
+            unit = selectedUnit
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 480.dp)
+                .heightIn(max = 640.dp)
+                .testTag("qb_police_station_dialog"),
+            shape = RoundedCornerShape(24.dp),
+            color = semantic.cardSurface,
+            border = BorderStroke(1.dp, semantic.goldBorder.copy(alpha = 0.55f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${matchedDistrict ?: district} Police Stations",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (districtStations.isNotEmpty()) {
+                                "${districtStations.size} official stations in $matchedDistrict"
+                            } else {
+                                "No offline directory for $district • Enter station manually"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close police station picker")
+                    }
+                }
+
+                if (availableUnits.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedUnit == null,
+                            onClick = { selectedUnit = null },
+                            label = { Text("All (${districtStations.size})") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        availableUnits.forEach { unit ->
+                            val cnt = districtStations.count { it.unit == unit }
+                            FilterChip(
+                                selected = selectedUnit == unit,
+                                onClick = { selectedUnit = if (selectedUnit == unit) null else unit },
+                                label = { Text("${unit.shortLabel} ($cnt)") },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            if (districtStations.isNotEmpty()) "Search station in $matchedDistrict..."
+                            else "Type police station name..."
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("qb_ps_search_input")
+                )
+
+                if (searchQuery.trim().length >= 3) {
+                    OutlinedButton(
+                        onClick = {
+                            val label = if (district.isNotBlank() && !searchQuery.contains(district, ignoreCase = true)) {
+                                "${searchQuery.trim()}, ${matchedDistrict ?: district}"
+                            } else {
+                                searchQuery.trim()
+                            }
+                            onSelected(label)
+                        },
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("qb_ps_use_custom_btn")
+                    ) {
+                        Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Filter by \"${searchQuery.trim()}\"",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    item(key = "__all_ps__") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onSelected("") },
+                            shape = AppDesignTokens.InputShape,
+                            color = if (selectedPoliceStation.isBlank()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "All Stations in ${matchedDistrict ?: district}",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (selectedPoliceStation.isBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.5f))
+                    }
+
+                    if (filteredStations.isEmpty()) {
+                        item(key = "__empty_ps__") {
+                            Text(
+                                text = if (districtStations.isNotEmpty()) {
+                                    "No police station matched. Clear search or tap above to filter manually."
+                                } else {
+                                    "Type at least 3 characters above to filter by a custom police station name."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        items(
+                            filteredStations,
+                            key = { "${it.district}|${it.name}" }
+                        ) { station ->
+                            PoliceStationListRow(
+                                station = station,
+                                isSelected = selectedPoliceStation.isNotBlank() &&
+                                    (selectedPoliceStation.equals(station.storageValue, ignoreCase = true) ||
+                                        selectedPoliceStation.equals(station.name, ignoreCase = true)),
+                                clickable = true,
+                                onClick = { onSelected(station.storageValue) }
+                            )
+                            HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.45f))
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+}

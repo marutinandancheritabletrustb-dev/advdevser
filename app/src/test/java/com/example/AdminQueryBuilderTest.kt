@@ -282,4 +282,123 @@ class AdminQueryBuilderTest {
         )
         assertEquals(0, noCaMatch.totalMatches)
     }
+
+    @Test
+    fun criminalJurisdiction_filtersByDistrictAliasesAndPoliceStation() {
+        val data = listOf(
+            LegalEnquiry(
+                id = "cr1",
+                subject = "Regular Bail — Navrangpura FIR",
+                practiceArea = "BA — Bail Application",
+                courtName = "City Sessions Court, Ahmedabad",
+                district = "Ahmedabad City",
+                state = "Gujarat",
+                status = "IN_PROGRESS",
+                description = "FIR registered at Navrangpura PS under BNS.",
+                createdAt = ts(2026, 12, 10)
+            ),
+            LegalEnquiry(
+                id = "cr2",
+                subject = "Quashing Petition — Satellite Case",
+                practiceArea = "Cr.MA — Criminal Misc. Application",
+                courtName = "Gujarat High Court",
+                district = "Ahmedabad",
+                state = "Gujarat",
+                status = "SUBMITTED",
+                description = "Challenging FIR at Satellite Police Station.",
+                createdAt = ts(2026, 12, 11)
+            ),
+            LegalEnquiry(
+                id = "cr3",
+                subject = "Anticipatory Bail — Vadodara",
+                practiceArea = "ABA — Anticipatory Bail Application",
+                courtName = "Sessions Court, Vadodara",
+                district = "Baroda",
+                state = "Gujarat",
+                status = "SUBMITTED",
+                description = "Registered at Alkapuri Police Station, Vadodara.",
+                createdAt = ts(2026, 12, 12)
+            ),
+            LegalEnquiry(
+                id = "cv1",
+                subject = "Title Suit — Navrangpura Plot",
+                practiceArea = "RCS — Regular Civil Suit",
+                courtName = "City Civil Court",
+                district = "Ahmedabad",
+                state = "Gujarat",
+                status = "IN_PROGRESS",
+                description = "Civil matter heard yesterday; client believes decree is near.",
+                createdAt = ts(2026, 12, 13)
+            )
+        )
+        val today = LocalDate.of(2026, 12, 19)
+
+        // Criminal + District alias ("Baroda" matches "Vadodara")
+        val vadodara = AdminQueryBuilder.executeQuery(
+            enquiries = data,
+            filter = AdminQueryFilter(
+                reportTitle = "Vadodara Criminal",
+                caseDomain = QueryCaseDomain.CRIMINAL,
+                caseStatus = QueryCaseStatus.ALL,
+                district = "Vadodara"
+            ),
+            today = today,
+            zoneId = utc
+        )
+        assertEquals(listOf("cr3"), vadodara.rows.map { it.enquiryId })
+
+        // Criminal + District + Police Station
+        val navrangpura = AdminQueryBuilder.executeQuery(
+            enquiries = data,
+            filter = AdminQueryFilter(
+                reportTitle = "Navrangpura PS",
+                caseDomain = QueryCaseDomain.CRIMINAL,
+                caseStatus = QueryCaseStatus.ALL,
+                district = "Ahmedabad",
+                policeStation = "Navrangpura Police Station, Ahmedabad"
+            ),
+            today = today,
+            zoneId = utc
+        )
+        assertEquals(listOf("cr1"), navrangpura.rows.map { it.enquiryId })
+        assertTrue(navrangpura.activeFilterChips.any { it.contains("District: Ahmedabad") })
+        assertTrue(navrangpura.activeFilterChips.any { it.contains("Police Stn: Navrangpura") })
+        assertTrue(navrangpura.columns.contains("Location"))
+
+        // Non-Criminal domain ignores stale district/policeStation filters
+        val bothIgnores = AdminQueryBuilder.executeQuery(
+            enquiries = data,
+            filter = AdminQueryFilter(
+                reportTitle = "All Domains",
+                caseDomain = QueryCaseDomain.BOTH,
+                caseStatus = QueryCaseStatus.ALL,
+                district = "Ahmedabad",
+                policeStation = "Navrangpura Police Station, Ahmedabad"
+            ),
+            today = today,
+            zoneId = utc
+        )
+        assertEquals(4, bothIgnores.totalMatches)
+
+        // "yesterday" and "believes" must NOT trigger false Stay/Leave delay flags
+        val civilCheck = AdminQueryBuilder.executeQuery(
+            enquiries = data,
+            filter = AdminQueryFilter(
+                reportTitle = "Civil Delay Check",
+                caseDomain = QueryCaseDomain.CIVIL,
+                caseStatus = QueryCaseStatus.ALL
+            ),
+            today = today,
+            zoneId = utc
+        )
+        assertEquals("—", civilCheck.rows.first().delayReasonTag)
+
+        // District options contain all 33 Gujarat districts + non-Gujarat extras
+        val withExtra = data + LegalEnquiry(id = "mh1", district = "Mumbai", state = "Maharashtra")
+        val options = AdminQueryBuilder.buildCriminalDistrictOptions(withExtra)
+        assertTrue(options.size >= 34)
+        assertTrue(options.contains("Ahmedabad"))
+        assertTrue(options.contains("Surat"))
+        assertTrue(options.contains("Mumbai"))
+    }
 }

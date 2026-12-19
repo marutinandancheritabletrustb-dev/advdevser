@@ -35,6 +35,8 @@ data class AdminQueryFilter(
     val caseDomain: QueryCaseDomain = QueryCaseDomain.BOTH,
     val caseType: String = "",
     val caseStatus: QueryCaseStatus = QueryCaseStatus.PENDING,
+    val district: String = "",
+    val policeStation: String = "",
     val purpose: String = "",
     val subPurpose: String = "",
     val courtName: String = "",
@@ -236,6 +238,81 @@ object AdminQueryBuilder {
             .sortedWith(compareBy { it.lowercase() })
     }
 
+    /**
+     * Returns all 33 official Gujarat districts followed by any extra non-Gujarat districts
+     * present in existing platform enquiries.
+     */
+    fun buildCriminalDistrictOptions(enquiries: List<LegalEnquiry>): List<String> {
+        val gujaratSet = GujaratPoliceStationDirectory.districts.map { it.lowercase(Locale.ENGLISH) }.toSet()
+        val extra = enquiries.mapNotNull { e ->
+            val raw = e.district.trim()
+            if (raw.isEmpty()) return@mapNotNull null
+            if (GujaratPoliceStationDirectory.matchDistrict(raw) != null) return@mapNotNull null
+            raw.takeIf { it.lowercase(Locale.ENGLISH) !in gujaratSet }
+        }.distinctBy { it.lowercase(Locale.ENGLISH) }.sortedWith(compareBy { it.lowercase(Locale.ENGLISH) })
+        return GujaratPoliceStationDirectory.districts + extra
+    }
+
+    /**
+     * Normalizes a selected police station label (e.g. "Navrangpura Police Station, Ahmedabad")
+     * down to its searchable core phrase (e.g. "navrangpura") for reliable matching against
+     * platform matter descriptions, subjects, and court notes.
+     */
+    internal fun extractPoliceStationSearchTokens(policeStation: String, district: String): List<String> {
+        val clean = policeStation.trim()
+        if (clean.isEmpty()) return emptyList()
+        val withoutDistrict = clean.substringBefore(",").trim()
+        val core = withoutDistrict
+            .replace(Regex("\\b(police\\s+station|p\\.?\\s*s\\.?|mahila|cyber\\s+crime)\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase(Locale.ENGLISH)
+        val fullName = withoutDistrict.lowercase(Locale.ENGLISH)
+        val distLow = district.trim().lowercase(Locale.ENGLISH)
+        return buildList {
+            if (fullName.isNotBlank()) add(fullName)
+            if (core.length >= 3 && core != distLow && core != fullName) add(core)
+        }.distinct()
+    }
+
+    private fun matchesCriminalDistrict(enquiry: LegalEnquiry, selectedDistrict: String): Boolean {
+        val target = selectedDistrict.trim()
+        if (target.isEmpty()) return true
+        val matchedTarget = GujaratPoliceStationDirectory.matchDistrict(target) ?: target
+        val enqMatched = GujaratPoliceStationDirectory.matchDistrict(enquiry.district)
+        if (enqMatched != null && enqMatched.equals(matchedTarget, ignoreCase = true)) return true
+        val corpus = "${enquiry.district} ${enquiry.courtName.orEmpty()}".lowercase(Locale.ENGLISH)
+        return containsToken(corpus, matchedTarget.lowercase(Locale.ENGLISH))
+    }
+
+    private fun matchesCriminalPoliceStation(
+        enquiry: LegalEnquiry,
+        selectedPoliceStation: String,
+        selectedDistrict: String
+    ): Boolean {
+        val raw = selectedPoliceStation.trim()
+        if (raw.isEmpty()) return true
+        val corpus = buildString {
+            append(enquiry.subject).append(' ')
+            append(enquiry.description).append(' ')
+            append(enquiry.courtName.orEmpty()).append(' ')
+            append(enquiry.conflictParty.orEmpty()).append(' ')
+            append(enquiry.advocateResponse.orEmpty()).append(' ')
+            append(enquiry.milestoneSummary.orEmpty())
+        }.lowercase(Locale.ENGLISH)
+        val fullStorage = raw.lowercase(Locale.ENGLISH)
+        if (corpus.contains(fullStorage)) return true
+        val tokens = extractPoliceStationSearchTokens(raw, selectedDistrict)
+        if (tokens.isEmpty()) return false
+        val primaryName = tokens.first()
+        if (corpus.contains(primaryName)) return true
+        val core = tokens.getOrNull(1) ?: return false
+        // Require either a police-station context marker OR exact word boundary match for distinctive names
+        val hasPoliceContext = Regex("\\b(ps|p\\.s\\.?|police|station|fir|thana|chowki|cp)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(corpus)
+        return containsToken(corpus, core) && (hasPoliceContext || core.length >= 6)
+    }
+
     fun validate(filter: AdminQueryFilter): AdminQueryValidationResult {
         val titleError = if (filter.reportTitle.trim().isBlank()) {
             "Report Title is required."
@@ -372,9 +449,9 @@ object AdminQueryBuilder {
         if (nextDate != null && nextDate.isBefore(today)) return "Overdue Hearing Date"
         val corpus = "${enquiry.advocateResponse.orEmpty()} ${enquiry.milestoneSummary.orEmpty()} ${enquiry.description}".lowercase()
         return when {
-            corpus.contains("stay") -> "Stay Order / Pending Appeal"
+            containsToken(corpus, "stay") -> "Stay Order / Pending Appeal"
             corpus.contains("adjourn") -> "Adjourned by Party"
-            corpus.contains("leave") -> "Court / Judge on Leave"
+            containsToken(corpus, "leave") -> "Court / Judge on Leave"
             corpus.contains("document") || corpus.contains("evidence") -> "Awaiting Documents / Evidence"
             corpus.contains("unavailable") -> "Counsel Unavailable"
             EnquiryStatus.fromWire(enquiry.status) == EnquiryStatus.SUBMITTED &&
@@ -411,8 +488,13 @@ object AdminQueryBuilder {
         today: LocalDate = LocalDate.now(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): AdminQueryReportResult {
+        val applyCriminalJurisdiction = filter.caseDomain == QueryCaseDomain.CRIMINAL
         val activeChips = mutableListOf<String>()
         if (filter.caseDomain != QueryCaseDomain.BOTH) activeChips += "Type: ${filter.caseDomain.label}"
+        if (applyCriminalJurisdiction && filter.district.isNotBlank()) activeChips += "District: ${filter.district.trim()}"
+        if (applyCriminalJurisdiction && filter.policeStation.isNotBlank()) {
+            activeChips += "Police Stn: ${filter.policeStation.substringBefore(",").trim().take(28)}"
+        }
         if (filter.caseType.isNotBlank()) activeChips += "Case Type: ${filter.caseType.take(28)}"
         if (filter.caseStatus != QueryCaseStatus.ALL) activeChips += "Status: ${filter.caseStatus.label}"
         if (filter.purpose.isNotBlank()) activeChips += "Purpose: ${filter.purpose}"
@@ -476,9 +558,15 @@ object AdminQueryBuilder {
                     (enqCourt.length >= 8 && cLow.contains(enqCourt)) ||
                     e.description.lowercase().contains(cLow)
             }
+            val okDistrict = !applyCriminalJurisdiction || matchesCriminalDistrict(e, filter.district)
+            val okPoliceStation = !applyCriminalJurisdiction || matchesCriminalPoliceStation(
+                enquiry = e,
+                selectedPoliceStation = filter.policeStation,
+                selectedDistrict = filter.district
+            )
             val okLowerCourt = if (filter.lowerCourtName.isBlank()) true else {
                 val lcLow = filter.lowerCourtName.lowercase()
-                val distToken = lcLow.substringAfter("— ").trim()
+                val distToken = lcLow.substringAfter("— ", "").trim()
                 val corpus = "${e.courtName.orEmpty()} ${e.district} ${e.state} ${e.description}".lowercase()
                 corpus.contains(lcLow) || (distToken.isNotBlank() && corpus.contains(distToken))
             }
@@ -497,7 +585,7 @@ object AdminQueryBuilder {
             val okFiling = matchesDateFilter(filingDate, filter.filingDateOp, filter.filingFromIso, filter.filingToIso)
             val okReg = matchesDateFilter(regDate, filter.registrationDateOp, filter.registrationFromIso, filter.registrationToIso)
 
-            okDomain && okStatus && okCaseType && okPurpose && okSubPurpose &&
+            okDomain && okStatus && okDistrict && okPoliceStation && okCaseType && okPurpose && okSubPurpose &&
                 okCourt && okLowerCourt && okAct && okAdvocate && okDelay && okFiling && okReg
         }
 
@@ -539,6 +627,7 @@ object AdminQueryBuilder {
             add("Case Type")
             add("Status")
             add("Court / CNR")
+            add("Location")
             add("Purpose")
             add("Act")
             add("Advocate")
@@ -559,6 +648,7 @@ object AdminQueryBuilder {
                 add(r.caseType)
                 add("${r.statusLabel} (${r.rawStatusLabel})")
                 add(if (r.cnrNumber != "—") "${r.courtName} • CNR: ${r.cnrNumber}" else r.courtName)
+                add(r.location)
                 add(r.purposeLabel)
                 add(r.actHint)
                 add(r.advocateName)

@@ -3,6 +3,10 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +38,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.LocalPolice
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Print
@@ -73,6 +79,7 @@ import com.example.core.AdminQueryFilter
 import com.example.core.AdminQueryReportResult
 import com.example.core.AdminQueryReportRow
 import com.example.core.AdminQueryValidationResult
+import com.example.core.GujaratPoliceStationDirectory
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.QueryCaseDomain
 import com.example.core.QueryCaseStatus
@@ -83,6 +90,8 @@ import com.example.data.LegalEnquiry
 import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.CaseTypeSingleSelectDropdown
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GujaratDistrictPickerDialog
+import com.example.ui.components.GujaratDistrictPoliceStationDialog
 import com.example.ui.components.PremiumHeroCard
 import com.example.ui.components.PremiumSectionHeader
 import com.example.ui.components.PremiumStatusPill
@@ -115,9 +124,23 @@ fun AdminQueryBuilderScreen(
     var formExpanded by remember { mutableStateOf(true) }
     var showAllRows by remember { mutableStateOf(false) }
     var showAdvocatePicker by remember { mutableStateOf(false) }
+    var showDistrictPicker by remember { mutableStateOf(false) }
+    var showPoliceStationPicker by remember { mutableStateOf(false) }
 
     val courtOptions = remember(enquiries) { AdminQueryBuilder.buildCourtOptions(enquiries) }
     val lowerCourtOptions = remember(enquiries) { AdminQueryBuilder.buildLowerCourtOptions(enquiries) }
+    val extraDistrictOptions = remember(enquiries) {
+        val gjSet = GujaratPoliceStationDirectory.districts.map { it.lowercase() }.toSet()
+        enquiries.mapNotNull { e ->
+            val raw = e.district.trim()
+            if (raw.isEmpty() || GujaratPoliceStationDirectory.matchDistrict(raw) != null) null
+            else raw.takeIf { it.lowercase() !in gjSet }
+        }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+    }
+    val selectedDistrictStationCount = remember(filter.district) {
+        if (filter.district.isBlank()) 0
+        else GujaratPoliceStationDirectory.stationsForDistrict(filter.district).size
+    }
     val subPurposeOptions = remember(filter.purpose) { AdminQueryBuilder.subPurposeOptionsFor(filter.purpose) }
     val advocateNames = remember(advocates, enquiries) {
         val fromProfiles = advocates.mapNotNull { it.fullName.trim().takeIf(String::isNotBlank) }
@@ -130,8 +153,22 @@ fun AdminQueryBuilderScreen(
         if (showAllRows) all else all.take(25)
     }
 
-    val titlePresets = remember {
-        listOf("Pending Civil Matters", "Criminal Bail & Trials", "Overdue Hearing Report", "Full Court Register")
+    val titlePresets = remember(filter.caseDomain, filter.district, filter.policeStation) {
+        buildList {
+            if (filter.caseDomain == QueryCaseDomain.CRIMINAL) {
+                if (filter.policeStation.isNotBlank()) {
+                    val psShort = filter.policeStation.substringBefore(",").trim()
+                    add("$psShort Report")
+                }
+                if (filter.district.isNotBlank()) {
+                    add("Criminal Matters — ${filter.district}")
+                }
+                add("Criminal Bail & Trials")
+            }
+            add("Pending Civil Matters")
+            add("Overdue Hearing Report")
+            add("Full Court Register")
+        }.distinct().take(4)
     }
 
     fun submitQuery() {
@@ -312,6 +349,7 @@ fun AdminQueryBuilderScreen(
                                     onClick = {
                                         filter = AdminQueryFilter()
                                         validation = AdminQueryValidationResult(isValid = true)
+                                        reportResult = null
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -327,9 +365,161 @@ fun AdminQueryBuilderScreen(
                                 options = QueryCaseDomain.entries,
                                 selected = filter.caseDomain,
                                 optionLabel = { it.label },
-                                onSelect = { filter = filter.copy(caseDomain = it) },
+                                onSelect = { domain ->
+                                    filter = if (domain == QueryCaseDomain.CRIMINAL) {
+                                        filter.copy(caseDomain = domain)
+                                    } else {
+                                        filter.copy(
+                                            caseDomain = domain,
+                                            district = "",
+                                            policeStation = ""
+                                        )
+                                    }
+                                },
                                 testTagPrefix = "admin_qb_type"
                             )
+
+                            // 1b. Criminal-Only Cascading Jurisdiction Card (District -> Police Station)
+                            AnimatedVisibility(
+                                visible = filter.caseDomain == QueryCaseDomain.CRIMINAL,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_qb_criminal_jurisdiction_card"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = semantic.errorBg.copy(alpha = 0.42f),
+                                    border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.28f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = semantic.error.copy(alpha = 0.14f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.LocalPolice,
+                                                    contentDescription = null,
+                                                    tint = semantic.error,
+                                                    modifier = Modifier
+                                                        .padding(7.dp)
+                                                        .size(18.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Criminal Jurisdiction",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Select District to load its Police Station dropdown",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            PremiumStatusPill(
+                                                label = "33 DISTRICTS",
+                                                foreground = semantic.error,
+                                                background = semantic.errorBg
+                                            )
+                                        }
+
+                                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                            val twoCol = maxWidth >= 560.dp
+                                            val districtPlaceholder = "Select District (Gujarat)"
+                                            val psEnabled = filter.district.isNotBlank()
+                                            val psPlaceholder = when {
+                                                !psEnabled -> "Select District first"
+                                                selectedDistrictStationCount > 0 ->
+                                                    "All $selectedDistrictStationCount stations in ${filter.district}"
+                                                else -> "Tap to enter station manually"
+                                            }
+                                            val psDisplayValue = filter.policeStation.substringBefore(",").trim()
+
+                                            if (twoCol) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    QuerySelectorTriggerField(
+                                                        label = "District",
+                                                        value = filter.district,
+                                                        placeholder = districtPlaceholder,
+                                                        leadingIcon = Icons.Filled.LocationOn,
+                                                        onClick = { showDistrictPicker = true },
+                                                        onClear = {
+                                                            filter = filter.copy(district = "", policeStation = "")
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                        testTag = "admin_qb_district"
+                                                    )
+                                                    QuerySelectorTriggerField(
+                                                        label = "Police Station",
+                                                        value = psDisplayValue,
+                                                        placeholder = psPlaceholder,
+                                                        leadingIcon = Icons.Filled.LocalPolice,
+                                                        enabled = psEnabled,
+                                                        onClick = { showPoliceStationPicker = true },
+                                                        onClear = {
+                                                            filter = filter.copy(policeStation = "")
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                        testTag = "admin_qb_police_station"
+                                                    )
+                                                }
+                                            } else {
+                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    QuerySelectorTriggerField(
+                                                        label = "District",
+                                                        value = filter.district,
+                                                        placeholder = districtPlaceholder,
+                                                        leadingIcon = Icons.Filled.LocationOn,
+                                                        onClick = { showDistrictPicker = true },
+                                                        onClear = {
+                                                            filter = filter.copy(district = "", policeStation = "")
+                                                        },
+                                                        testTag = "admin_qb_district"
+                                                    )
+                                                    QuerySelectorTriggerField(
+                                                        label = "Police Station",
+                                                        value = psDisplayValue,
+                                                        placeholder = psPlaceholder,
+                                                        leadingIcon = Icons.Filled.LocalPolice,
+                                                        enabled = psEnabled,
+                                                        onClick = { showPoliceStationPicker = true },
+                                                        onClear = {
+                                                            filter = filter.copy(policeStation = "")
+                                                        },
+                                                        testTag = "admin_qb_police_station"
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (filter.district.isNotBlank()) {
+                                            Text(
+                                                text = if (selectedDistrictStationCount > 0) {
+                                                    "Loaded $selectedDistrictStationCount official police stations for ${filter.district} (City, Taluka, Mahila, Cyber & Special)."
+                                                } else {
+                                                    "Non-Gujarat district selected — tap Police Station to enter a station name manually."
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             // 2. Case Type (Searchable SC/eCourts Catalog)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -865,6 +1055,34 @@ fun AdminQueryBuilderScreen(
         }
     }
 
+    if (showDistrictPicker) {
+        GujaratDistrictPickerDialog(
+            selectedDistrict = filter.district,
+            extraDistricts = extraDistrictOptions,
+            onPicked = { picked ->
+                filter = if (picked.equals(filter.district, ignoreCase = true)) {
+                    filter.copy(district = picked)
+                } else {
+                    filter.copy(district = picked, policeStation = "")
+                }
+                showDistrictPicker = false
+            },
+            onDismiss = { showDistrictPicker = false }
+        )
+    }
+
+    if (showPoliceStationPicker && filter.district.isNotBlank()) {
+        GujaratDistrictPoliceStationDialog(
+            district = filter.district,
+            selectedPoliceStation = filter.policeStation,
+            onSelected = { station ->
+                filter = filter.copy(policeStation = station)
+                showPoliceStationPicker = false
+            },
+            onDismiss = { showPoliceStationPicker = false }
+        )
+    }
+
     if (showAdvocatePicker) {
         QueryOptionPickerDialog(
             title = "Select Advocate",
@@ -979,6 +1197,7 @@ private fun QueryResultRowCard(
             HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.55f))
 
             QueryDetailLine("Court / Forum", row.courtName)
+            if (row.location != "—") QueryDetailLine("District / Location", row.location)
             if (row.cnrNumber != "—") QueryDetailLine("CNR Number", row.cnrNumber, mono = true)
             if (row.sciBadge != "—") QueryDetailLine("SCI Category", row.sciBadge)
             QueryDetailLine("Purpose / Stage", row.purposeLabel)
