@@ -3861,6 +3861,10 @@ class HireAdvocateRepository(
         val path = "withdrawals/${withdrawal.id}"
         return try {
             val uid = requireUserId()
+            val currentStatus = WithdrawalStatus.fromWire(withdrawal.status)
+            require(com.example.core.AdminPayoutsHelper.isValidTransition(currentStatus, nextStatus)) {
+                "Cannot change payout from ${currentStatus.label} to ${nextStatus.label}."
+            }
             val cleanUtr = utrNumber?.trim()?.take(80)?.takeIf { it.isNotBlank() }
             val cleanNote = adminNote?.trim()?.take(600)?.takeIf { it.isNotBlank() }
             val cleanReject = rejectionReason?.trim()?.take(600)?.takeIf { it.isNotBlank() }

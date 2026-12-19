@@ -805,8 +805,10 @@ fun SuperAdminConsoleScreen(
                         AdminSection.PAYOUTS -> AdminPayoutsTab(
                             withdrawalsState = withdrawalsState,
                             paymentsState = paymentsState,
+                            adminDisplayName = adminDisplayName.ifBlank { adminEmail },
                             onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
-                            onAdminFastForwardClearing = onAdminFastForwardClearing
+                            onAdminFastForwardClearing = onAdminFastForwardClearing,
+                            onShowMessage = onShowMessage
                         )
 
                         AdminSection.EMAIL -> AdminEmailTab(
