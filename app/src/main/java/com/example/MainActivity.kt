@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -76,6 +77,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +97,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.EmailActionMode
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
+import com.example.auth.parseFirebaseEmailActionLink
 import com.example.auth.signOut
 import com.example.core.AppNotificationHelper
 import com.example.core.AppPreferences
@@ -132,6 +136,7 @@ import com.example.ui.screens.ClientRegistrationScreen
 import com.example.ui.screens.ClientWorkHubScreen
 import com.example.ui.screens.DiscoverAdvocatesScreen
 import com.example.ui.screens.DisputeCenterScreen
+import com.example.ui.screens.EmailActionLinkDialog
 import com.example.ui.screens.EnquiryChatScreen
 import com.example.ui.screens.EscrowPaymentHubScreen
 import com.example.ui.screens.GrievanceRedressalScreen
@@ -162,15 +167,36 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingEmailActionLinkFlow = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureEmailActionIntent(intent)
         setContent {
-            HireAdvocateRootApp()
+            val pendingLink by pendingEmailActionLinkFlow.collectAsStateWithLifecycle()
+            HireAdvocateRootApp(
+                incomingEmailActionLink = pendingLink,
+                onConsumeIncomingEmailActionLink = { pendingEmailActionLinkFlow.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureEmailActionIntent(intent)
+    }
+
+    private fun captureEmailActionIntent(intent: Intent?) {
+        val rawUrl = intent?.dataString?.takeIf { it.isNotBlank() } ?: return
+        if (parseFirebaseEmailActionLink(rawUrl) != null) {
+            pendingEmailActionLinkFlow.value = rawUrl
         }
     }
 }
@@ -219,7 +245,10 @@ private data class PendingPaymentPinAction(
 )
 
 @Composable
-fun HireAdvocateRootApp() {
+fun HireAdvocateRootApp(
+    incomingEmailActionLink: String? = null,
+    onConsumeIncomingEmailActionLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferencesManager = remember(context) { PreferencesManager(context.applicationContext) }
@@ -301,6 +330,7 @@ fun HireAdvocateRootApp() {
             var showPreAuthLegalCenter by remember { mutableStateOf(false) }
             var preAuthLegalDocId by remember { mutableStateOf<String?>(null) }
             var showPreAuthUserManual by remember { mutableStateOf(false) }
+            var securityRefreshSignal by remember { mutableIntStateOf(0) }
 
             LaunchedEffect(currentUser) {
                 if (currentUser != null) {
@@ -454,6 +484,7 @@ fun HireAdvocateRootApp() {
                             preferencesManager = preferencesManager,
                             credentialManager = credentialManager,
                             pendingRegistration = pendingManualRegistration,
+                            securityRefreshSignal = securityRefreshSignal,
                             onPendingRegistrationConsumed = { pendingManualRegistration = null },
                             onSignedOut = {
                                 manualSignedInUser = null
@@ -463,6 +494,21 @@ fun HireAdvocateRootApp() {
                         )
                     }
                 }
+            }
+
+            if (!incomingEmailActionLink.isNullOrBlank()) {
+                EmailActionLinkDialog(
+                    initialRawLink = incomingEmailActionLink,
+                    suggestedEmail = activeUser?.email.orEmpty(),
+                    preferredResendMode = if (activeUser != null) EmailActionMode.VERIFY_EMAIL else EmailActionMode.RESET_PASSWORD,
+                    isUserSignedIn = activeUser != null,
+                    onDismiss = onConsumeIncomingEmailActionLink,
+                    onActionCompleted = { _, _ ->
+                        if (activeUser != null) {
+                            securityRefreshSignal += 1
+                        }
+                    }
+                )
             }
         }
     }
@@ -475,6 +521,7 @@ private fun AuthenticatedHireAdvocateShell(
     preferencesManager: PreferencesManager,
     credentialManager: CredentialManager,
     pendingRegistration: PendingManualRegistration?,
+    securityRefreshSignal: Int = 0,
     onPendingRegistrationConsumed: () -> Unit,
     onSignedOut: () -> Unit
 ) {
@@ -683,6 +730,12 @@ private fun AuthenticatedHireAdvocateShell(
             vm.submitManualRegistration(pendingRegistration) {
                 onPendingRegistrationConsumed()
             }
+        }
+    }
+
+    LaunchedEffect(securityRefreshSignal) {
+        if (securityRefreshSignal > 0) {
+            vm.refreshAdminAuthSecurity(syncEmailToFirestore = true)
         }
     }
 

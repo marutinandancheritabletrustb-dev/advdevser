@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,7 +18,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
@@ -43,13 +44,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +64,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.auth.EMAIL_RESEND_COOLDOWN_SECONDS
+import com.example.auth.EmailActionMode
 import com.example.auth.isValidEmailAddress
+import com.example.auth.openEmailInboxApp
 import com.example.data.AdminAuthSecurityState
 import com.example.data.AdminRoleDoc
 import com.example.ui.components.AppDesignTokens
@@ -69,6 +76,7 @@ import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.appColors
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun AdminChangeLoginEmailCard(
@@ -85,10 +93,21 @@ internal fun AdminChangeLoginEmailCard(
     onRequestEmailChange: (newEmail: String, currentPassword: String?, onSuccess: () -> Unit) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var newEmailInput by remember { mutableStateOf("") }
     var emailReauthPassword by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
+    var verifyCooldownSec by remember { mutableIntStateOf(0) }
+    var showPasteLinkDialog by remember { mutableStateOf(false) }
+    var inboxHintError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(verifyCooldownSec) {
+        if (verifyCooldownSec > 0) {
+            delay(1_000L)
+            verifyCooldownSec -= 1
+        }
+    }
 
     val trimmedNewEmail = newEmailInput.trim()
     val isSameAsCurrent = trimmedNewEmail.isNotEmpty() && trimmedNewEmail.equals(effectiveEmail, ignoreCase = true)
@@ -129,8 +148,12 @@ internal fun AdminChangeLoginEmailCard(
                     }
                     if (!authSecurityState.isEmailVerified) {
                         OutlinedButton(
-                            onClick = onSendCurrentEmailVerification,
-                            enabled = !isBusy,
+                            onClick = {
+                                inboxHintError = null
+                                onSendCurrentEmailVerification()
+                                verifyCooldownSec = EMAIL_RESEND_COOLDOWN_SECONDS
+                            },
+                            enabled = !isBusy && verifyCooldownSec == 0,
                             shape = AppDesignTokens.InputShape,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -139,7 +162,43 @@ internal fun AdminChangeLoginEmailCard(
                         ) {
                             Icon(Icons.Filled.MarkEmailRead, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Send Verification Link to Current Email", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (verifyCooldownSec > 0) "Resend available in ${verifyCooldownSec}s" else "Send Verification Link to Current Email",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    openEmailInboxApp(context).onFailure { err ->
+                                        inboxHintError = err.message ?: "Open Gmail manually."
+                                    }
+                                },
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_verify_open_gmail_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Gmail")
+                            }
+                            OutlinedButton(
+                                onClick = { showPasteLinkDialog = true },
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_verify_paste_link_btn")
+                            ) {
+                                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Paste Link")
+                            }
+                        }
+                        if (!inboxHintError.isNullOrBlank()) {
+                            Text(inboxHintError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = semantic.error)
                         }
                     }
                 }
@@ -198,10 +257,40 @@ internal fun AdminChangeLoginEmailCard(
                             color = semantic.info
                         )
                         Text(
-                            text = "1. Open the verification email sent to $pendingEmailChangeTarget (check Spam/Promotions).\n2. Tap the link inside it.\n3. Return here and tap 'Verify & Sync Now'.",
+                            text = "1. Open the newest verification email sent to $pendingEmailChangeTarget (check Spam/Promotions).\n2. Tap the link OR long-press → Copy link → tap 'Paste Link' below.\n3. Tap 'Verify & Sync Now' to refresh your session.",
                             style = MaterialTheme.typography.bodySmall,
                             color = semantic.info
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    openEmailInboxApp(context).onFailure { err ->
+                                        inboxHintError = err.message ?: "Open Gmail manually."
+                                    }
+                                },
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_pending_open_gmail_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Gmail")
+                            }
+                            OutlinedButton(
+                                onClick = { showPasteLinkDialog = true },
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_pending_paste_link_btn")
+                            ) {
+                                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Paste Link")
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = onVerifyAndSyncEmail,
@@ -348,6 +437,22 @@ internal fun AdminChangeLoginEmailCard(
             }
         }
     }
+
+    if (showPasteLinkDialog) {
+        EmailActionLinkDialog(
+            suggestedEmail = pendingEmailChangeTarget ?: effectiveEmail,
+            preferredResendMode = if (!pendingEmailChangeTarget.isNullOrBlank()) {
+                EmailActionMode.VERIFY_AND_CHANGE_EMAIL
+            } else {
+                EmailActionMode.VERIFY_EMAIL
+            },
+            isUserSignedIn = true,
+            onDismiss = { showPasteLinkDialog = false },
+            onActionCompleted = { _, _ ->
+                onVerifyAndSyncEmail()
+            }
+        )
+    }
 }
 
 @Composable
@@ -360,11 +465,22 @@ internal fun AdminPasswordSecurityCard(
     onSendPasswordReset: (targetEmail: String) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var currentPasswordInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
     var confirmPasswordInput by remember { mutableStateOf("") }
     var showPasswords by remember { mutableStateOf(false) }
+    var resetCooldownSec by remember { mutableIntStateOf(0) }
+    var showPasteResetDialog by remember { mutableStateOf(false) }
+    var resetHintError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(resetCooldownSec) {
+        if (resetCooldownSec > 0) {
+            delay(1_000L)
+            resetCooldownSec -= 1
+        }
+    }
 
     val sameAsCurrent = authSecurityState.isPasswordLinked &&
         currentPasswordInput.isNotEmpty() &&
@@ -542,18 +658,73 @@ internal fun AdminPasswordSecurityCard(
                     Text("Update Password", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
-                    onClick = { onSendPasswordReset(effectiveEmail) },
-                    enabled = !isBusy && effectiveEmail.isNotBlank(),
+                    onClick = {
+                        resetHintError = null
+                        onSendPasswordReset(effectiveEmail)
+                        resetCooldownSec = EMAIL_RESEND_COOLDOWN_SECONDS
+                    },
+                    enabled = !isBusy && effectiveEmail.isNotBlank() && resetCooldownSec == 0,
                     shape = AppDesignTokens.InputShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("admin_send_reset_email_btn")
                 ) {
-                    Text("Send Password Reset Link to $effectiveEmail")
+                    Text(
+                        if (resetCooldownSec > 0) {
+                            "Resend Reset Link in ${resetCooldownSec}s"
+                        } else {
+                            "Send Password Reset Link to $effectiveEmail"
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            openEmailInboxApp(context).onFailure { err ->
+                                resetHintError = err.message ?: "Open Gmail manually."
+                            }
+                        },
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_reset_open_gmail_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Gmail")
+                    }
+                    OutlinedButton(
+                        onClick = { showPasteResetDialog = true },
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_reset_paste_link_btn")
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste Reset Link")
+                    }
+                }
+                if (!resetHintError.isNullOrBlank()) {
+                    Text(resetHintError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = semantic.error)
                 }
             }
         }
+    }
+
+    if (showPasteResetDialog) {
+        EmailActionLinkDialog(
+            suggestedEmail = effectiveEmail,
+            preferredResendMode = EmailActionMode.RESET_PASSWORD,
+            isUserSignedIn = true,
+            onDismiss = { showPasteResetDialog = false }
+        )
     }
 }
 
@@ -638,7 +809,6 @@ internal fun AdminReauthenticateDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
                 .widthIn(max = 480.dp)
-                .imePadding()
         ) {
             Column(
                 modifier = Modifier

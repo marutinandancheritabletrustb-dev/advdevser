@@ -6598,7 +6598,7 @@ class HireAdvocateRepository(
             val cleanSenderName = settings.senderName.trim().ifBlank { "Hire Advocate Notifications" }.take(120)
             val cleanSenderEmail = settings.senderEmail.trim().ifBlank { "noreply@hireadvocate.in" }.take(150)
             val cleanReplyTo = settings.replyToEmail.trim().ifBlank { BOOTSTRAPPED_ADMIN_EMAIL }.take(150)
-            val cleanProvider = settings.smtpProviderLabel.trim().ifBlank { "Firebase Trigger Email (firestore-send-email)" }.take(140)
+            val cleanProvider = settings.smtpProviderLabel.trim().ifBlank { "Brevo Free API (300/day) / Gmail Free SMTP (500/day)" }.take(140)
             val cleanFooter = settings.footerLegalText.trim().ifBlank {
                 "Automated transactional notice from Hire Advocate. Private chats and legal files are excluded per BSA 2023 s.132."
             }.take(800)

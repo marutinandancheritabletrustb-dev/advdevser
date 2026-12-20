@@ -45,6 +45,8 @@ import com.example.data.AdminAuthSecurityState
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.ActionCodeEmailInfo
+import com.google.firebase.auth.ActionCodeResult
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthActionCodeException
@@ -426,7 +428,7 @@ fun mapFirebaseAuthException(
         code.equals("ERROR_INVALID_ACTION_CODE", ignoreCase = true) ||
             code.equals("ERROR_EXPIRED_ACTION_CODE", ignoreCase = true) ||
             error is FirebaseAuthActionCodeException ->
-            "This verification link is invalid or has expired. Send a fresh verification link and try again."
+            "This email link has expired or was already used (older email, 1-hour expiry, or Gmail pre-scan). Request a fresh link and open only the newest email, or paste the copied link inside the app."
         code.equals("ERROR_CREDENTIAL_TOO_OLD_LOGIN_AGAIN", ignoreCase = true) ||
             code.equals("ERROR_REQUIRES_RECENT_LOGIN", ignoreCase = true) ->
             "For your security, please re-authenticate before changing email or password."
@@ -775,4 +777,109 @@ suspend fun provisionUserLoginViaSecondaryApp(
         Result.failure(IllegalStateException(mapFirebaseAuthException(e, "Could not provision Firebase login."), e))
     }
 }
+
+// ==================== IN-APP EMAIL ACTION LINK VERIFICATION (PASSWORD RESET / VERIFY / CHANGE) ====================
+
+data class EmailActionCodeInspection(
+    val mode: EmailActionMode,
+    val email: String? = null,
+    val previousEmail: String? = null
+)
+
+suspend fun inspectEmailActionCode(oobCode: String): Result<EmailActionCodeInspection> {
+    return try {
+        val cleanCode = oobCode.trim()
+        require(cleanCode.length >= 8) { "Invalid verification code." }
+        val result = Firebase.auth.checkActionCode(cleanCode).await()
+        val mode = when (result.operation) {
+            ActionCodeResult.PASSWORD_RESET -> EmailActionMode.RESET_PASSWORD
+            ActionCodeResult.VERIFY_EMAIL -> EmailActionMode.VERIFY_EMAIL
+            ActionCodeResult.VERIFY_BEFORE_CHANGE_EMAIL -> EmailActionMode.VERIFY_AND_CHANGE_EMAIL
+            ActionCodeResult.RECOVER_EMAIL -> EmailActionMode.RECOVER_EMAIL
+            ActionCodeResult.SIGN_IN_WITH_EMAIL_LINK -> EmailActionMode.SIGN_IN
+            else -> EmailActionMode.UNKNOWN
+        }
+        val info = result.info
+        val prevEmail = (info as? ActionCodeEmailInfo)?.previousEmail?.takeIf { it.isNotBlank() }
+        Result.success(
+            EmailActionCodeInspection(
+                mode = mode,
+                email = info?.email?.takeIf { it.isNotBlank() },
+                previousEmail = prevEmail
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(friendlyActionCodeFailureMessage(e), e))
+    }
+}
+
+suspend fun verifyResetPasswordCode(oobCode: String): Result<String> {
+    return try {
+        val cleanCode = oobCode.trim()
+        require(cleanCode.length >= 8) { "Invalid password reset code." }
+        val accountEmail = Firebase.auth.verifyPasswordResetCode(cleanCode).await()
+        Result.success(accountEmail)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(
+            IllegalStateException(friendlyActionCodeFailureMessage(e, EmailActionMode.RESET_PASSWORD), e)
+        )
+    }
+}
+
+suspend fun confirmResetPasswordWithCode(
+    oobCode: String,
+    newPassword: String
+): Result<Unit> {
+    return try {
+        val cleanCode = oobCode.trim()
+        require(cleanCode.length >= 8) { "Invalid password reset code." }
+        require(newPassword.length >= 8) { "Password must be at least 8 characters." }
+        Firebase.auth.confirmPasswordReset(cleanCode, newPassword).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(
+            IllegalStateException(
+                if (isActionCodeExpiredOrUsedThrowable(e)) {
+                    friendlyActionCodeFailureMessage(e, EmailActionMode.RESET_PASSWORD)
+                } else {
+                    mapFirebaseAuthException(e, "Failed to update password.")
+                },
+                e
+            )
+        )
+    }
+}
+
+suspend fun applyEmailActionCode(
+    oobCode: String,
+    knownMode: EmailActionMode = EmailActionMode.UNKNOWN
+): Result<EmailActionMode> {
+    return try {
+        val cleanCode = oobCode.trim()
+        require(cleanCode.length >= 8) { "Invalid verification code." }
+        Firebase.auth.applyActionCode(cleanCode).await()
+        // If user is currently signed in, reload + refresh JWT so UI & Firestore rules reflect verified status immediately
+        val current = Firebase.auth.currentUser
+        if (current != null) {
+            runCatching {
+                current.reload().await()
+                Firebase.auth.currentUser?.getIdToken(true)?.await()
+            }
+        }
+        Result.success(knownMode)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(
+            IllegalStateException(friendlyActionCodeFailureMessage(e, knownMode), e)
+        )
+    }
+}
+
 

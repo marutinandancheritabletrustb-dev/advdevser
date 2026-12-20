@@ -701,6 +701,120 @@ fun AdminEmailTab(
 
                 EmailAdminSubTab.DELIVERY_SETUP -> {
                     item {
+                        PremiumSurfaceCard(accentBorder = semantic.success.copy(alpha = 0.45f)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "100% Free Stack (₹0 / No Billing)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "All recommended services work with zero credit card and no Blaze upgrade.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    PremiumStatusPill(
+                                        label = "FREE ONLY",
+                                        foreground = semantic.success,
+                                        background = semantic.successBg
+                                    )
+                                }
+                                Surface(
+                                    shape = AppDesignTokens.InputShape,
+                                    color = semantic.cardElevated,
+                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            "• Brevo HTTPS API — 300 free emails/day (Best, no DNS needed)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "• Gmail Free SMTP (465/587) — Up to 500 free emails/day (App Password)",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            "• Resend HTTPS API — 100 free/day (3,000/month with domain)",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            "• Firebase Auth + Spark DB + Hosting App Links — Free tier",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            "• Manual UPI / Bank Escrow — ₹0 gateway fee (Razorpay optional later)",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            "• Skip Firebase Trigger Email Extension (requires Paid Blaze Plan)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.warning,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val brevo = DirectEmailSender.PRESETS.first { it.id == "BREVO_API" }
+                                            directEnabled = true
+                                            directPresetId = brevo.id
+                                            directTransport = brevo.transport
+                                            smtpHost = brevo.host
+                                            smtpPortText = brevo.port.toString()
+                                            smtpSecurity = brevo.securityMode
+                                            apiEndpoint = brevo.apiEndpoint
+                                            providerLabel = "Brevo Free API (300/day)"
+                                        },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_email_apply_free_brevo_btn")
+                                    ) {
+                                        Text("Use Brevo Free", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val gmail = DirectEmailSender.PRESETS.first { it.id == "GMAIL_SSL" }
+                                            directEnabled = true
+                                            directPresetId = gmail.id
+                                            directTransport = gmail.transport
+                                            smtpHost = gmail.host
+                                            smtpPortText = gmail.port.toString()
+                                            smtpSecurity = gmail.securityMode
+                                            providerLabel = "Gmail Free SMTP (500/day)"
+                                            if (smtpUser.isBlank()) smtpUser = adminEmail
+                                            showGmailGuide = true
+                                        },
+                                        shape = AppDesignTokens.InputShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_email_apply_free_gmail_btn")
+                                    ) {
+                                        Text("Use Gmail Free", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         PremiumSurfaceCard(accentBorder = if (directEmailConfig.isReadyForDirectSend) semantic.success.copy(alpha = 0.5f) else semantic.cardBorder) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(

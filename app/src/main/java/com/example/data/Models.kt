@@ -1215,7 +1215,7 @@ enum class EmailDeliveryStatus(val wireValue: String, val label: String) {
 
 enum class EmailDeliveryMode(val wireValue: String, val label: String) {
     SANDBOX_OUTBOX("SANDBOX_OUTBOX", "Sandbox Outbox (Testing)"),
-    TRIGGER_EMAIL_LIVE("TRIGGER_EMAIL_LIVE", "Firebase Trigger Email (Live)"),
+    TRIGGER_EMAIL_LIVE("TRIGGER_EMAIL_LIVE", "Trigger Email (Paid Blaze)"),
     ADMIN_MANUAL_CLIENT("ADMIN_MANUAL_CLIENT", "Admin Mail App Dispatch");
 
     companion object {
@@ -1233,7 +1233,7 @@ data class EmailSettings(
     val senderName: String = "Hire Advocate Notifications",
     val senderEmail: String = "noreply@hireadvocate.in",
     val replyToEmail: String = "marutinandancheritabletrustb@gmail.com",
-    val smtpProviderLabel: String = "Firebase Trigger Email (firestore-send-email)",
+    val smtpProviderLabel: String = "Brevo Free API (300/day) / Gmail Free SMTP (500/day)",
     val footerLegalText: String = "Automated transactional notice from Hire Advocate. Private attorney-client chats and legal case files are never included in emails (BSA 2023 s.132). Platform & escrow review fee: Rs. 0 (BCI Rule 36).",
     val enabledEvents: List<String> = EmailEventType.allDefaultEnabledWireValues(),
     val updatedBy: String = "system",

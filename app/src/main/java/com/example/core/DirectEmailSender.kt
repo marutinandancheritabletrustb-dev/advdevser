@@ -33,9 +33,9 @@ import javax.net.ssl.SSLSocketFactory
 
 enum class DirectEmailTransport(val wireValue: String, val label: String) {
     DIRECT_SMTP("DIRECT_SMTP", "Direct SMTP (Gmail / Zoho / Custom)"),
-    RESEND_API("RESEND_API", "Resend HTTPS API"),
-    BREVO_API("BREVO_API", "Brevo HTTPS API"),
-    FIREBASE_EXTENSION("FIREBASE_EXTENSION", "Firebase Trigger Email (/mail)");
+    RESEND_API("RESEND_API", "Resend HTTPS API (100 free/day)"),
+    BREVO_API("BREVO_API", "Brevo HTTPS API (300 free/day)"),
+    FIREBASE_EXTENSION("FIREBASE_EXTENSION", "Firebase Trigger Email (Paid Blaze)");
 
     companion object {
         fun fromWire(raw: String?): DirectEmailTransport =
@@ -124,22 +124,22 @@ object DirectEmailSender {
         DirectEmailPreset(
             id = "GMAIL_SSL",
             title = "Gmail SSL (465)",
-            subtitle = "Recommended for Gmail / Google Workspace",
+            subtitle = "FREE • Up to 500 emails/day",
             transport = DirectEmailTransport.DIRECT_SMTP,
             host = "smtp.gmail.com",
             port = 465,
             securityMode = SmtpSecurityMode.SSL_TLS,
-            helperTip = "Enable 2-Step Verification on Google Account, open App Passwords, create an App Password named 'Hire Advocate', and paste the 16-letter code below."
+            helperTip = "100% Free with any Gmail account. Enable 2-Step Verification on Google Account, open App Passwords, create 'Hire Advocate', and paste the 16-letter code below."
         ),
         DirectEmailPreset(
             id = "GMAIL_TLS",
             title = "Gmail TLS (587)",
-            subtitle = "STARTTLS port 587",
+            subtitle = "FREE • STARTTLS • Up to 500/day",
             transport = DirectEmailTransport.DIRECT_SMTP,
             host = "smtp.gmail.com",
             port = 587,
             securityMode = SmtpSecurityMode.STARTTLS,
-            helperTip = "Uses STARTTLS upgrade on port 587 with your Gmail address and 16-character Google App Password."
+            helperTip = "100% Free STARTTLS fallback on port 587 using your Gmail address and 16-character Google App Password."
         ),
         DirectEmailPreset(
             id = "ZOHO_IN",
@@ -174,24 +174,24 @@ object DirectEmailSender {
         DirectEmailPreset(
             id = "RESEND_API",
             title = "Resend API",
-            subtitle = "HTTPS • Port 443",
+            subtitle = "FREE • 100/day (Domain DNS)",
             transport = DirectEmailTransport.RESEND_API,
             host = "api.resend.com",
             port = 443,
             securityMode = SmtpSecurityMode.SSL_TLS,
             apiEndpoint = "https://api.resend.com/emails",
-            helperTip = "Ideal if mobile networks block SMTP ports. Paste your Resend API key (re_...) and use a verified sender domain."
+            helperTip = "Free tier gives 3,000 emails/month (100/day) over HTTPS port 443. Paste your Resend API key (re_...) and use a verified sender domain."
         ),
         DirectEmailPreset(
             id = "BREVO_API",
             title = "Brevo API",
-            subtitle = "HTTPS • 300 free/day",
+            subtitle = "FREE BEST • 300/day (No DNS)",
             transport = DirectEmailTransport.BREVO_API,
             host = "api.brevo.com",
             port = 443,
             securityMode = SmtpSecurityMode.SSL_TLS,
             apiEndpoint = "https://api.brevo.com/v3/smtp/email",
-            helperTip = "Free tier supports verified single-sender emails without domain DNS changes. Paste your Brevo v3 API key (xkeysib-...)."
+            helperTip = "Best 100% free option with zero domain DNS setup & works on mobile networks (port 443). Paste your Brevo v3 API key (xkeysib-...)."
         )
     )
 

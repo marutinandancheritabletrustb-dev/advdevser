@@ -47,6 +47,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +58,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +74,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -81,7 +86,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.auth.EMAIL_RESEND_COOLDOWN_SECONDS
+import com.example.auth.EmailActionMode
 import com.example.auth.GoogleSignInButton
+import com.example.auth.openEmailInboxApp
 import com.example.auth.sendPasswordResetEmailTo
 import com.example.auth.signInWithEmailPassword
 import com.example.core.LocalAppStrings
@@ -95,6 +103,7 @@ import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.appColors
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -314,6 +323,7 @@ fun AuthScreen(
 ) {
     val strings = LocalAppStrings.current
     val semantic = MaterialTheme.appColors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     var consentChecked by remember { mutableStateOf(true) }
@@ -324,6 +334,16 @@ fun AuthScreen(
     var loginPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var emailLoginBusy by remember { mutableStateOf(false) }
+    var resetCooldownSec by remember { mutableIntStateOf(0) }
+    var showResetActions by remember { mutableStateOf(false) }
+    var showEmailActionDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(resetCooldownSec) {
+        if (resetCooldownSec > 0) {
+            delay(1_000L)
+            resetCooldownSec -= 1
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -659,14 +679,27 @@ fun AuthScreen(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(
                                 enabled = !emailLoginBusy,
+                                onClick = { showEmailActionDialog = true },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("auth_paste_reset_link_btn")
+                            ) {
+                                Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Paste Link / Code", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(
+                                enabled = !emailLoginBusy && resetCooldownSec == 0,
                                 onClick = {
                                     val target = loginEmail.trim()
                                     if (!target.contains("@") || target.length < 5) {
                                         authInfo = null
+                                        showResetActions = false
                                         authError = "Enter your email address above first to receive a password reset link."
                                     } else {
                                         scope.launch {
@@ -675,7 +708,9 @@ fun AuthScreen(
                                             authInfo = null
                                             sendPasswordResetEmailTo(target)
                                                 .onSuccess {
-                                                    authInfo = "Password reset link sent to $target."
+                                                    authInfo = "Password reset link sent to $target. Check Inbox/Spam and open ONLY this latest email — older links expire immediately."
+                                                    showResetActions = true
+                                                    resetCooldownSec = EMAIL_RESEND_COOLDOWN_SECONDS
                                                 }
                                                 .onFailure { err ->
                                                     authError = err.localizedMessage ?: "Failed to send password reset link."
@@ -684,9 +719,14 @@ fun AuthScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.testTag("auth_forgot_password_btn")
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("auth_forgot_password_btn")
                             ) {
-                                Text("Forgot Password?", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = if (resetCooldownSec > 0) "Resend in ${resetCooldownSec}s" else "Forgot Password?",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
                         Button(
@@ -736,12 +776,51 @@ fun AuthScreen(
                     shape = AppDesignTokens.InputShape,
                     border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
                 ) {
-                    Text(
-                        text = authInfo.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semantic.success,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = authInfo.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.success
+                        )
+                        if (showResetActions) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        openEmailInboxApp(context).onFailure { err ->
+                                            authError = err.message ?: "Open Gmail manually to view the reset email."
+                                        }
+                                    },
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("auth_open_gmail_btn")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open Gmail")
+                                }
+                                OutlinedButton(
+                                    onClick = { showEmailActionDialog = true },
+                                    shape = AppDesignTokens.InputShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("auth_info_paste_link_btn")
+                                ) {
+                                    Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Paste Link")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -793,6 +872,24 @@ fun AuthScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showEmailActionDialog) {
+        EmailActionLinkDialog(
+            suggestedEmail = loginEmail.trim(),
+            preferredResendMode = EmailActionMode.RESET_PASSWORD,
+            isUserSignedIn = false,
+            onDismiss = { showEmailActionDialog = false },
+            onActionCompleted = { mode, accountEmail ->
+                if (mode == EmailActionMode.RESET_PASSWORD) {
+                    if (!accountEmail.isNullOrBlank()) loginEmail = accountEmail
+                    loginPassword = ""
+                    showResetActions = false
+                    authError = null
+                    authInfo = "Password updated! Enter your new password above and tap Sign In."
+                }
+            }
+        )
     }
 }
 

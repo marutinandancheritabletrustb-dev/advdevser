@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hire Advocate — Secure Email Verification</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --navy: #0f172a;
+      --navy-mid: #1e293b;
+      --gold: #c9a227;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: linear-gradient(160deg, var(--navy) 0%, var(--navy-mid) 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border-radius: 20px;
+      border: 1px solid rgba(201, 162, 39, 0.45);
+      padding: 28px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+      text-align: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: var(--navy);
+      color: var(--gold);
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: 0.5px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      color: var(--navy);
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: 12px;
+      border: none;
+      background: var(--navy);
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .tip {
+      margin-top: 16px;
+      padding: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--muted);
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">HA</div>
+    <h1>Hire Advocate</h1>
+    <p>Open your password reset or email verification link directly inside the Hire Advocate Android app for instant, secure verification.</p>
+    <a class="btn" id="openAppBtn" href="#">Open in Hire Advocate App</a>
+    <div class="tip">
+      <strong>Tip if a link shows expired:</strong><br />
+      1. In Gmail, long-press the link &rarr; <em>Copy link address</em>.<br />
+      2. Open Hire Advocate &rarr; tap <strong>Paste Link / Code</strong>.<br />
+      3. Always use only the newest email sent.
+    </div>
+  </main>
+  <script>
+    (function () {
+      var loc = window.location;
+      var intentUrl =
+        "intent://" + loc.host + loc.pathname + loc.search +
+        "#Intent;scheme=https;package=com.aistudio.hireadvocate.qrmvtx;end";
+      document.getElementById("openAppBtn").setAttribute("href", intentUrl);
+    })();
+  </script>
+</body>
+</html>
