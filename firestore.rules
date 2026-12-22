@@ -406,6 +406,10 @@ service cloud.firestore {
              (data.get('revealBidderContactBeforeAward', null) == null || data.revealBidderContactBeforeAward is bool) &&
              (data.get('maxOpenRequirementsPerClient', null) == null || (data.maxOpenRequirementsPerClient is int && data.maxOpenRequirementsPerClient >= 1 && data.maxOpenRequirementsPerClient <= 50)) &&
              (data.get('maxActiveBidsPerAdvocate', null) == null || (data.maxActiveBidsPerAdvocate is int && data.maxActiveBidsPerAdvocate >= 1 && data.maxActiveBidsPerAdvocate <= 100)) &&
+             (data.get('caseMarketPostingFeeInr', null) == null || (data.caseMarketPostingFeeInr is int && data.caseMarketPostingFeeInr >= 0 && data.caseMarketPostingFeeInr <= 50000)) &&
+             (data.get('caseMarketBidFeeInr', null) == null || (data.caseMarketBidFeeInr is int && data.caseMarketBidFeeInr >= 0 && data.caseMarketBidFeeInr <= 50000)) &&
+             (data.get('caseMarketSealedBidFeeInr', null) == null || (data.caseMarketSealedBidFeeInr is int && data.caseMarketSealedBidFeeInr >= 0 && data.caseMarketSealedBidFeeInr <= 25000)) &&
+             (data.get('caseMarketPlatformFeePercent', null) == null || (data.caseMarketPlatformFeePercent is number && data.caseMarketPlatformFeePercent >= 0.0 && data.caseMarketPlatformFeePercent <= 25.0)) &&
              isStringBounded(data.updatedBy, 1, 150) &&
              (!('createdAt' in data) || data.createdAt == null || isValidTimestamp(data.createdAt)) &&
              isValidTimestamp(data.updatedAt);
@@ -1094,7 +1098,7 @@ service cloud.firestore {
                          (configId == 'compliance' &&
                           isValidPlatformConfig(incoming()) &&
                           incoming().keys().hasAll(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'updatedBy', 'updatedAt']) &&
-                          incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'updatedBy', 'createdAt', 'updatedAt'])) ||
+                          incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'createdAt', 'updatedAt'])) ||
                          (configId == 'backup_schedule' &&
                           isValidBackupSchedule(incoming()) &&
                           incoming().keys().hasAll(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'nextScheduledAtMillis', 'lastStatus', 'updatedBy', 'updatedAt']) &&
@@ -1106,7 +1110,7 @@ service cloud.firestore {
                        (
                          (configId == 'compliance' &&
                           isValidPlatformConfig(incoming()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'updatedBy', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'updatedAt'])) ||
                          (configId == 'backup_schedule' &&
                           isValidBackupSchedule(incoming()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'lastRunAt', 'nextScheduledAtMillis', 'lastBackupId', 'lastStatus', 'updatedBy', 'updatedAt']))

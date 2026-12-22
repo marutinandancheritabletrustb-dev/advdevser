@@ -3178,6 +3178,154 @@ test("13b. Case Market allows fee snapshot fields on create/update and unverifie
   );
 });
 
+test("13c. New advocate bid transaction avoids non-existent case_bids get() PERMISSION_DENIED and Admin can save fee config", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+
+  const ts = pastDate(9000);
+  // 1) Admin can save compliance config including Case Market fee fields
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: true,
+      advocatePhotosPublic: true,
+      paymentEnvironment: "SANDBOX_TESTING",
+      paymentGatewayProvider: "SANDBOX_SIMULATOR",
+      requirePaymentPinForAll: false,
+      complianceNotice: "BCI Rule 36 notice.",
+      caseMarketEnabled: true,
+      requireVerifiedAdvocateToBid: true,
+      sealedBidsEnabled: true,
+      revealBidderContactBeforeAward: false,
+      maxOpenRequirementsPerClient: 10,
+      maxActiveBidsPerAdvocate: 15,
+      caseMarketPostingFeeInr: 0,
+      caseMarketBidFeeInr: 0,
+      caseMarketSealedBidFeeInr: 0,
+      caseMarketPlatformFeePercent: 0.0,
+      updatedBy: ADMIN_EMAIL,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").update({
+      caseMarketBidFeeInr: 25,
+      caseMarketPlatformFeePercent: 2.5,
+      updatedBy: ADMIN_EMAIL,
+      updatedAt: pastDate(8000),
+    })
+  );
+
+  // 2) Verified advocate profile + open client requirement
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(
+      makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED", listedPublicly: true })
+    );
+  });
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_tx_1").set({
+      clientId: CLIENT_UID,
+      clientDisplayName: "Verified Client",
+      postedByRole: "CLIENT",
+      title: "kk/987654/2025",
+      practiceArea: "Corporate",
+      description: "this is client2 testing requirement brief",
+      urgency: "URGENT",
+      budgetType: "FIXED",
+      budgetMinInr: 20000,
+      budgetMaxInr: 20000,
+      city: "Rajkot",
+      district: "Rajkot",
+      state: "Gujarat",
+      latitude: 22.3039,
+      longitude: 70.8022,
+      sealAllBids: false,
+      status: "OPEN",
+      bidCount: 0,
+      platformPostingFeeInr: 0,
+      createdAt: pastDate(7000),
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // 3) Reading a non-existent case_bids/{id} MUST fail (sealed-bid isolation preserved!)
+  await assertFails(advDb.collection("case_bids").doc("bid_tx_new_001").get());
+
+  // 4) Submitting a new bid via transaction WITHOUT reading the non-existent bidRef MUST succeed
+  await assertSucceeds(
+    advDb.runTransaction(async (tx) => {
+      const reqRef = advDb.collection("case_requirements").doc("req_tx_1");
+      const bidRef = advDb.collection("case_bids").doc("bid_tx_new_001");
+      const reqSnap = await tx.get(reqRef);
+      const count = reqSnap.data().bidCount;
+      tx.set(bidRef, {
+        requirementId: "req_tx_1",
+        clientId: CLIENT_UID,
+        advocateId: ADVOCATE_UID,
+        advocateName: "Adv. R. Patel",
+        advocateEnrollmentNumber: "G/1234/2018",
+        advocateRating: 4.8,
+        advocateTotalReviews: 10,
+        advocateVerified: true,
+        advocateChamberAddress: "Court Road, Surat, Gujarat",
+        advocateCity: "Surat",
+        advocateDistrict: "Surat",
+        advocateState: "Gujarat",
+        advocateLatitude: 21.1702,
+        advocateLongitude: 72.8311,
+        distanceKmSnapshot: 244.0,
+        proposedFeeInr: 18000,
+        estimatedDays: 14,
+        proposalSummary: "Complete representation with milestone strategy.",
+        proposedMilestones: [
+          {
+            orderIndex: 1,
+            title: "Initial Filing",
+            scopeDescription: "Draft and file reply.",
+            amountInr: 18000,
+            dueLabel: "14 days",
+          },
+        ],
+        isSealed: false,
+        status: "PENDING",
+        platformBidFeeInr: 25,
+        platformFeePercentSnapshot: 2.5,
+        createdAt: pastDate(6000),
+        updatedAt: pastDate(6000),
+      });
+      tx.update(reqRef, {
+        bidCount: count + 1,
+        updatedAt: pastDate(6000),
+      });
+    })
+  );
+
+  // 5) Once created, owner advocate CAN read & update it inside a transaction
+  await assertSucceeds(advDb.collection("case_bids").doc("bid_tx_new_001").get());
+  await assertSucceeds(
+    advDb.runTransaction(async (tx) => {
+      const reqRef = advDb.collection("case_requirements").doc("req_tx_1");
+      const bidRef = advDb.collection("case_bids").doc("bid_tx_new_001");
+      await tx.get(reqRef);
+      const bidSnap = await tx.get(bidRef);
+      if (bidSnap.exists) {
+        tx.update(bidRef, {
+          proposedFeeInr: 17500,
+          updatedAt: pastDate(5000),
+        });
+      }
+    })
+  );
+});
+
 // ==================== 13. ADMIN PROFILE, VERIFIED EMAIL SYNC, ADMIN INVITES & PRE-REGISTERED USERS ====================
 
 test("Admin profile editing, verified email sync, invite claiming, pre-registered onboarding, and primary admin protections", async () => {

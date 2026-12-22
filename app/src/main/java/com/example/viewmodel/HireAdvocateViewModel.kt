@@ -3007,7 +3007,14 @@ class HireAdvocateViewModel(
                 }.onFailure { err ->
                     val raw = err.localizedMessage.orEmpty()
                     val friendly = if (raw.contains("PERMISSION_DENIED", ignoreCase = true)) {
-                        "Unable to submit bid due to account/verification policy. Ensure your Advocate profile is complete and verified."
+                        val isVerified = adv?.verificationStatus == VerificationStatus.VERIFIED.wireValue
+                        if (adv == null) {
+                            "Create your Advocate Directory Profile before submitting bids."
+                        } else if (complianceConfig.value.requireVerifiedAdvocateToBid && !isVerified) {
+                            "Admin policy requires a Verified Advocate profile before bidding. Submit your Bar Council documents first."
+                        } else {
+                            "Bid rejected by server policy (PERMISSION_DENIED). Please check your connection and try again."
+                        }
                     } else {
                         raw.ifBlank { "Unable to submit bid." }
                     }

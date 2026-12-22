@@ -7684,14 +7684,16 @@ class HireAdvocateRepository(
             val safeAdvPhoto = adv.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(StorageScaleHelper.MAX_INLINE_PHOTO_URL_CHARS)
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
-                val liveBidSnap = tx.get(bidRef)
+                // Only read bidRef when updating an existing bid owned by this advocate.
+                // Reading a non-existent case_bids doc violates strict resource != null sealed-bid get rules (PERMISSION_DENIED).
+                val liveBidSnap = if (matchingDoc != null) tx.get(bidRef) else null
                 val currentStatus = reqSnap.getString("status") ?: RequirementStatus.CLOSED.wireValue
                 if (currentStatus != RequirementStatus.OPEN.wireValue) {
                     throw IllegalStateException("This case requirement is no longer OPEN.")
                 }
-                val currentBidCount = reqSnap.getLong("bidCount") ?: 0L
-                val bidExistsInTx = liveBidSnap.exists()
-                val liveBidStatus = liveBidSnap.getString("status")
+                val currentBidCount = (reqSnap.getLong("bidCount") ?: 0L).coerceAtLeast(0L)
+                val bidExistsInTx = liveBidSnap?.exists() == true
+                val liveBidStatus = liveBidSnap?.getString("status")
                 val shouldIncrementCount = !bidExistsInTx || liveBidStatus == BidStatus.WITHDRAWN.wireValue
 
                 if (!bidExistsInTx) {
@@ -7770,39 +7772,58 @@ class HireAdvocateRepository(
                 }
             }.await()
 
-            sendNotification(
-                recipientId = requirement.clientId,
-                recipientRole = requirement.postedByRole,
-                category = NotificationCategory.CASE_MARKET,
-                title = if (matchingDoc == null) "New Bid on '${requirement.title.take(40)}'" else "Updated Bid Received",
-                body = "${adv.fullName} submitted a Rs. $safeFee proposal ($safeDays days • ${String.format("%.1f", distanceKm)} km away).",
-                senderNameOverride = adv.fullName,
-                requirementId = requirement.id,
-                bidId = bidId
-            )
-            queueTransactionalEmail(
-                eventType = EmailEventType.CASE_BID_RECEIVED,
-                recipientUid = requirement.clientId,
-                recipientName = requirement.clientDisplayName,
-                recipientRole = requirement.postedByRole,
-                headline = "New Advocate Proposal: Rs. $safeFee (${adv.fullName})",
-                introLine = "${adv.fullName} submitted a bid for your Case Market requirement '${requirement.title}'.",
-                details = listOf(
-                    "Advocate" to adv.fullName,
-                    "Proposed Fee" to "Rs. $safeFee",
-                    "Estimated Timeline" to "$safeDays day(s)",
-                    "Map Distance" to "${String.format("%.1f", distanceKm)} km",
-                    "Chamber Location" to chamberAddress
-                ),
-                referenceId = bidId
-            )
-            recordAuditLog(
-                actorRole = "ADVOCATE",
-                action = if (matchingDoc == null) "CASE_BID_SUBMITTED" else "CASE_BID_UPDATED",
-                category = "CASE_MARKET",
-                targetId = bidId,
-                details = "Bid Rs. $safeFee on req=${requirement.id} (sealed=$sealedFinal)"
-            )
+            // Post-commit side effects must never roll back or misreport a committed bid
+            try {
+                sendNotification(
+                    recipientId = requirement.clientId,
+                    recipientRole = requirement.postedByRole,
+                    category = NotificationCategory.CASE_MARKET,
+                    title = if (matchingDoc == null) "New Bid on '${requirement.title.take(40)}'" else "Updated Bid Received",
+                    body = "${adv.fullName} submitted a Rs. $safeFee proposal ($safeDays days • ${String.format("%.1f", distanceKm)} km away).",
+                    senderNameOverride = adv.fullName,
+                    requirementId = requirement.id,
+                    bidId = bidId
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "notifications")
+            }
+            try {
+                queueTransactionalEmail(
+                    eventType = EmailEventType.CASE_BID_RECEIVED,
+                    recipientUid = requirement.clientId,
+                    recipientName = requirement.clientDisplayName,
+                    recipientRole = requirement.postedByRole,
+                    headline = "New Advocate Proposal: Rs. $safeFee (${adv.fullName})",
+                    introLine = "${adv.fullName} submitted a bid for your Case Market requirement '${requirement.title}'.",
+                    details = listOf(
+                        "Advocate" to adv.fullName,
+                        "Proposed Fee" to "Rs. $safeFee",
+                        "Estimated Timeline" to "$safeDays day(s)",
+                        "Map Distance" to "${String.format("%.1f", distanceKm)} km",
+                        "Chamber Location" to chamberAddress
+                    ),
+                    referenceId = bidId
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "mail")
+            }
+            try {
+                recordAuditLog(
+                    actorRole = "ADVOCATE",
+                    action = if (matchingDoc == null) "CASE_BID_SUBMITTED" else "CASE_BID_UPDATED",
+                    category = "CASE_MARKET",
+                    targetId = bidId,
+                    details = "Bid Rs. $safeFee on req=${requirement.id} (sealed=$sealedFinal)"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "audit_logs")
+            }
             Result.success(bidId)
         } catch (e: CancellationException) {
             throw e
