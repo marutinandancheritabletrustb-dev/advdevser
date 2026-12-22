@@ -1725,30 +1725,52 @@ service cloud.firestore {
                          isAdmin()
                        );
 
-      allow update: if isSignedIn() &&
-                       isValidId(reqId) &&
-                       isValidCaseRequirement(incoming()) &&
-                       incoming().clientId == existing().clientId &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         isAdmin() ||
-                         (
-                           (existing().clientId == request.auth.uid || existing().get('agentId', '') == request.auth.uid) &&
-                           existing().status == 'OPEN' &&
-                           incoming().status in ['OPEN', 'AWARDED', 'CLOSED', 'CANCELLED'] &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'practiceArea', 'courtType', 'description', 'urgency', 'budgetType', 'budgetMinInr', 'budgetMaxInr', 'city', 'district', 'state', 'latitude', 'longitude', 'sealAllBids', 'closingAtMillis', 'status', 'awardedBidId', 'awardedAdvocateId', 'linkedEnquiryId', 'updatedAt']) &&
-                           (incoming().status != 'AWARDED' || (isStr(incoming().get('awardedBidId', ''), 1, 128) && isStr(incoming().get('awardedAdvocateId', ''), 1, 128)))
-                         ) ||
-                         (
-                           existing().status == 'OPEN' &&
-                           incoming().status == 'OPEN' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['bidCount', 'updatedAt']) &&
-                           (
-                             (incoming().bidCount == existing().bidCount + 1 && advocateEligibleToBid()) ||
-                             (incoming().bidCount == existing().bidCount - 1 && existing().bidCount > 0)
-                           )
-                         )
-                       );
+      allow update: if isSignedIn() && isValidId(reqId) && (
+        (
+          (existing().clientId == request.auth.uid || existing().get('agentId', '') == request.auth.uid) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          (
+            (existing().status == 'OPEN' && incoming().status in ['CLOSED', 'CANCELLED']) ||
+            (existing().status in ['CLOSED', 'CANCELLED'] && existing().get('awardedBidId', null) == null && incoming().status == 'OPEN')
+          )
+        ) ||
+        (
+          (existing().clientId == request.auth.uid || existing().get('agentId', '') == request.auth.uid) &&
+          existing().status == 'OPEN' &&
+          incoming().status == 'AWARDED' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'awardedBidId', 'awardedAdvocateId', 'linkedEnquiryId', 'updatedAt']) &&
+          isStr(incoming().get('awardedBidId', ''), 1, 128) &&
+          isStr(incoming().get('awardedAdvocateId', ''), 1, 128) &&
+          isValidTimestamp(incoming().updatedAt)
+        ) ||
+        (
+          existing().status == 'OPEN' &&
+          incoming().status == 'OPEN' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bidCount', 'updatedAt']) &&
+          incoming().bidCount is int && incoming().bidCount >= 0 && incoming().bidCount <= 500 &&
+          isValidTimestamp(incoming().updatedAt) &&
+          (
+            (incoming().bidCount == existing().bidCount + 1 && advocateEligibleToBid()) ||
+            (incoming().bidCount == existing().bidCount - 1 && existing().bidCount > 0)
+          )
+        ) ||
+        (
+          incoming().clientId == existing().clientId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidCaseRequirement(incoming()) &&
+          (
+            (
+              (existing().clientId == request.auth.uid || existing().get('agentId', '') == request.auth.uid) &&
+              existing().status == 'OPEN' &&
+              incoming().status in ['OPEN', 'AWARDED', 'CLOSED', 'CANCELLED'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'practiceArea', 'courtType', 'description', 'urgency', 'budgetType', 'budgetMinInr', 'budgetMaxInr', 'city', 'district', 'state', 'latitude', 'longitude', 'sealAllBids', 'closingAtMillis', 'status', 'awardedBidId', 'awardedAdvocateId', 'linkedEnquiryId', 'updatedAt']) &&
+              (incoming().status != 'AWARDED' || (isStr(incoming().get('awardedBidId', ''), 1, 128) && isStr(incoming().get('awardedAdvocateId', ''), 1, 128)))
+            ) ||
+            isAdmin()
+          )
+        )
+      );
 
       allow delete: if isSignedIn() && isValidId(reqId) && (
         isAdmin() ||
@@ -1801,7 +1823,8 @@ service cloud.firestore {
                          (
                            existing().advocateId == request.auth.uid &&
                            existing().status in ['PENDING', 'SHORTLISTED', 'WITHDRAWN'] &&
-                           incoming().status in ['PENDING', 'WITHDRAWN'] &&
+                           (incoming().status in ['PENDING', 'WITHDRAWN'] || (existing().status == 'SHORTLISTED' && incoming().status == 'SHORTLISTED')) &&
+                           (existing().status != 'WITHDRAWN' || incoming().status != 'PENDING' || advocateEligibleToBid()) &&
                            exists(/databases/$(database)/documents/case_requirements/$(existing().requirementId)) &&
                            get(/databases/$(database)/documents/case_requirements/$(existing().requirementId)).data.status == 'OPEN' &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['proposedFeeInr', 'estimatedDays', 'proposalSummary', 'proposedMilestones', 'isSealed', 'status', 'platformBidFeeInr', 'platformFeePercentSnapshot', 'advocateName', 'advocatePhotoUrl', 'advocateRating', 'advocateTotalReviews', 'advocateVerified', 'advocateChamberAddress', 'advocateCity', 'advocateDistrict', 'advocateState', 'advocateLatitude', 'advocateLongitude', 'advocateContactPhone', 'advocateContactEmail', 'distanceKmSnapshot', 'updatedAt'])

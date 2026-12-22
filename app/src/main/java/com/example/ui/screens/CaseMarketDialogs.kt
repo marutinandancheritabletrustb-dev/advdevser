@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.IndiaLegalDirectoryData
 import com.example.core.ResolvedLocation
+import com.example.data.BidStatus
 import com.example.data.CaseBid
 import com.example.data.CaseRequirement
 import com.example.data.EnrichedCaseBid
@@ -417,13 +418,20 @@ fun SubmitOrEditBidDialog(
     val parsedFee = feeText.toLongOrNull() ?: 0L
     val estPlatformCut = kotlin.math.round(parsedFee * (platformFeePercent.coerceIn(0.0, 25.0) / 100.0)).toLong()
     val bidFeeTag = if (bidFeeInr <= 0L) "₹0" else "₹$bidFeeInr Fee"
+    val existingStatus = existingBid?.let { BidStatus.fromWire(it.status) }
+    val isResubmit = existingStatus == BidStatus.WITHDRAWN
+    val milestoneTotal = milestones.sumOf { it.amountInr }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
                 Text(
-                    text = if (existingBid == null) "Submit Bid Proposal ($bidFeeTag)" else "Update Your Bid",
+                    text = when {
+                        existingBid == null -> "Submit Bid Proposal ($bidFeeTag)"
+                        isResubmit -> "Re-Submit Withdrawn Bid"
+                        else -> "Update Your Bid"
+                    },
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -578,6 +586,56 @@ fun SubmitOrEditBidDialog(
                     }
                 }
 
+                if (parsedFee >= 500L && milestones.isNotEmpty()) {
+                    val isMatched = milestoneTotal == parsedFee
+                    Surface(
+                        shape = AppDesignTokens.InputShape,
+                        color = if (isMatched) semantic.escrowBg.copy(alpha = 0.55f) else semantic.warningBg.copy(alpha = 0.65f),
+                        border = BorderStroke(0.8.dp, if (isMatched) semantic.escrow.copy(alpha = 0.4f) else semantic.warning.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isMatched) {
+                                    "Milestones match fee (₹$milestoneTotal)"
+                                } else {
+                                    "Milestones: ₹$milestoneTotal vs Fee: ₹$parsedFee"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isMatched) semantic.escrow else semantic.warning,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!isMatched) {
+                                TextButton(
+                                    onClick = {
+                                        val priorSum = milestones.dropLast(1).sumOf { it.amountInr }
+                                        val lastIdx = milestones.lastIndex
+                                        val remainder = (parsedFee - priorSum).coerceAtLeast(500L)
+                                        if (parsedFee - priorSum >= 500L) {
+                                            milestones[lastIdx] = milestones[lastIdx].copy(amountInr = remainder)
+                                        } else {
+                                            val count = milestones.size
+                                            val base = (parsedFee / count).coerceAtLeast(500L)
+                                            for (i in 0 until count) {
+                                                val amt = if (i == count - 1) (parsedFee - base * (count - 1)).coerceAtLeast(500L) else base
+                                                milestones[i] = milestones[i].copy(amountInr = amt)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("bid_match_milestones_btn")
+                                ) {
+                                    Text("Match Total", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (sealedBidsEnabled) {
                     Surface(
                         shape = AppDesignTokens.InputShape,
@@ -641,7 +699,14 @@ fun SubmitOrEditBidDialog(
                 shape = AppDesignTokens.InputShape,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("submit_bid_confirm_btn")
             ) {
-                Text(if (existingBid == null) "Submit Proposal" else "Update Bid", fontWeight = FontWeight.Bold)
+                Text(
+                    text = when {
+                        existingBid == null -> "Submit Proposal"
+                        isResubmit -> "Re-Submit Bid"
+                        else -> "Update Bid"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
         },
         dismissButton = {
@@ -711,6 +776,97 @@ fun AwardBidConfirmDialog(
                 modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_award_bid_btn")
             ) {
                 Text("Confirm Award & Open Workspace", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun WithdrawBidConfirmDialog(
+    bid: CaseBid,
+    requirementTitle: String,
+    onDismiss: () -> Unit,
+    onConfirmWithdraw: () -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Withdraw Bid Proposal?", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "You are withdrawing your ₹${bid.proposedFeeInr} (${bid.estimatedDays}d) proposal for \"$requirementTitle\".",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "The client or agent will no longer consider this proposal. You can re-submit a revised bid later anytime while the requirement remains Open. Once a case is awarded, bids cannot be withdrawn.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmWithdraw,
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_withdraw_bid_btn")
+            ) {
+                Text("Withdraw Bid", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Keep Bid")
+            }
+        }
+    )
+}
+
+@Composable
+fun DeclineBidDialog(
+    enrichedBid: EnrichedCaseBid,
+    requirementTitle: String,
+    onDismiss: () -> Unit,
+    onConfirmDecline: (String?) -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Decline Proposal?", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Mark ${enrichedBid.bid.advocateName}'s ₹${enrichedBid.bid.proposedFeeInr} bid on \"$requirementTitle\" as Not Selected? Your brief stays Open for other Advocates.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(600) },
+                    label = { Text("Optional feedback note") },
+                    placeholder = { Text("e.g., Looking for closer district court presence or different fee range") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = AppDesignTokens.InputShape,
+                    colors = AppDesignTokens.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth().testTag("decline_bid_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmDecline(note.trim().ifBlank { null }) },
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_decline_bid_btn")
+            ) {
+                Text("Mark Not Selected", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

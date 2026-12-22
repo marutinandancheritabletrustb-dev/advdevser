@@ -70,7 +70,8 @@ fun EnrichedCaseBidCard(
     onShortlistBid: (Boolean) -> Unit,
     onAwardBid: () -> Unit,
     onOpenWorkspace: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onDeclineBid: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val semantic = MaterialTheme.appColors
@@ -286,52 +287,107 @@ fun EnrichedCaseBidCard(
                 }
             }
 
-            // 6. Action Buttons: View Profile + Shortlist + Award OR Open Workspace
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onViewAdvocateProfile,
+            if (!bid.clientNote.isNullOrBlank()) {
+                Surface(
                     shape = AppDesignTokens.InputShape,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bid_view_profile_${bid.id}")
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("View Profile", maxLines = 1)
+                    Text(
+                        text = "Your Note: ${bid.clientNote}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (status == BidStatus.AWARDED) {
+                Surface(
+                    shape = AppDesignTokens.InputShape,
+                    color = semantic.escrowBg.copy(alpha = 0.55f),
+                    border = BorderStroke(0.8.dp, semantic.escrow.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Awarded — bid terms locked & withdrawal disabled.",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.escrow
+                        )
+                    }
+                }
+            }
+
+            // 6. Action Buttons: View Profile + Shortlist + Decline + Award OR Open Workspace
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onViewAdvocateProfile,
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bid_view_profile_${bid.id}")
+                    ) {
+                        Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("View Profile", maxLines = 1)
+                    }
+
+                    if (status == BidStatus.AWARDED && !requirement.linkedEnquiryId.isNullOrBlank()) {
+                        Button(
+                            onClick = { onOpenWorkspace(requirement.linkedEnquiryId) },
+                            shape = AppDesignTokens.InputShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                            modifier = Modifier.weight(1.2f).heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Workspace", maxLines = 1, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (canMutateBids && reqStatus == RequirementStatus.OPEN && status.isActive()) {
+                        OutlinedButton(
+                            onClick = { onShortlistBid(status != BidStatus.SHORTLISTED) },
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bid_shortlist_${bid.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (status == BidStatus.SHORTLISTED) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (status == BidStatus.SHORTLISTED) "Shortlisted" else "Shortlist", maxLines = 1)
+                        }
+                    }
                 }
 
-                if (status == BidStatus.AWARDED && !requirement.linkedEnquiryId.isNullOrBlank()) {
-                    Button(
-                        onClick = { onOpenWorkspace(requirement.linkedEnquiryId) },
-                        shape = AppDesignTokens.InputShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
-                        modifier = Modifier.weight(1.2f).heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Open Workspace", maxLines = 1, fontWeight = FontWeight.Bold)
-                    }
-                } else if (canMutateBids && reqStatus == RequirementStatus.OPEN && status.isActive()) {
-                    OutlinedButton(
-                        onClick = { onShortlistBid(status != BidStatus.SHORTLISTED) },
-                        shape = AppDesignTokens.InputShape,
-                        modifier = Modifier.weight(0.95f).heightIn(min = 48.dp).testTag("bid_shortlist_${bid.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (status == BidStatus.SHORTLISTED) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (status == BidStatus.SHORTLISTED) "Shortlisted" else "Shortlist", maxLines = 1)
-                    }
-                    Button(
-                        onClick = onAwardBid,
-                        shape = AppDesignTokens.InputShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bid_award_${bid.id}")
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Award", maxLines = 1, fontWeight = FontWeight.Bold)
+                if (canMutateBids && reqStatus == RequirementStatus.OPEN && status.isActive()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (onDeclineBid != null) {
+                            OutlinedButton(
+                                onClick = onDeclineBid,
+                                shape = AppDesignTokens.InputShape,
+                                border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.5f)),
+                                modifier = Modifier.weight(0.9f).heightIn(min = 48.dp).testTag("bid_decline_${bid.id}")
+                            ) {
+                                Text("Decline", color = semantic.error, maxLines = 1)
+                            }
+                        }
+                        Button(
+                            onClick = onAwardBid,
+                            shape = AppDesignTokens.InputShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                            modifier = Modifier.weight(1.1f).heightIn(min = 48.dp).testTag("bid_award_${bid.id}")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Award Bid", maxLines = 1, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

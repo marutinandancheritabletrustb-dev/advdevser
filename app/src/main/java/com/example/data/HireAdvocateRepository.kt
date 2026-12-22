@@ -7553,18 +7553,41 @@ class HireAdvocateRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            recordAuditLog(
-                actorRole = requirement.postedByRole,
-                action = "CASE_REQUIREMENT_${nextStatus.wireValue}",
-                category = "CASE_MARKET",
-                targetId = requirement.id,
-                details = "Changed requirement '${requirement.title}' status to ${nextStatus.label}"
-            )
+            try {
+                recordAuditLog(
+                    actorRole = requirement.postedByRole,
+                    action = "CASE_REQUIREMENT_${nextStatus.wireValue}",
+                    category = "CASE_MARKET",
+                    targetId = requirement.id,
+                    details = "Changed requirement '${requirement.title}' status to ${nextStatus.label}"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "audit_logs")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchCaseRequirementById(requirementId: String): Result<CaseRequirement?> {
+        val cleanId = requirementId.trim()
+        if (cleanId.isBlank()) return Result.success(null)
+        val path = "case_requirements/$cleanId"
+        return try {
+            requireUserId()
+            val snap = db.collection("case_requirements").document(cleanId).get().await()
+            val req = if (snap.exists()) snap.toObject(CaseRequirement::class.java)?.copy(id = snap.id) else null
+            Result.success(req)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }
@@ -7682,6 +7705,7 @@ class HireAdvocateRepository(
             val bidRef = db.collection("case_bids").document(bidId)
 
             val safeAdvPhoto = adv.photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(StorageScaleHelper.MAX_INLINE_PHOTO_URL_CHARS)
+            var bidOutcomeAction = "CASE_BID_SUBMITTED"
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
                 // Only read bidRef when updating an existing bid owned by this advocate.
@@ -7689,12 +7713,30 @@ class HireAdvocateRepository(
                 val liveBidSnap = if (matchingDoc != null) tx.get(bidRef) else null
                 val currentStatus = reqSnap.getString("status") ?: RequirementStatus.CLOSED.wireValue
                 if (currentStatus != RequirementStatus.OPEN.wireValue) {
-                    throw IllegalStateException("This case requirement is no longer OPEN.")
+                    throw IllegalStateException("This case requirement is already awarded or closed and can no longer accept bid changes.")
                 }
                 val currentBidCount = (reqSnap.getLong("bidCount") ?: 0L).coerceAtLeast(0L)
                 val bidExistsInTx = liveBidSnap?.exists() == true
                 val liveBidStatus = liveBidSnap?.getString("status")
+                if (bidExistsInTx && (
+                        liveBidStatus == BidStatus.AWARDED.wireValue ||
+                            liveBidStatus == BidStatus.NOT_SELECTED.wireValue ||
+                            liveBidStatus == BidStatus.MODERATED_REMOVED.wireValue
+                        )
+                ) {
+                    throw IllegalStateException("This bid is already finalized (${BidStatus.fromWire(liveBidStatus).label}) and cannot be edited.")
+                }
                 val shouldIncrementCount = !bidExistsInTx || liveBidStatus == BidStatus.WITHDRAWN.wireValue
+                val nextBidStatus = if (bidExistsInTx && liveBidStatus == BidStatus.SHORTLISTED.wireValue) {
+                    BidStatus.SHORTLISTED.wireValue
+                } else {
+                    BidStatus.PENDING.wireValue
+                }
+                bidOutcomeAction = when {
+                    !bidExistsInTx -> "CASE_BID_SUBMITTED"
+                    liveBidStatus == BidStatus.WITHDRAWN.wireValue -> "CASE_BID_RESUBMITTED"
+                    else -> "CASE_BID_UPDATED"
+                }
 
                 if (!bidExistsInTx) {
                     val createPayload = sanitizeMap(
@@ -7752,7 +7794,7 @@ class HireAdvocateRepository(
                             "proposalSummary" to cleanSummary,
                             "proposedMilestones" to normalizedMilestones,
                             "isSealed" to sealedFinal,
-                            "status" to BidStatus.PENDING.wireValue,
+                            "status" to nextBidStatus,
                             "platformBidFeeInr" to complianceConfig.caseMarketBidFeeInr.coerceIn(0L, 50_000L),
                             "platformFeePercentSnapshot" to complianceConfig.caseMarketPlatformFeePercent.coerceIn(0.0, 25.0),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -7774,11 +7816,16 @@ class HireAdvocateRepository(
 
             // Post-commit side effects must never roll back or misreport a committed bid
             try {
+                val notifTitle = when (bidOutcomeAction) {
+                    "CASE_BID_RESUBMITTED" -> "Re-Submitted Bid on '${requirement.title.take(36)}'"
+                    "CASE_BID_UPDATED" -> "Updated Bid on '${requirement.title.take(38)}'"
+                    else -> "New Bid on '${requirement.title.take(40)}'"
+                }
                 sendNotification(
                     recipientId = requirement.clientId,
                     recipientRole = requirement.postedByRole,
                     category = NotificationCategory.CASE_MARKET,
-                    title = if (matchingDoc == null) "New Bid on '${requirement.title.take(40)}'" else "Updated Bid Received",
+                    title = notifTitle,
                     body = "${adv.fullName} submitted a Rs. $safeFee proposal ($safeDays days • ${String.format("%.1f", distanceKm)} km away).",
                     senderNameOverride = adv.fullName,
                     requirementId = requirement.id,
@@ -7814,7 +7861,7 @@ class HireAdvocateRepository(
             try {
                 recordAuditLog(
                     actorRole = "ADVOCATE",
-                    action = if (matchingDoc == null) "CASE_BID_SUBMITTED" else "CASE_BID_UPDATED",
+                    action = bidOutcomeAction,
                     category = "CASE_MARKET",
                     targetId = bidId,
                     details = "Bid Rs. $safeFee on req=${requirement.id} (sealed=$sealedFinal)"
@@ -7842,10 +7889,35 @@ class HireAdvocateRepository(
             requireUserId()
             val bidRef = db.collection("case_bids").document(bid.id)
             val reqRef = db.collection("case_requirements").document(bid.requirementId)
+            var resolvedReqTitle = requirement?.title ?: bid.requirementId
+            var resolvedClientId = requirement?.clientId ?: bid.clientId
+            var resolvedClientRole = requirement?.postedByRole ?: "CLIENT"
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
-                val currentCount = reqSnap.getLong("bidCount") ?: 0L
-                val reqStatus = reqSnap.getString("status") ?: RequirementStatus.OPEN.wireValue
+                val bidSnap = tx.get(bidRef)
+                if (!bidSnap.exists()) {
+                    throw IllegalStateException("This bid could not be found.")
+                }
+                val bidStatus = BidStatus.fromWire(bidSnap.getString("status"))
+                val reqStatus = RequirementStatus.fromWire(reqSnap.getString("status"))
+                resolvedReqTitle = reqSnap.getString("title")?.takeIf { it.isNotBlank() } ?: resolvedReqTitle
+                resolvedClientId = reqSnap.getString("clientId")?.takeIf { it.isNotBlank() } ?: resolvedClientId
+                resolvedClientRole = reqSnap.getString("postedByRole")?.takeIf { it.isNotBlank() } ?: resolvedClientRole
+
+                if (bidStatus == BidStatus.AWARDED || reqStatus == RequirementStatus.AWARDED) {
+                    throw IllegalStateException("This case has already been awarded. Bids cannot be withdrawn after award.")
+                }
+                if (reqStatus != RequirementStatus.OPEN) {
+                    throw IllegalStateException("This case requirement is no longer open; bids can no longer be withdrawn.")
+                }
+                if (bidStatus == BidStatus.WITHDRAWN) {
+                    throw IllegalStateException("This bid is already withdrawn.")
+                }
+                if (!bidStatus.isActive()) {
+                    throw IllegalStateException("This bid is already ${bidStatus.label} and cannot be withdrawn.")
+                }
+
+                val currentCount = (reqSnap.getLong("bidCount") ?: 0L).coerceAtLeast(0L)
                 tx.update(
                     bidRef,
                     mapOf(
@@ -7853,7 +7925,7 @@ class HireAdvocateRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                if (reqStatus == RequirementStatus.OPEN.wireValue && currentCount > 0L) {
+                if (currentCount > 0L) {
                     tx.update(
                         reqRef,
                         mapOf(
@@ -7863,13 +7935,100 @@ class HireAdvocateRepository(
                     )
                 }
             }.await()
-            recordAuditLog(
-                actorRole = "ADVOCATE",
-                action = "CASE_BID_WITHDRAWN",
-                category = "CASE_MARKET",
-                targetId = bid.id,
-                details = "Withdrew bid on '${requirement?.title ?: bid.requirementId}'"
+            if (resolvedClientId.isNotBlank()) {
+                try {
+                    sendNotification(
+                        recipientId = resolvedClientId,
+                        recipientRole = resolvedClientRole,
+                        category = NotificationCategory.CASE_MARKET,
+                        title = "Bid Withdrawn on '${resolvedReqTitle.take(36)}'",
+                        body = "${bid.advocateName.ifBlank { "An Advocate" }} withdrew their Rs. ${bid.proposedFeeInr} proposal.",
+                        senderNameOverride = bid.advocateName,
+                        requirementId = bid.requirementId,
+                        bidId = bid.id
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "notifications")
+                }
+            }
+            try {
+                recordAuditLog(
+                    actorRole = "ADVOCATE",
+                    action = "CASE_BID_WITHDRAWN",
+                    category = "CASE_MARKET",
+                    targetId = bid.id,
+                    details = "Withdrew bid on '$resolvedReqTitle'"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "audit_logs")
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun declineCaseBid(
+        bid: CaseBid,
+        requirement: CaseRequirement,
+        clientNote: String? = null
+    ): Result<Unit> {
+        val path = "case_bids/${bid.id}"
+        return try {
+            requireUserId()
+            val bidStatus = BidStatus.fromWire(bid.status)
+            if (bidStatus == BidStatus.AWARDED) {
+                return Result.failure(IllegalStateException("Cannot decline an already awarded bid."))
+            }
+            if (!bidStatus.isActive()) {
+                return Result.failure(IllegalStateException("Only active bids can be declined."))
+            }
+            val cleanNote = clientNote?.trim()?.takeIf { it.isNotBlank() }?.take(600)
+            val updates = sanitizeMap(
+                mapOf(
+                    "status" to BidStatus.NOT_SELECTED.wireValue,
+                    "clientNote" to cleanNote,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
+            db.collection("case_bids").document(bid.id).update(updates).await()
+            try {
+                val bodyNote = cleanNote?.let { " Note: $it" }.orEmpty()
+                sendNotification(
+                    recipientId = bid.advocateId,
+                    recipientRole = "ADVOCATE",
+                    category = NotificationCategory.CASE_MARKET,
+                    title = "Proposal Not Selected",
+                    body = "${requirement.clientDisplayName} declined your bid on '${requirement.title}'.${bodyNote}",
+                    senderNameOverride = requirement.clientDisplayName,
+                    requirementId = requirement.id,
+                    bidId = bid.id
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "notifications")
+            }
+            try {
+                recordAuditLog(
+                    actorRole = requirement.postedByRole,
+                    action = "CASE_BID_DECLINED",
+                    category = "CASE_MARKET",
+                    targetId = bid.id,
+                    details = "Declined bid by ${bid.advocateName} on '${requirement.title}'"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, "audit_logs")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -7898,31 +8057,43 @@ class HireAdvocateRepository(
             )
             db.collection("case_bids").document(bid.id).update(updates).await()
             if (shortlist) {
-                sendNotification(
-                    recipientId = bid.advocateId,
-                    recipientRole = "ADVOCATE",
-                    category = NotificationCategory.CASE_MARKET,
-                    title = "Bid Shortlisted!",
-                    body = "${requirement.clientDisplayName} shortlisted your proposal for '${requirement.title}'.",
-                    senderNameOverride = requirement.clientDisplayName,
-                    requirementId = requirement.id,
-                    bidId = bid.id
-                )
-                queueTransactionalEmail(
-                    eventType = EmailEventType.CASE_BID_SHORTLISTED,
-                    recipientUid = bid.advocateId,
-                    recipientName = bid.advocateName,
-                    recipientRole = "ADVOCATE",
-                    headline = "Your Bid Was Shortlisted: ${requirement.title}",
-                    introLine = "${requirement.clientDisplayName} has shortlisted your proposal for final evaluation.",
-                    details = listOf(
-                        "Case Brief" to requirement.title,
-                        "Your Proposed Fee" to "Rs. ${bid.proposedFeeInr}",
-                        "Jurisdiction" to "${requirement.city}, ${requirement.state}"
-                    ),
-                    referenceId = bid.id,
-                    explicitEmailOverride = bid.advocateContactEmail
-                )
+                try {
+                    sendNotification(
+                        recipientId = bid.advocateId,
+                        recipientRole = "ADVOCATE",
+                        category = NotificationCategory.CASE_MARKET,
+                        title = "Bid Shortlisted!",
+                        body = "${requirement.clientDisplayName} shortlisted your proposal for '${requirement.title}'.",
+                        senderNameOverride = requirement.clientDisplayName,
+                        requirementId = requirement.id,
+                        bidId = bid.id
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "notifications")
+                }
+                try {
+                    queueTransactionalEmail(
+                        eventType = EmailEventType.CASE_BID_SHORTLISTED,
+                        recipientUid = bid.advocateId,
+                        recipientName = bid.advocateName,
+                        recipientRole = "ADVOCATE",
+                        headline = "Your Bid Was Shortlisted: ${requirement.title}",
+                        introLine = "${requirement.clientDisplayName} has shortlisted your proposal for final evaluation.",
+                        details = listOf(
+                            "Case Brief" to requirement.title,
+                            "Your Proposed Fee" to "Rs. ${bid.proposedFeeInr}",
+                            "Jurisdiction" to "${requirement.city}, ${requirement.state}"
+                        ),
+                        referenceId = bid.id,
+                        explicitEmailOverride = bid.advocateContactEmail
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "mail")
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

@@ -2964,7 +2964,26 @@ class HireAdvocateViewModel(
         viewModelScope.launch {
             repository.updateCaseRequirementStatus(requirement, nextStatus)
                 .onSuccess { showMessage("Requirement updated to ${nextStatus.label}.") }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to update requirement.") }
+                .onFailure {
+                    val raw = it.localizedMessage.orEmpty()
+                    val msg = if (raw.contains("PERMISSION_DENIED", ignoreCase = true) && requirement.status == RequirementStatus.AWARDED.wireValue) {
+                        "Awarded requirements cannot be reopened or changed here."
+                    } else {
+                        raw.ifBlank { "Failed to update requirement." }
+                    }
+                    showMessage(msg)
+                }
+        }
+    }
+
+    fun fetchRequirementForBid(requirementId: String, onLoaded: (CaseRequirement?) -> Unit) {
+        viewModelScope.launch {
+            repository.fetchCaseRequirementById(requirementId)
+                .onSuccess { onLoaded(it) }
+                .onFailure {
+                    showMessage(it.localizedMessage ?: "Unable to load case requirement details.")
+                    onLoaded(null)
+                }
         }
     }
 
@@ -2988,6 +3007,8 @@ class HireAdvocateViewModel(
                 val allRevs = (allReviewsState.value as? UiState.Success)?.data.orEmpty()
                     .filter { it.advocateId == currentUserId }
                 val avgRating = if (allRevs.isNotEmpty()) allRevs.map { it.rating.toDouble() }.average() else 0.0
+                val priorBid = (myCaseBidsState.value as? UiState.Success)?.data.orEmpty()
+                    .firstOrNull { it.requirementId == requirement.id }
                 repository.submitOrUpdateCaseBid(
                     requirement = requirement,
                     advocateProfile = adv,
@@ -3002,18 +3023,28 @@ class HireAdvocateViewModel(
                     complianceConfig = complianceConfig.value
                 ).onSuccess {
                     val bidFee = complianceConfig.value.caseMarketBidFeeInr
-                    showMessage("Proposal bid submitted to ${requirement.clientDisplayName} (₹$bidFee bidding fee).")
+                    val msg = when {
+                        priorBid == null -> "Proposal bid submitted to ${requirement.clientDisplayName} (₹$bidFee bidding fee)."
+                        BidStatus.fromWire(priorBid.status) == BidStatus.WITHDRAWN -> "Bid re-submitted to ${requirement.clientDisplayName}."
+                        else -> "Your bid proposal has been updated."
+                    }
+                    showMessage(msg)
                     onSubmitted?.invoke()
                 }.onFailure { err ->
                     val raw = err.localizedMessage.orEmpty()
                     val friendly = if (raw.contains("PERMISSION_DENIED", ignoreCase = true)) {
                         val isVerified = adv?.verificationStatus == VerificationStatus.VERIFIED.wireValue
-                        if (adv == null) {
-                            "Create your Advocate Directory Profile before submitting bids."
-                        } else if (complianceConfig.value.requireVerifiedAdvocateToBid && !isVerified) {
-                            "Admin policy requires a Verified Advocate profile before bidding. Submit your Bar Council documents first."
-                        } else {
-                            "Bid rejected by server policy (PERMISSION_DENIED). Please check your connection and try again."
+                        when {
+                            priorBid != null && BidStatus.fromWire(priorBid.status) == BidStatus.AWARDED ->
+                                "Awarded bids cannot be edited."
+                            requirement.status != RequirementStatus.OPEN.wireValue ->
+                                "This case requirement is no longer open for bidding."
+                            adv == null ->
+                                "Create your Advocate Directory Profile before submitting bids."
+                            complianceConfig.value.requireVerifiedAdvocateToBid && !isVerified ->
+                                "Admin policy requires a Verified Advocate profile before bidding. Submit your Bar Council documents first."
+                            else ->
+                                "Bid rejected by server policy (PERMISSION_DENIED). Please check your connection and try again."
                         }
                     } else {
                         raw.ifBlank { "Unable to submit bid." }
@@ -3029,8 +3060,24 @@ class HireAdvocateViewModel(
     fun withdrawCaseBid(bid: CaseBid, requirement: CaseRequirement?) {
         viewModelScope.launch {
             repository.withdrawCaseBid(bid, requirement)
-                .onSuccess { showMessage("Bid withdrawn.") }
-                .onFailure { showMessage(it.localizedMessage ?: "Failed to withdraw bid.") }
+                .onSuccess { showMessage("Bid withdrawn. You can re-bid while the requirement remains open.") }
+                .onFailure { err ->
+                    val raw = err.localizedMessage.orEmpty()
+                    val msg = if (raw.contains("PERMISSION_DENIED", ignoreCase = true)) {
+                        "This case may already be awarded or closed. Bids cannot be withdrawn after award."
+                    } else {
+                        raw.ifBlank { "Failed to withdraw bid." }
+                    }
+                    showMessage(msg)
+                }
+        }
+    }
+
+    fun declineCaseBid(bid: CaseBid, requirement: CaseRequirement, note: String? = null) {
+        viewModelScope.launch {
+            repository.declineCaseBid(bid, requirement, note)
+                .onSuccess { showMessage("${bid.advocateName}'s bid marked as Not Selected.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to decline bid.") }
         }
     }
 

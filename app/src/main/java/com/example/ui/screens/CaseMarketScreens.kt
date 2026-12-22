@@ -126,7 +126,9 @@ fun CaseMarketHubScreen(
     onViewAdvocateProfile: (AdvocateProfile) -> Unit,
     onOpenWorkspace: (String) -> Unit,
     onOpenVerification: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onDeclineBid: (CaseBid, CaseRequirement, String?) -> Unit = { _, _, _ -> },
+    onFetchRequirementForBid: (String, (CaseRequirement?) -> Unit) -> Unit = { _, cb -> cb(null) }
 ) {
     val role = UserRole.fromWire(userProfile.role)
     if (role == UserRole.ADVOCATE) {
@@ -146,7 +148,8 @@ fun CaseMarketHubScreen(
             onOpenVerification = onOpenVerification,
             onSubmitOrUpdateBid = onSubmitOrUpdateBid,
             onWithdrawBid = onWithdrawBid,
-            onOpenWorkspace = onOpenWorkspace
+            onOpenWorkspace = onOpenWorkspace,
+            onFetchRequirementForBid = onFetchRequirementForBid
         )
     } else {
         ClientAgentCaseMarketView(
@@ -160,6 +163,7 @@ fun CaseMarketHubScreen(
             onPostOrUpdateRequirement = onPostOrUpdateRequirement,
             onUpdateRequirementStatus = onUpdateRequirementStatus,
             onShortlistBid = onShortlistBid,
+            onDeclineBid = onDeclineBid,
             onAwardBid = onAwardBid,
             onViewAdvocateProfile = { enriched, req ->
                 onViewAdvocateProfile(enriched.toFallbackAdvocateProfile(req))
@@ -198,6 +202,7 @@ private fun ClientAgentCaseMarketView(
     ) -> Unit,
     onUpdateRequirementStatus: (CaseRequirement, RequirementStatus) -> Unit,
     onShortlistBid: (CaseBid, CaseRequirement, Boolean) -> Unit,
+    onDeclineBid: (CaseBid, CaseRequirement, String?) -> Unit,
     onAwardBid: (CaseRequirement, CaseBid, List<CaseBid>) -> Unit,
     onViewAdvocateProfile: (EnrichedCaseBid, CaseRequirement) -> Unit,
     onOpenWorkspace: (String) -> Unit,
@@ -223,6 +228,7 @@ private fun ClientAgentCaseMarketView(
             onEditRequirement = { editingRequirement = selectedRequirement; showPostDialog = true },
             onUpdateStatus = { next -> onUpdateRequirementStatus(selectedRequirement, next) },
             onShortlistBid = { bid, shortlist -> onShortlistBid(bid, selectedRequirement, shortlist) },
+            onDeclineBid = { bid, note -> onDeclineBid(bid, selectedRequirement, note) },
             onAwardBid = { bid, allBids -> onAwardBid(selectedRequirement, bid, allBids) },
             onViewAdvocateProfile = { enriched -> onViewAdvocateProfile(enriched, selectedRequirement) },
             onOpenWorkspace = onOpenWorkspace,
@@ -279,11 +285,21 @@ private fun ClientAgentCaseMarketView(
                 }
             }
 
+            val openCount = myRequirements.count { it.status == RequirementStatus.OPEN.wireValue }
+            val awardedCount = myRequirements.count { it.status == RequirementStatus.AWARDED.wireValue }
+            val closedCount = myRequirements.count { it.status == RequirementStatus.CLOSED.wireValue }
+            val cancelledCount = myRequirements.count { it.status == RequirementStatus.CANCELLED.wireValue }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf("ALL" to "All (${myRequirements.size})", "OPEN" to "Open", "AWARDED" to "Awarded", "CLOSED" to "Closed").forEach { (key, label) ->
+                listOf(
+                    "ALL" to "All (${myRequirements.size})",
+                    "OPEN" to "Open ($openCount)",
+                    "AWARDED" to "Awarded ($awardedCount)",
+                    "CLOSED" to "Closed ($closedCount)",
+                    "CANCELLED" to "Cancelled ($cancelledCount)"
+                ).forEach { (key, label) ->
                     FilterChip(selected = statusFilter == key, onClick = { statusFilter = key }, label = { Text(label) })
                 }
             }
@@ -337,19 +353,29 @@ private fun ClientAgentCaseMarketView(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            PremiumStatusPill(
-                                                label = st.label,
-                                                foreground = when (st) {
-                                                    RequirementStatus.AWARDED -> semantic.escrow
-                                                    RequirementStatus.OPEN -> MaterialTheme.colorScheme.primary
-                                                    else -> semantic.warning
-                                                },
-                                                background = when (st) {
-                                                    RequirementStatus.AWARDED -> semantic.escrowBg
-                                                    RequirementStatus.OPEN -> MaterialTheme.colorScheme.primaryContainer
-                                                    else -> semantic.warningBg
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                if (st == RequirementStatus.OPEN) {
+                                                    IconButton(
+                                                        onClick = { editingRequirement = req; showPostDialog = true },
+                                                        modifier = Modifier.testTag("client_req_edit_btn_${req.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.Edit, contentDescription = "Edit requirement", tint = MaterialTheme.colorScheme.primary)
+                                                    }
                                                 }
-                                            )
+                                                PremiumStatusPill(
+                                                    label = st.label,
+                                                    foreground = when (st) {
+                                                        RequirementStatus.AWARDED -> semantic.escrow
+                                                        RequirementStatus.OPEN -> MaterialTheme.colorScheme.primary
+                                                        else -> semantic.warning
+                                                    },
+                                                    background = when (st) {
+                                                        RequirementStatus.AWARDED -> semantic.escrowBg
+                                                        RequirementStatus.OPEN -> MaterialTheme.colorScheme.primaryContainer
+                                                        else -> semantic.warningBg
+                                                    }
+                                                )
+                                            }
                                         }
                                         Text(req.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Row(
@@ -410,6 +436,7 @@ private fun RequirementBidsInspector(
     onEditRequirement: () -> Unit,
     onUpdateStatus: (RequirementStatus) -> Unit,
     onShortlistBid: (CaseBid, Boolean) -> Unit,
+    onDeclineBid: (CaseBid, String?) -> Unit,
     onAwardBid: (CaseBid, List<CaseBid>) -> Unit,
     onViewAdvocateProfile: (EnrichedCaseBid) -> Unit,
     onOpenWorkspace: (String) -> Unit,
@@ -418,12 +445,22 @@ private fun RequirementBidsInspector(
     val semantic = MaterialTheme.appColors
     var viewMode by remember { mutableStateOf("LIST") } // "LIST" | "MAP"
     var sortOrder by remember { mutableStateOf(BidSortOrder.NEAREST) }
-    var bidFilter by remember { mutableStateOf("ALL") } // "ALL" | "SHORTLISTED" | "VERIFIED"
+    var bidFilter by remember { mutableStateOf("ALL") } // "ALL" | "SHORTLISTED" | "VERIFIED" | "WITHDRAWN" | "NOT_SELECTED"
     var selectedMapBidId by remember(requirement.id) { mutableStateOf<String?>(null) }
     var awardConfirmBid by remember { mutableStateOf<EnrichedCaseBid?>(null) }
+    var declineTargetBid by remember { mutableStateOf<EnrichedCaseBid?>(null) }
 
     val reqStatus = RequirementStatus.fromWire(requirement.status)
     val allEnriched = (bidsState as? UiState.Success)?.data.orEmpty()
+    val visibleActiveBids = remember(allEnriched) {
+        allEnriched.filter {
+            val st = BidStatus.fromWire(it.bid.status)
+            st.isActive() || st == BidStatus.AWARDED
+        }
+    }
+    val shortlistedCount = remember(allEnriched) { allEnriched.count { BidStatus.fromWire(it.bid.status) == BidStatus.SHORTLISTED } }
+    val withdrawnCount = remember(allEnriched) { allEnriched.count { BidStatus.fromWire(it.bid.status) == BidStatus.WITHDRAWN } }
+    val declinedCount = remember(allEnriched) { allEnriched.count { BidStatus.fromWire(it.bid.status) == BidStatus.NOT_SELECTED } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = AppSpacing.md),
@@ -483,20 +520,56 @@ private fun RequirementBidsInspector(
             }
         }
 
+        if (visibleActiveBids.isNotEmpty()) {
+            item(key = "bids_compare_summary") {
+                val minFee = visibleActiveBids.minOf { it.bid.proposedFeeInr }
+                val avgFee = visibleActiveBids.map { it.bid.proposedFeeInr }.average().toLong()
+                val minDays = visibleActiveBids.minOf { it.bid.estimatedDays }
+                PremiumSurfaceCard(contentPadding = PaddingValues(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${visibleActiveBids.size}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("Bids", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("₹$minFee", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = semantic.escrow)
+                            Text("Lowest", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("₹$avgFee", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Average", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${minDays}d", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Fastest", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$shortlistedCount", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = semantic.info)
+                            Text("Shortlisted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = viewMode == "LIST",
                     onClick = { viewMode = "LIST" },
                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Bids List (${allEnriched.size})") },
+                    label = { Text("Bids List (${visibleActiveBids.size})") },
                     modifier = Modifier.weight(1f).testTag("bids_view_list_chip")
                 )
                 FilterChip(
                     selected = viewMode == "MAP",
                     onClick = { viewMode = "MAP" },
                     leadingIcon = { Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Distance Map (${allEnriched.size})") },
+                    label = { Text("Distance Map (${visibleActiveBids.size})") },
                     modifier = Modifier.weight(1f).testTag("bids_view_map_chip")
                 )
             }
@@ -510,8 +583,19 @@ private fun RequirementBidsInspector(
                 BidSortOrder.entries.forEach { order ->
                     FilterChip(selected = sortOrder == order, onClick = { sortOrder = order }, label = { Text(order.label) })
                 }
-                listOf("ALL" to "All", "SHORTLISTED" to "Shortlisted", "VERIFIED" to "Verified Only").forEach { (k, lbl) ->
-                    FilterChip(selected = bidFilter == k, onClick = { bidFilter = k }, label = { Text(lbl) })
+                listOf(
+                    "ALL" to "Active (${visibleActiveBids.size})",
+                    "SHORTLISTED" to "Shortlisted ($shortlistedCount)",
+                    "VERIFIED" to "Verified Only",
+                    "NOT_SELECTED" to "Declined ($declinedCount)",
+                    "WITHDRAWN" to "Withdrawn ($withdrawnCount)"
+                ).forEach { (k, lbl) ->
+                    FilterChip(
+                        selected = bidFilter == k,
+                        onClick = { bidFilter = k },
+                        label = { Text(lbl) },
+                        modifier = Modifier.testTag("inspector_bid_filter_$k")
+                    )
                 }
             }
         }
@@ -523,12 +607,13 @@ private fun RequirementBidsInspector(
                 val filteredBids = allEnriched
                     .filter { item ->
                         val st = BidStatus.fromWire(item.bid.status)
-                        val passFilter = when (bidFilter) {
+                        when (bidFilter) {
                             "SHORTLISTED" -> st == BidStatus.SHORTLISTED
-                            "VERIFIED" -> item.liveVerified
-                            else -> st != BidStatus.WITHDRAWN
+                            "VERIFIED" -> item.liveVerified && st != BidStatus.WITHDRAWN
+                            "WITHDRAWN" -> st == BidStatus.WITHDRAWN
+                            "NOT_SELECTED" -> st == BidStatus.NOT_SELECTED
+                            else -> st.isActive() || st == BidStatus.AWARDED
                         }
-                        passFilter
                     }
                     .let { list ->
                         when (sortOrder) {
@@ -543,8 +628,12 @@ private fun RequirementBidsInspector(
                     item {
                         EmptyStateCard(
                             icon = Icons.Filled.Gavel,
-                            title = "No matching advocate bids yet",
-                            subtitle = "Verified Advocates matching your jurisdiction will appear here with distance, rating, address & contact details.",
+                            title = if (bidFilter == "ALL") "No active advocate bids yet" else "No bids match this filter",
+                            subtitle = if (bidFilter == "ALL") {
+                                "Verified Advocates matching your jurisdiction will appear here with distance, rating, address & contact details."
+                            } else {
+                                "Switch back to 'Active' to inspect available proposals."
+                            },
                             illustrationRes = R.drawable.img_empty_chambers_1797421712140
                         )
                     }
@@ -572,6 +661,7 @@ private fun RequirementBidsInspector(
                             platformFeePercent = complianceConfig.caseMarketPlatformFeePercent,
                             onViewAdvocateProfile = { onViewAdvocateProfile(item) },
                             onShortlistBid = { shortlist -> onShortlistBid(item.bid, shortlist) },
+                            onDeclineBid = { declineTargetBid = item },
                             onAwardBid = { awardConfirmBid = item },
                             onOpenWorkspace = onOpenWorkspace,
                             onShowMessage = onShowMessage
@@ -592,6 +682,19 @@ private fun RequirementBidsInspector(
             onConfirmAward = {
                 onAwardBid(confirmTarget.bid, allEnriched.map { it.bid })
                 awardConfirmBid = null
+            }
+        )
+    }
+
+    val declineTarget = declineTargetBid
+    if (declineTarget != null) {
+        DeclineBidDialog(
+            enrichedBid = declineTarget,
+            requirementTitle = requirement.title,
+            onDismiss = { declineTargetBid = null },
+            onConfirmDecline = { note ->
+                onDeclineBid(declineTarget.bid, note)
+                declineTargetBid = null
             }
         )
     }

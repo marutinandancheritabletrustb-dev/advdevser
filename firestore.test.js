@@ -3326,6 +3326,159 @@ test("13c. New advocate bid transaction avoids non-existent case_bids get() PERM
   );
 });
 
+test("13d. Freelancer-parity bid lifecycle: edit, preserve shortlist, withdraw, re-bid, decline, reopen, and strict post-award lock", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const compDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(
+      makeAdvocatePayload(ADVOCATE_UID, { verificationStatus: "VERIFIED", listedPublicly: true })
+    );
+    await db.collection("advocates").doc(OTHER_UID).set(
+      makeAdvocatePayload(OTHER_UID, { verificationStatus: "VERIFIED", listedPublicly: true })
+    );
+  });
+
+  const ts = pastDate(9000);
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").set({
+      clientId: CLIENT_UID,
+      clientDisplayName: "Client Owner",
+      postedByRole: "CLIENT",
+      title: "Property Title Dispute Brief",
+      practiceArea: "Property",
+      description: "Need detailed title search and injunction filing.",
+      urgency: "STANDARD",
+      budgetType: "RANGE",
+      budgetMinInr: 15000,
+      budgetMaxInr: 30000,
+      city: "Surat",
+      district: "Surat",
+      state: "Gujarat",
+      latitude: 21.1702,
+      longitude: 72.8311,
+      sealAllBids: false,
+      status: "OPEN",
+      bidCount: 0,
+      platformPostingFeeInr: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Close & Reopen CLOSED -> OPEN, Cancel & Reopen CANCELLED -> OPEN
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({ status: "CLOSED", updatedAt: pastDate(8500) })
+  );
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({ status: "OPEN", updatedAt: pastDate(8400) })
+  );
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({ status: "CANCELLED", updatedAt: pastDate(8300) })
+  );
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({ status: "OPEN", updatedAt: pastDate(8200) })
+  );
+
+  const makeBid = (advUid, fee) => ({
+    requirementId: "req_lc_1",
+    clientId: CLIENT_UID,
+    advocateId: advUid,
+    advocateName: "Adv. Lifecycle",
+    advocateEnrollmentNumber: "G/2222/2019",
+    advocateRating: 4.9,
+    advocateTotalReviews: 6,
+    advocateVerified: true,
+    advocateChamberAddress: "District Court, Surat, Gujarat",
+    advocateCity: "Surat",
+    advocateDistrict: "Surat",
+    advocateState: "Gujarat",
+    advocateLatitude: 21.1702,
+    advocateLongitude: 72.8311,
+    distanceKmSnapshot: 1.5,
+    proposedFeeInr: fee,
+    estimatedDays: 10,
+    proposalSummary: "Structured title verification and filing plan.",
+    proposedMilestones: [
+      { orderIndex: 1, title: "Title Search", scopeDescription: "Verify 30 years records.", amountInr: fee, dueLabel: "10 days" },
+    ],
+    isSealed: false,
+    status: "PENDING",
+    platformBidFeeInr: 0,
+    platformFeePercentSnapshot: 0.0,
+    createdAt: pastDate(8000),
+    updatedAt: pastDate(8000),
+  });
+
+  // Two advocates bid (in the app, the bidding Advocate updates bidCount atomically)
+  await assertSucceeds(advDb.collection("case_bids").doc("bid_lc_a").set(makeBid(ADVOCATE_UID, 20000)));
+  await assertSucceeds(advDb.collection("case_requirements").doc("req_lc_1").update({ bidCount: 1, updatedAt: pastDate(7900) }));
+  await assertSucceeds(compDb.collection("case_bids").doc("bid_lc_b").set(makeBid(OTHER_UID, 24000)));
+  await assertSucceeds(compDb.collection("case_requirements").doc("req_lc_1").update({ bidCount: 2, updatedAt: pastDate(7800) }));
+
+  // Advocate edits PENDING bid while OPEN
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ proposedFeeInr: 18500, estimatedDays: 8, updatedAt: pastDate(7700) })
+  );
+
+  // Client shortlists; Advocate edits while preserving SHORTLISTED
+  await assertSucceeds(
+    clientDb.collection("case_bids").doc("bid_lc_a").update({ status: "SHORTLISTED", clientNote: "Strong experience", updatedAt: pastDate(7600) })
+  );
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ proposedFeeInr: 18000, status: "SHORTLISTED", updatedAt: pastDate(7500) })
+  );
+
+  // Advocate withdraws while OPEN (decrements bidCount) then re-bids (increments bidCount)
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ status: "WITHDRAWN", updatedAt: pastDate(7400) })
+  );
+  await assertSucceeds(
+    advDb.collection("case_requirements").doc("req_lc_1").update({ bidCount: 1, updatedAt: pastDate(7400) })
+  );
+  await assertSucceeds(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ status: "PENDING", proposedFeeInr: 19000, updatedAt: pastDate(7300) })
+  );
+  await assertSucceeds(
+    advDb.collection("case_requirements").doc("req_lc_1").update({ bidCount: 2, updatedAt: pastDate(7300) })
+  );
+
+  // Client declines competitor bid with note while requirement remains OPEN
+  await assertSucceeds(
+    clientDb.collection("case_bids").doc("bid_lc_b").update({ status: "NOT_SELECTED", clientNote: "Fee above budget", updatedAt: pastDate(7200) })
+  );
+  // Declined advocate CANNOT edit their declined bid
+  await assertFails(
+    compDb.collection("case_bids").doc("bid_lc_b").update({ proposedFeeInr: 16000, status: "PENDING", updatedAt: pastDate(7100) })
+  );
+
+  // Award bid_lc_a & mark requirement AWARDED
+  await assertSucceeds(
+    clientDb.collection("case_bids").doc("bid_lc_a").update({ status: "AWARDED", updatedAt: pastDate(7000) })
+  );
+  await assertSucceeds(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({
+      status: "AWARDED",
+      awardedBidId: "bid_lc_a",
+      awardedAdvocateId: ADVOCATE_UID,
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // Post-award strict lock: Advocate CANNOT edit or withdraw, Client CANNOT reopen AWARDED brief
+  await assertFails(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ status: "WITHDRAWN", updatedAt: pastDate(6900) })
+  );
+  await assertFails(
+    advDb.collection("case_bids").doc("bid_lc_a").update({ proposedFeeInr: 25000, updatedAt: pastDate(6900) })
+  );
+  await assertFails(
+    clientDb.collection("case_requirements").doc("req_lc_1").update({ status: "OPEN", updatedAt: pastDate(6900) })
+  );
+});
+
 // ==================== 13. ADMIN PROFILE, VERIFIED EMAIL SYNC, ADMIN INVITES & PRE-REGISTERED USERS ====================
 
 test("Admin profile editing, verified email sync, invite claiming, pre-registered onboarding, and primary admin protections", async () => {

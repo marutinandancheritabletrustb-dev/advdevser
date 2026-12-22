@@ -2158,7 +2158,9 @@ private fun AuthenticatedHireAdvocateShell(
                                     vm.showMessage("Upload your Bar Council Certificate & ID in the Verification section below.")
                                 }
                             },
-                            onShowMessage = { vm.showMessage(it) }
+                            onShowMessage = { vm.showMessage(it) },
+                            onDeclineBid = { bid, req, note -> vm.declineCaseBid(bid, req, note) },
+                            onFetchRequirementForBid = { reqId, cb -> vm.fetchRequirementForBid(reqId, cb) }
                         )
 
                         MainTab.WORK -> ClientWorkHubScreen(

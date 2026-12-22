@@ -61,6 +61,7 @@ import com.example.data.LegalEnquiry
 import com.example.data.PlatformComplianceConfig
 import com.example.data.ProposedBidMilestone
 import com.example.data.RequirementBudgetType
+import com.example.data.RequirementStatus
 import com.example.data.RequirementUrgency
 import com.example.data.VerificationStatus
 import com.example.ui.components.AppDesignTokens
@@ -102,7 +103,8 @@ fun AdvocateCaseMarketView(
         isSealed: Boolean
     ) -> Unit,
     onWithdrawBid: (CaseBid, CaseRequirement?) -> Unit,
-    onOpenWorkspace: (String) -> Unit
+    onOpenWorkspace: (String) -> Unit,
+    onFetchRequirementForBid: (String, (CaseRequirement?) -> Unit) -> Unit = { _, cb -> cb(null) }
 ) {
     val semantic = MaterialTheme.appColors
     var subTab by remember { mutableStateOf("FEED") } // "FEED" or "MY_BIDS"
@@ -115,7 +117,10 @@ fun AdvocateCaseMarketView(
     var search by remember { mutableStateOf("") }
     var selectedAreaFilters by remember { mutableStateOf<Set<String>>(emptySet()) }
     var radiusFilterKm by remember { mutableStateOf<Int?>(null) }
+    var myBidFilter by remember { mutableStateOf("ALL") }
     var activeBidTarget by remember { mutableStateOf<Pair<CaseRequirement, Double>?>(null) }
+    var withdrawConfirmTarget by remember { mutableStateOf<Triple<CaseBid, CaseRequirement?, String>?>(null) }
+    var loadingBidReqId by remember { mutableStateOf<String?>(null) }
 
     val advVerified = myAdvocateProfile?.verificationStatus == VerificationStatus.VERIFIED.wireValue
     val eligibleToBid = complianceConfig.caseMarketEnabled &&
@@ -426,28 +431,107 @@ fun AdvocateCaseMarketView(
                                     }
 
                                     if (!isOwnPost) {
-                                        Button(
-                                            onClick = { activeBidTarget = req to distKm },
-                                            enabled = eligibleToBid && (myExistingBid == null || BidStatus.fromWire(myExistingBid.status).isActive()),
-                                            shape = AppDesignTokens.InputShape,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag("adv_bid_btn_${req.id}")
-                                        ) {
-                                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            val submitLabel = if (myExistingBid != null) {
-                                                "Update My Bid"
-                                            } else if (complianceConfig.caseMarketBidFeeInr <= 0L) {
-                                                "Submit ₹0 Fee Bid"
-                                            } else {
-                                                "Submit Bid (₹${complianceConfig.caseMarketBidFeeInr} Fee)"
+                                        val existingBidStatus = myExistingBid?.let { BidStatus.fromWire(it.status) }
+                                        val linkedFeedEnquiry = myExistingBid?.let { b ->
+                                            myEnquiries.firstOrNull { it.sourceBidId == b.id || it.sourceRequirementId == req.id }
+                                        }
+                                        val feedWorkspaceId = req.linkedEnquiryId ?: linkedFeedEnquiry?.id
+
+                                        when {
+                                            existingBidStatus == BidStatus.AWARDED -> {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Surface(
+                                                        shape = AppDesignTokens.InputShape,
+                                                        color = semantic.escrowBg.copy(alpha = 0.6f),
+                                                        border = BorderStroke(0.8.dp, semantic.escrow.copy(alpha = 0.4f)),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(14.dp))
+                                                            Text(
+                                                                text = "Awarded — bid editing & withdrawal locked.",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = semantic.escrow
+                                                            )
+                                                        }
+                                                    }
+                                                    if (!feedWorkspaceId.isNullOrBlank()) {
+                                                        Button(
+                                                            onClick = { onOpenWorkspace(feedWorkspaceId) },
+                                                            shape = AppDesignTokens.InputShape,
+                                                            colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                                        ) {
+                                                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Open Matter Workspace", fontWeight = FontWeight.Bold)
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            Text(
-                                                text = submitLabel,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            existingBidStatus == BidStatus.NOT_SELECTED || existingBidStatus == BidStatus.MODERATED_REMOVED -> {
+                                                Text(
+                                                    text = "Proposal status: ${existingBidStatus.label}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            myExistingBid != null && existingBidStatus?.isActive() == true && req.status == RequirementStatus.OPEN.wireValue -> {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Button(
+                                                        onClick = { activeBidTarget = req to distKm },
+                                                        shape = AppDesignTokens.InputShape,
+                                                        modifier = Modifier
+                                                            .weight(1.1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("adv_bid_btn_${req.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Edit My Bid", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { withdrawConfirmTarget = Triple(myExistingBid, req, req.title) },
+                                                        shape = AppDesignTokens.InputShape,
+                                                        border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.55f)),
+                                                        modifier = Modifier
+                                                            .weight(0.9f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("adv_withdraw_feed_btn_${req.id}")
+                                                    ) {
+                                                        Text("Withdraw", color = semantic.error, maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                            else -> {
+                                                val isResubmit = existingBidStatus == BidStatus.WITHDRAWN
+                                                Button(
+                                                    onClick = { activeBidTarget = req to distKm },
+                                                    enabled = eligibleToBid && req.status == RequirementStatus.OPEN.wireValue,
+                                                    shape = AppDesignTokens.InputShape,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("adv_bid_btn_${req.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    val submitLabel = when {
+                                                        isResubmit -> "Re-Submit Bid"
+                                                        complianceConfig.caseMarketBidFeeInr <= 0L -> "Submit ₹0 Fee Bid"
+                                                        else -> "Submit Bid (₹${complianceConfig.caseMarketBidFeeInr} Fee)"
+                                                    }
+                                                    Text(text = submitLabel, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
                                         }
                                     } else {
                                         Text(
@@ -517,89 +601,226 @@ fun AdvocateCaseMarketView(
                             )
                         }
                     } else {
-                        items(myBids, key = { it.id }) { bid ->
-                            val status = BidStatus.fromWire(bid.status)
-                            val matchedReq = reqMap[bid.requirementId]
-                            val linkedEnquiry = myEnquiries.firstOrNull {
-                                it.sourceBidId == bid.id || it.sourceRequirementId == bid.requirementId
+                        val activeCount = myBids.count { BidStatus.fromWire(it.status).isActive() }
+                        val shortlistedCount = myBids.count { BidStatus.fromWire(it.status) == BidStatus.SHORTLISTED }
+                        val awardedCount = myBids.count { BidStatus.fromWire(it.status) == BidStatus.AWARDED }
+                        val withdrawnCount = myBids.count { BidStatus.fromWire(it.status) == BidStatus.WITHDRAWN }
+                        val notSelectedCount = myBids.count { BidStatus.fromWire(it.status) == BidStatus.NOT_SELECTED }
+
+                        item(key = "my_bids_filter_row") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "ALL" to "All (${myBids.size})",
+                                    "ACTIVE" to "Active ($activeCount)",
+                                    "SHORTLISTED" to "Shortlisted ($shortlistedCount)",
+                                    "AWARDED" to "Awarded ($awardedCount)",
+                                    "WITHDRAWN" to "Withdrawn ($withdrawnCount)",
+                                    "NOT_SELECTED" to "Declined ($notSelectedCount)"
+                                ).forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = myBidFilter == key,
+                                        onClick = { myBidFilter = key },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("my_bids_filter_$key")
+                                    )
+                                }
                             }
-                            val linkedWorkspaceId = matchedReq?.linkedEnquiryId ?: linkedEnquiry?.id
-                            PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Text(
-                                                text = matchedReq?.title ?: linkedEnquiry?.subject ?: "Requirement ${bid.requirementId.take(10)}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Bid ₹${bid.proposedFeeInr} • ${bid.estimatedDays}d • ${formatDistanceKm(bid.distanceKmSnapshot)} • ${formatShortDate(bid.updatedAt)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        PremiumStatusPill(
-                                            label = status.label,
-                                            foreground = when (status) {
-                                                BidStatus.AWARDED -> semantic.escrow
-                                                BidStatus.SHORTLISTED -> semantic.info
-                                                else -> semantic.onGoldBg
-                                            },
-                                            background = when (status) {
-                                                BidStatus.AWARDED -> semantic.escrowBg
-                                                BidStatus.SHORTLISTED -> semantic.infoBg
-                                                else -> semantic.goldBg
-                                            }
-                                        )
-                                    }
-                                    Text(bid.proposalSummary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                    if (!bid.clientNote.isNullOrBlank()) {
-                                        Text(
-                                            text = "Client Note: ${bid.clientNote}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (status == BidStatus.AWARDED && !linkedWorkspaceId.isNullOrBlank()) {
-                                            Button(
-                                                onClick = { onOpenWorkspace(linkedWorkspaceId) },
-                                                shape = AppDesignTokens.InputShape,
-                                                colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Open Matter Workspace", fontWeight = FontWeight.Bold)
-                                            }
-                                        } else if (status.isActive()) {
-                                            if (matchedReq != null) {
-                                                OutlinedButton(
-                                                    onClick = { activeBidTarget = matchedReq to bid.distanceKmSnapshot },
-                                                    shape = AppDesignTokens.InputShape,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                ) {
-                                                    Text("Edit Bid")
+                        }
+
+                        val filteredMyBids = myBids.filter { b ->
+                            val st = BidStatus.fromWire(b.status)
+                            when (myBidFilter) {
+                                "ACTIVE" -> st.isActive()
+                                "SHORTLISTED" -> st == BidStatus.SHORTLISTED
+                                "AWARDED" -> st == BidStatus.AWARDED
+                                "WITHDRAWN" -> st == BidStatus.WITHDRAWN
+                                "NOT_SELECTED" -> st == BidStatus.NOT_SELECTED
+                                else -> true
+                            }
+                        }
+
+                        if (filteredMyBids.isEmpty()) {
+                            item(key = "my_bids_filtered_empty") {
+                                EmptyStateCard(
+                                    icon = Icons.Filled.Gavel,
+                                    title = "No bids in this filter",
+                                    subtitle = "Select 'All' to view every submitted, withdrawn, or awarded proposal."
+                                )
+                            }
+                        } else {
+                            items(filteredMyBids, key = { it.id }) { bid ->
+                                val status = BidStatus.fromWire(bid.status)
+                                val matchedReq = reqMap[bid.requirementId]
+                                val linkedEnquiry = myEnquiries.firstOrNull {
+                                    it.sourceBidId == bid.id || it.sourceRequirementId == bid.requirementId
+                                }
+                                val linkedWorkspaceId = matchedReq?.linkedEnquiryId ?: linkedEnquiry?.id
+                                val displayTitle = matchedReq?.title ?: linkedEnquiry?.subject ?: "Requirement ${bid.requirementId.take(10)}"
+                                val reqIsOpenOrUnknown = matchedReq == null || matchedReq.status == RequirementStatus.OPEN.wireValue
+                                val isLoadingThisReq = loadingBidReqId == bid.requirementId
+
+                                val openBidEditor: () -> Unit = {
+                                    if (matchedReq != null) {
+                                        activeBidTarget = matchedReq to bid.distanceKmSnapshot
+                                    } else {
+                                        loadingBidReqId = bid.requirementId
+                                        onFetchRequirementForBid(bid.requirementId) { loadedReq ->
+                                            loadingBidReqId = null
+                                            if (loadedReq != null) {
+                                                val loadedStatus = RequirementStatus.fromWire(loadedReq.status)
+                                                if (loadedStatus == RequirementStatus.OPEN) {
+                                                    activeBidTarget = loadedReq to bid.distanceKmSnapshot
                                                 }
                                             }
-                                            OutlinedButton(
-                                                onClick = { onWithdrawBid(bid, matchedReq) },
+                                        }
+                                    }
+                                }
+
+                                PremiumSurfaceCard(contentPadding = PaddingValues(14.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = displayTitle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "Bid ₹${bid.proposedFeeInr} • ${bid.estimatedDays}d • ${formatDistanceKm(bid.distanceKmSnapshot)} • ${formatShortDate(bid.updatedAt)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            PremiumStatusPill(
+                                                label = status.label,
+                                                foreground = when (status) {
+                                                    BidStatus.AWARDED -> semantic.escrow
+                                                    BidStatus.SHORTLISTED -> semantic.info
+                                                    BidStatus.WITHDRAWN, BidStatus.NOT_SELECTED, BidStatus.MODERATED_REMOVED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                    BidStatus.PENDING -> semantic.onGoldBg
+                                                },
+                                                background = when (status) {
+                                                    BidStatus.AWARDED -> semantic.escrowBg
+                                                    BidStatus.SHORTLISTED -> semantic.infoBg
+                                                    BidStatus.WITHDRAWN, BidStatus.NOT_SELECTED, BidStatus.MODERATED_REMOVED -> MaterialTheme.colorScheme.surfaceVariant
+                                                    BidStatus.PENDING -> semantic.goldBg
+                                                }
+                                            )
+                                        }
+                                        Text(bid.proposalSummary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        if (!bid.clientNote.isNullOrBlank()) {
+                                            Text(
+                                                text = "Client Note: ${bid.clientNote}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        if (status == BidStatus.AWARDED) {
+                                            Surface(
                                                 shape = AppDesignTokens.InputShape,
-                                                border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.5f)),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
+                                                color = semantic.escrowBg.copy(alpha = 0.6f),
+                                                border = BorderStroke(0.8.dp, semantic.escrow.copy(alpha = 0.35f)),
+                                                modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Text("Withdraw", color = semantic.error)
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.escrow, modifier = Modifier.size(14.dp))
+                                                    Text(
+                                                        text = "Awarded — editing & withdrawal locked.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = semantic.escrow
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            when {
+                                                status == BidStatus.AWARDED && !linkedWorkspaceId.isNullOrBlank() -> {
+                                                    Button(
+                                                        onClick = { onOpenWorkspace(linkedWorkspaceId) },
+                                                        shape = AppDesignTokens.InputShape,
+                                                        colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("my_bid_workspace_btn_${bid.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Open Matter Workspace", fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                status.isActive() && reqIsOpenOrUnknown -> {
+                                                    OutlinedButton(
+                                                        onClick = openBidEditor,
+                                                        enabled = !isLoadingThisReq,
+                                                        shape = AppDesignTokens.InputShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("my_bid_edit_btn_${bid.id}")
+                                                    ) {
+                                                        if (isLoadingThisReq) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Loading...")
+                                                        } else {
+                                                            Text("Edit Bid")
+                                                        }
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { withdrawConfirmTarget = Triple(bid, matchedReq, displayTitle) },
+                                                        shape = AppDesignTokens.InputShape,
+                                                        border = BorderStroke(1.dp, semantic.error.copy(alpha = 0.5f)),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("my_bid_withdraw_btn_${bid.id}")
+                                                    ) {
+                                                        Text("Withdraw", color = semantic.error)
+                                                    }
+                                                }
+                                                status == BidStatus.WITHDRAWN && reqIsOpenOrUnknown -> {
+                                                    OutlinedButton(
+                                                        onClick = openBidEditor,
+                                                        enabled = eligibleToBid && !isLoadingThisReq,
+                                                        shape = AppDesignTokens.InputShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("my_bid_resubmit_btn_${bid.id}")
+                                                    ) {
+                                                        if (isLoadingThisReq) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Loading...")
+                                                        } else {
+                                                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Re-Submit Bid", fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                    }
+                                                }
+                                                status.isActive() && !reqIsOpenOrUnknown -> {
+                                                    Text(
+                                                        text = "Bidding closed on this requirement.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -627,6 +848,20 @@ fun AdvocateCaseMarketView(
             onSubmit = { fee, days, summary, milestones, sealed ->
                 onSubmitOrUpdateBid(req, fee, days, summary, milestones, sealed)
                 activeBidTarget = null
+            }
+        )
+    }
+
+    val withdrawTarget = withdrawConfirmTarget
+    if (withdrawTarget != null) {
+        val (bid, req, title) = withdrawTarget
+        WithdrawBidConfirmDialog(
+            bid = bid,
+            requirementTitle = title,
+            onDismiss = { withdrawConfirmTarget = null },
+            onConfirmWithdraw = {
+                onWithdrawBid(bid, req)
+                withdrawConfirmTarget = null
             }
         )
     }
