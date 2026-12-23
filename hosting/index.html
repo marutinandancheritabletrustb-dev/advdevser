@@ -3,113 +3,377 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hire Advocate — Secure Email Verification</title>
-  <style>
-    :root {
-      color-scheme: light;
-      --navy: #0f172a;
-      --navy-mid: #1e293b;
-      --gold: #c9a227;
-      --bg: #f8fafc;
-      --card: #ffffff;
-      --text: #0f172a;
-      --muted: #475569;
-      --border: #e2e8f0;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: linear-gradient(160deg, var(--navy) 0%, var(--navy-mid) 100%);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: var(--text);
-    }
-    .card {
-      width: 100%;
-      max-width: 440px;
-      background: var(--card);
-      border-radius: 20px;
-      border: 1px solid rgba(201, 162, 39, 0.45);
-      padding: 28px 24px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-      text-align: center;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 56px;
-      height: 56px;
-      border-radius: 50%;
-      background: var(--navy);
-      color: var(--gold);
-      font-weight: 800;
-      font-size: 22px;
-      letter-spacing: 0.5px;
-      margin-bottom: 14px;
-    }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 22px;
-      color: var(--navy);
-    }
-    p {
-      margin: 0 0 18px;
-      font-size: 14px;
-      line-height: 1.55;
-      color: var(--muted);
-    }
-    .btn {
-      display: block;
-      width: 100%;
-      padding: 13px 18px;
-      border-radius: 12px;
-      border: none;
-      background: var(--navy);
-      color: #fff;
-      font-weight: 700;
-      font-size: 15px;
-      text-decoration: none;
-      cursor: pointer;
-    }
-    .tip {
-      margin-top: 16px;
-      padding: 12px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      font-size: 12.5px;
-      line-height: 1.5;
-      color: var(--muted);
-      text-align: left;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <div class="badge">HA</div>
-    <h1>Hire Advocate</h1>
-    <p>Open your password reset or email verification link directly inside the Hire Advocate Android app for instant, secure verification.</p>
-    <a class="btn" id="openAppBtn" href="#">Open in Hire Advocate App</a>
-    <div class="tip">
-      <strong>Tip if a link shows expired:</strong><br />
-      1. In Gmail, long-press the link &rarr; <em>Copy link address</em>.<br />
-      2. Open Hire Advocate &rarr; tap <strong>Paste Link / Code</strong>.<br />
-      3. Always use only the newest email sent.
-    </div>
-  </main>
+  <meta name="theme-color" content="#0B1E3D" />
+  <meta name="description" content="Hire Advocate connects Clients, Bar Council–verified Advocates, and Legal Agents across India with transparent Case Market bidding, sealed-bid privacy, and digital Matter Workspaces." />
+  <meta property="og:title" content="Hire Advocate — Structured Legal Marketplace & Case Workspace" />
+  <meta property="og:description" content="Post legal briefs, compare verified advocate bids by fee and map distance, and collaborate inside a secure digital workspace. Available in English & Gujarati." />
+  <meta property="og:type" content="website" />
+  <title>Hire Advocate — Structured Legal Marketplace &amp; Case Workspace</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230B1E3D'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='26' fill='%23E0B45A'%3EHA%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/styles.css" />
   <script>
-    (function () {
-      var loc = window.location;
-      var intentUrl =
-        "intent://" + loc.host + loc.pathname + loc.search +
-        "#Intent;scheme=https;package=com.aistudio.hireadvocate.qrmvtx;end";
-      document.getElementById("openAppBtn").setAttribute("href", intentUrl);
-    })();
+    // Avoid flash of home page when Firebase email action link opens in browser
+    try {
+      var sp = new URLSearchParams(window.location.search);
+      if (sp.get("oobCode") || sp.get("mode") === "resetPassword" || sp.get("mode") === "verifyEmail" || sp.get("mode") === "verifyAndChangeEmail" || sp.get("mode") === "recoverEmail" || sp.get("mode") === "signIn") {
+        document.documentElement.classList.add("action-link-mode");
+      }
+    } catch (e) {}
   </script>
+</head>
+<body data-page-title="title_home">
+  <a class="skip-link" href="#mainContent" data-i18n="skip_to_content">Skip to content</a>
+
+  <!-- Dedicated Firebase Email Action Link Card (Password Reset / Verify Email) -->
+  <section class="action-link-shell" aria-label="Secure app link">
+    <div class="action-card">
+      <div class="action-lang-bar">
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" data-lang-switch="en">EN</button>
+          <button type="button" class="lang-btn" data-lang-switch="gu">ગુજરાતી</button>
+        </div>
+      </div>
+      <div class="action-badge">HA</div>
+      <h1 data-i18n="action_title">Hire Advocate — Secure Link</h1>
+      <p data-i18n="action_desc">Open your password reset or email verification link directly inside the Hire Advocate Android app for instant, secure verification.</p>
+      <a class="btn btn-navy btn-block" data-open-app href="#" data-i18n="action_open_btn">Open in Hire Advocate App</a>
+      <button type="button" class="btn btn-outline btn-block" id="copyLinkBtn" style="margin-top:10px" data-i18n="action_copy_btn">Copy Full Link for App</button>
+      <span class="copy-feedback" id="copyFeedback"></span>
+      <div class="action-tip" data-i18n-html="action_tip_html">
+        <strong>Tip if a link shows expired:</strong><br />
+        1. In Gmail, long-press the link &rarr; <em>Copy link address</em>.<br />
+        2. Open Hire Advocate &rarr; tap <strong>Paste Link / Code</strong>.<br />
+        3. Always open only the newest email sent.
+      </div>
+      <p style="margin-top:16px;margin-bottom:0;font-size:13px;">
+        <a href="/" style="color:var(--gold-dark);font-weight:700;text-decoration:underline;" onclick="document.documentElement.classList.remove('action-link-mode');return false;" data-i18n="action_back_home">Visit Official Website</a>
+      </p>
+    </div>
+  </section>
+
+  <!-- Main Official Website -->
+  <div class="site-main-shell">
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="/">
+          <span class="brand-mark">HA</span>
+          <span class="brand-text">
+            <span class="brand-name" data-i18n="brand_name">Hire Advocate</span>
+            <span class="brand-sub" data-i18n="brand_sub">BCI Rule 36 Aligned</span>
+          </span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="#roles" data-i18n="nav_features">Features</a>
+          <a href="#how-it-works" data-i18n="nav_how">How It Works</a>
+          <a href="#compliance" data-i18n="nav_compliance">Compliance</a>
+          <a href="/privacy.html" data-i18n="nav_policies">Policies</a>
+          <a href="/contact.html" data-i18n="nav_contact">Contact</a>
+        </nav>
+
+        <div class="header-actions">
+          <div class="lang-toggle" role="group" aria-label="Select Language">
+            <button type="button" class="lang-btn active" data-lang-switch="en">EN</button>
+            <button type="button" class="lang-btn" data-lang-switch="gu">ગુજરાતી</button>
+          </div>
+          <button type="button" class="menu-btn" id="menuToggle" aria-label="Toggle menu" aria-expanded="false">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <nav class="mobile-drawer" id="mobileDrawer" aria-label="Mobile navigation">
+        <a href="#roles" data-i18n="nav_features">Features</a>
+        <a href="#how-it-works" data-i18n="nav_how">How It Works</a>
+        <a href="#compliance" data-i18n="nav_compliance">Compliance</a>
+        <a href="/privacy.html" data-i18n="nav_privacy">Privacy Policy</a>
+        <a href="/terms.html" data-i18n="nav_terms">Terms &amp; Conditions</a>
+        <a href="/refund.html" data-i18n="nav_refund">Refund Policy</a>
+        <a href="/contact.html" data-i18n="nav_contact">Contact</a>
+      </nav>
+    </header>
+
+    <main id="mainContent">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <div class="hero-pill" data-i18n="hero_pill">India's Structured Legal Network • Client, Advocate &amp; Agent</div>
+            <h1 class="serif" data-i18n-html="hero_h1_html">Connect with <span class="accent">Verified Advocates</span> &amp; Manage Legal Matters Transparently</h1>
+            <p class="hero-desc" data-i18n="hero_desc">Post your legal requirement, receive competitive sealed or open bids from nearby Bar Council–verified advocates, compare map distance and milestones, and collaborate inside a secure digital workspace.</p>
+            <div class="hero-cta">
+              <a class="btn btn-gold" href="/contact.html" data-i18n="hero_cta_primary">Get Android App / Contact</a>
+              <a class="btn btn-outline-light" href="#how-it-works" data-i18n="hero_cta_secondary">How It Works</a>
+            </div>
+            <div class="hero-meta">
+              <span><i class="hero-dot"></i> <span data-i18n="hero_meta_1">Google Sign-In &amp; Zero-Trust Rules</span></span>
+              <span><i class="hero-dot"></i> <span data-i18n="hero_meta_2">Strict Sealed-Bid Isolation</span></span>
+              <span><i class="hero-dot"></i> <span data-i18n="hero_meta_3">Gujarati &amp; English Support</span></span>
+            </div>
+          </div>
+
+          <div class="hero-panel">
+            <div class="hero-panel-title" data-i18n="hero_panel_title">Platform Highlights</div>
+            <div class="hero-stat-grid">
+              <div class="hero-stat-card">
+                <div class="stat-icon">🛡️</div>
+                <h3 data-i18n="hp_1_t">Bar Council Verified</h3>
+                <p data-i18n="hp_1_d">Admin-reviewed enrollment records before advocates bid on briefs.</p>
+              </div>
+              <div class="hero-stat-card">
+                <div class="stat-icon">⚖️</div>
+                <h3 data-i18n="hp_2_t">Smart Case Market</h3>
+                <p data-i18n="hp_2_d">Edit, withdraw, or re-bid freely while Open; locked automatically on Award.</p>
+              </div>
+              <div class="hero-stat-card">
+                <div class="stat-icon">📂</div>
+                <h3 data-i18n="hp_3_t">Matter Workspace</h3>
+                <p data-i18n="hp_3_d">Digital agreements, stage milestones, private chat, and document history.</p>
+              </div>
+              <div class="hero-stat-card">
+                <div class="stat-icon">📓</div>
+                <h3 data-i18n="hp_4_t">eCourts Case Diary</h3>
+                <p data-i18n="hp_4_d">Private hearing dates, CNR tracking, orders, and notes for advocates.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Roles -->
+      <section class="section" id="roles">
+        <div class="container">
+          <div class="section-header">
+            <span class="eyebrow" data-i18n="roles_eyebrow">Built for Every Role</span>
+            <h2 class="serif" data-i18n="roles_h2">One Unified Platform for Clients, Advocates &amp; Agents</h2>
+            <p data-i18n="roles_p">Inspired by structured project marketplaces and tailored specifically for Indian legal practice and Bar Council compliance.</p>
+          </div>
+
+          <div class="grid-3">
+            <article class="card card-gold">
+              <div class="card-icon">👤</div>
+              <h3 data-i18n="role_client_t">For Clients</h3>
+              <p data-i18n="role_client_p">Find the right legal representation without guesswork or hidden fees.</p>
+              <ul class="feature-list">
+                <li data-i18n="role_client_1">Post detailed legal briefs with court, district &amp; budget range</li>
+                <li data-i18n="role_client_2">Compare bids by fee, timeline, rating &amp; live map distance</li>
+                <li data-i18n="role_client_3">Shortlist, politely decline with notes, or award to start workspace</li>
+                <li data-i18n="role_client_4">Reopen closed or cancelled briefs anytime before awarding</li>
+              </ul>
+            </article>
+
+            <article class="card card-gold">
+              <div class="card-icon emerald">⚖️</div>
+              <h3 data-i18n="role_adv_t">For Advocates</h3>
+              <p data-i18n="role_adv_p">Discover relevant matters nearby and run your practice cleanly.</p>
+              <ul class="feature-list">
+                <li data-i18n="role_adv_1">Browse open briefs filtered by practice area &amp; radius</li>
+                <li data-i18n="role_adv_2">Submit, edit, withdraw &amp; re-submit bids while the brief is Open</li>
+                <li data-i18n="role_adv_3">Keep shortlist status when refining milestones or timelines</li>
+                <li data-i18n="role_adv_4">Private eCourts Case Diary for next hearing dates &amp; notes</li>
+              </ul>
+            </article>
+
+            <article class="card card-gold">
+              <div class="card-icon info">🤝</div>
+              <h3 data-i18n="role_agent_t">For Legal Agents</h3>
+              <p data-i18n="role_agent_p">Coordinate authorized client briefs transparently from a single dashboard.</p>
+              <ul class="feature-list">
+                <li data-i18n="role_agent_1">Publish authorized client requirements with full location context</li>
+                <li data-i18n="role_agent_2">Review advocate bids on map radar and shortlist top matches</li>
+                <li data-i18n="role_agent_3">Track awarded matter workspaces &amp; milestones end-to-end</li>
+                <li data-i18n="role_agent_4">Role-scoped audit logs for every action and approval</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- How It Works -->
+      <section class="section section-alt" id="how-it-works">
+        <div class="container">
+          <div class="section-header">
+            <span class="eyebrow" data-i18n="how_eyebrow">Simple 4-Step Flow</span>
+            <h2 class="serif" data-i18n="how_h2">From Case Requirement to Confirmed Matter Workspace</h2>
+            <p data-i18n="how_p">A clear, auditable lifecycle where every participant knows what happens next.</p>
+          </div>
+
+          <div class="grid-4">
+            <article class="card">
+              <span class="step-num">1</span>
+              <h3 data-i18n="step_1_t">Post a Legal Brief</h3>
+              <p data-i18n="step_1_d">Clients or authorized Agents publish factual scope, practice area, court/district, urgency, and estimated budget.</p>
+            </article>
+            <article class="card">
+              <span class="step-num">2</span>
+              <h3 data-i18n="step_2_t">Receive &amp; Compare Bids</h3>
+              <p data-i18n="step_2_d">Verified Advocates submit milestone proposals with fee &amp; timeline. Bids remain editable or withdrawable until award.</p>
+            </article>
+            <article class="card">
+              <span class="step-num">3</span>
+              <h3 data-i18n="step_3_t">Award &amp; Digital Agreement</h3>
+              <p data-i18n="step_3_d">Once awarded, editing and withdrawal lock automatically. A Matter Workspace opens with IT Act 2000 draft agreement.</p>
+            </article>
+            <article class="card">
+              <span class="step-num">4</span>
+              <h3 data-i18n="step_4_t">Collaborate &amp; Track</h3>
+              <p data-i18n="step_4_d">Track pre-created milestones, hearing dates, private messages, and structured dispute/review records in one place.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-header">
+            <span class="eyebrow" data-i18n="feat_eyebrow">Core Capabilities</span>
+            <h2 class="serif" data-i18n="feat_h2">Designed for Reliability, Privacy &amp; Scale</h2>
+            <p data-i18n="feat_p">Every screen and security rule enforces strict access isolation so sensitive legal details stay protected.</p>
+          </div>
+
+          <div class="grid-3">
+            <article class="card">
+              <div class="card-icon">🔒</div>
+              <h3 data-i18n="f1_t">Sealed-Bid Privacy</h3>
+              <p data-i18n="f1_d">Competing advocates can never view another advocate's bid fee, strategy, or milestones. Only the brief owner and Super Admin can inspect.</p>
+            </article>
+            <article class="card">
+              <div class="card-icon info">📍</div>
+              <h3 data-i18n="f2_t">District &amp; Map Matching</h3>
+              <p data-i18n="f2_d">Live distance calculation and jurisdiction filtering help clients quickly spot advocates practicing near their district court.</p>
+            </article>
+            <article class="card">
+              <div class="card-icon emerald">📊</div>
+              <h3 data-i18n="f3_t">Milestone Comparison</h3>
+              <p data-i18n="f3_d">Automatic lowest/average fee summaries, fastest delivery highlights, and 1-tap milestone total matching keep proposals accurate.</p>
+            </article>
+            <article class="card">
+              <div class="card-icon">📅</div>
+              <h3 data-i18n="f4_t">Private Case Diary</h3>
+              <p data-i18n="f4_d">Advocates maintain strictly owner-isolated hearing diaries with CNR numbers, acts &amp; sections, order links, and private case notes.</p>
+            </article>
+            <article class="card">
+              <div class="card-icon info">🏛️</div>
+              <h3 data-i18n="f5_t">Role-Based Governance</h3>
+              <p data-i18n="f5_d">Super Admin controls Bar verification toggles, fee rules, dispute reviews, and comprehensive audit logs across the entire platform.</p>
+            </article>
+            <article class="card">
+              <div class="card-icon emerald">⚡</div>
+              <h3 data-i18n="f6_t">Fast Mobile Experience</h3>
+              <p data-i18n="f6_d">Built with Jetpack Compose and paginated Firestore queries designed to remain responsive even as user volume scales past 1 lakh+.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compliance & Sandbox Notice -->
+      <section class="section section-alt" id="compliance">
+        <div class="container" style="display:grid;gap:20px;">
+          <div class="trust-banner">
+            <h2 class="serif" data-i18n="trust_h2">Aligned with BCI Rule 36 &amp; Digital Trust Standards</h2>
+            <p data-i18n="trust_p">Hire Advocate functions as a factual discovery and workflow facilitation platform. It does not solicit legal work, advertise outcomes, or provide automated legal advice.</p>
+            <div class="trust-badges">
+              <span class="trust-pill" data-i18n="trust_b1">BCI Rule 36 Notice</span>
+              <span class="trust-pill" data-i18n="trust_b2">IT Act 2000 s.10A Agreements</span>
+              <span class="trust-pill" data-i18n="trust_b3">Zero-Trust Firestore Rules</span>
+              <span class="trust-pill" data-i18n="trust_b4">Google Sign-In Security</span>
+              <span class="trust-pill" data-i18n="trust_b5">DPDP Act 2023 Ready</span>
+            </div>
+          </div>
+
+          <div class="notice-box" role="note">
+            <div style="font-size:20px;line-height:1;">ℹ️</div>
+            <div>
+              <strong data-i18n="sandbox_title">Current Payment Mode: Sandbox Testing (₹0 Real Charge)</strong>
+              <span data-i18n="sandbox_desc">During our current testing and onboarding phase, escrow and fee workflows operate strictly in Sandbox Simulation mode with ₹0 real money charged. Live UPI/Card payment gateway integration (Razorpay / Cashfree) will be enabled after business KYC verification.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="section" id="faq">
+        <div class="container">
+          <div class="section-header">
+            <span class="eyebrow" data-i18n="faq_eyebrow">Frequently Asked Questions</span>
+            <h2 class="serif" data-i18n="faq_h2">Clear Answers Before You Get Started</h2>
+          </div>
+
+          <div class="faq-list">
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_1_q">Can an Advocate edit or withdraw a bid after submitting?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_1_a">Yes. While a case requirement remains Open, an Advocate can edit their fee, timeline, summary, and milestones—or withdraw their bid with confirmation and re-submit later. Once the Client or Agent awards the brief, editing and withdrawal are strictly locked.</div>
+            </div>
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_2_q">Can other Advocates see my bid amount or strategy?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_2_a">No. Strict database-level isolation ensures only the posting Client/Agent, the bidding Advocate, and the Super Admin can read a bid document. Competing advocates can never view each other's bids.</div>
+            </div>
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_3_q">Are real money payments active right now?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_3_a">No. Payments currently run in Sandbox Testing mode (₹0 real charge) so Clients, Advocates, and Agents can safely evaluate the full proposal, agreement, and milestone workflow. Live payments will launch only after gateway KYC approval and formal notice.</div>
+            </div>
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_4_q">Why did my password reset link open this website instead of the app?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_4_a">Some email apps open links inside an in-app browser first. Tap 'Open in Hire Advocate App' if you see the secure link card—or long-press the link in Gmail, copy it, and paste it inside the app's 'Paste Link / Code' option.</div>
+            </div>
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_5_q">How do I delete my account or personal data?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_5_a">You can request permanent account and data deletion anytime by emailing marutinandancheritabletrustb@gmail.com from your registered email address. Verified requests are processed within 7 working days.</div>
+            </div>
+            <div class="faq-item">
+              <button type="button" class="faq-q" aria-expanded="false"><span data-i18n="faq_6_q">Is Hire Advocate a law firm or providing legal advice?</span><span class="icon">+</span></button>
+              <div class="faq-a" data-i18n="faq_6_a">No. Hire Advocate is a technology platform operated by Marutinandan Charitable Trust that facilitates factual discovery, proposal comparison, and matter collaboration between independent users and enrolled advocates.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href="/">
+              <span class="brand-mark">HA</span>
+              <span class="brand-text">
+                <span class="brand-name" data-i18n="brand_name">Hire Advocate</span>
+                <span class="brand-sub" data-i18n="brand_sub">BCI Rule 36 Aligned</span>
+              </span>
+            </a>
+            <p class="footer-desc" data-i18n="footer_desc">A structured, BCI Rule 36–aligned legal discovery, Case Market bidding, and matter workspace platform built for Clients, Advocates, and Agents across India.</p>
+          </div>
+          <div class="footer-col">
+            <h4 data-i18n="footer_col_platform">Platform</h4>
+            <ul>
+              <li><a href="/" data-i18n="nav_home">Home</a></li>
+              <li><a href="#roles" data-i18n="nav_features">Features</a></li>
+              <li><a href="#how-it-works" data-i18n="nav_how">How It Works</a></li>
+              <li><a href="#compliance" data-i18n="nav_compliance">Compliance</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4 data-i18n="footer_col_legal">Policies &amp; Support</h4>
+            <ul>
+              <li><a href="/privacy.html" data-i18n="nav_privacy">Privacy Policy</a></li>
+              <li><a href="/terms.html" data-i18n="nav_terms">Terms &amp; Conditions</a></li>
+              <li><a href="/refund.html" data-i18n="nav_refund">Refund Policy</a></li>
+              <li><a href="/contact.html" data-i18n="nav_contact">Contact</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <span data-i18n="footer_copy">© 2026 Hire Advocate • Operated by Marutinandan Charitable Trust. All rights reserved.</span>
+          <a href="mailto:marutinandancheritabletrustb@gmail.com" data-i18n="footer_email_note">Official Support: marutinandancheritabletrustb@gmail.com</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/assets/i18n.js"></script>
+  <script src="/assets/site.js"></script>
 </body>
 </html>
