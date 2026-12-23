@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/hire_advocate_icon_1796207073886"
+        android:drawable="@drawable/hire_advocate_crest_fg"
         android:gravity="center" />
 </layer-list>
