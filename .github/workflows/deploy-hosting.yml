@@ -21,14 +21,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify Hosting files exist
+      - name: Verify Hosting files and firebase.json
         run: |
           test -f hosting/index.html
           test -f hosting/.well-known/assetlinks.json
+          node -e "const fs=require('fs'); const c=JSON.parse(fs.readFileSync('firebase.json','utf8')); console.log('Hosting sites:', c.hosting.map(h=>h.site).join(', '));"
           node --check hosting/assets/i18n.js
           node --check hosting/assets/site.js
 
-      - name: Deploy to Firebase Hosting
+      - name: Deploy to Firebase Hosting (hireadvocate + default)
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
