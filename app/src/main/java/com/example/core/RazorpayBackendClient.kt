@@ -27,6 +27,8 @@ data class RazorpayOrderResponse(
     val amountInr: Long,
     val currency: String,
     val receipt: String,
+    val paymentDocId: String,
+    val enquiryId: String,
     val mode: String
 )
 
@@ -38,43 +40,63 @@ data class RazorpayVerificationResponse(
     val status: String,
     val amountInr: Long,
     val method: String,
+    val paymentDocId: String,
+    val enquiryId: String,
     val mode: String
 )
 
 /**
- * Client for the Hire Advocate Cloudflare Worker Razorpay backend.
+ * Hardened client for the Hire Advocate Cloudflare Worker Razorpay backend.
  *
  * Strictly zero secret keys exist in this class or inside the Android APK.
- * Every authenticated request attaches the caller's Firebase Auth ID Token
- * and talks only to an HTTPS worker URL configured by Super Admin.
+ * Every authenticated request attaches the caller's Firebase Auth ID Token,
+ * disables HTTP redirects to block redirect downgrade/internal-host attacks,
+ * caps response size, and strictly validates Razorpay IDs, signatures, and mode parity.
  */
 object RazorpayBackendClient {
+
+    private const val MAX_RESPONSE_BYTES = 65_536
+    private val orderIdRegex = Regex("^order_[A-Za-z0-9]+$")
+    private val paymentIdRegex = Regex("^pay_[A-Za-z0-9]+$")
+    private val keyIdRegex = Regex("^rzp_(test|live)_[A-Za-z0-9]+$")
+    private val signatureHexRegex = Regex("^[a-fA-F0-9]{64}$")
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     fun normalizeAndValidateBaseUrl(raw: String): String? {
         val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isBlank()) return null
+        if (trimmed.isBlank() || trimmed.length > 240) return null
         return try {
             val uri = URI(trimmed)
             val scheme = uri.scheme?.lowercase() ?: return null
             val host = uri.host?.lowercase() ?: return null
             if (scheme != "https") return null
-            if (host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0" ||
-                host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")
-            ) {
-                return null
-            }
+            if (uri.port != -1 && uri.port != 443) return null
             if (uri.userInfo != null || uri.query != null || uri.fragment != null) return null
+            if (isBlockedHost(host)) return null
+            if (!Regex("^[a-z0-9.-]+$").matches(host) || !host.contains('.')) return null
             trimmed
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun isBlockedHost(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
+        if (host == "0.0.0.0" || host == "127.0.0.1" || host.startsWith("127.")) return true
+        if (host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) return true
+        if (host.startsWith("[") || host.contains(":")) return true // block raw IPv6 literals
+        val rfc1918 = Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*")
+        if (rfc1918.matches(host)) return true
+        if (Regex("^\\d+$").matches(host)) return true // block decimal IP encodings
+        return false
     }
 
     private suspend fun getFirebaseIdToken(): String {
@@ -83,6 +105,15 @@ object RazorpayBackendClient {
         val tokenResult = user.getIdToken(false).await()
         return tokenResult.token?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Unable to fetch Firebase session token.")
+    }
+
+    private fun readBoundedBody(res: okhttp3.Response): String {
+        val source = res.body?.source() ?: return ""
+        source.request((MAX_RESPONSE_BYTES + 1).toLong())
+        if (source.buffer.size > MAX_RESPONSE_BYTES) {
+            throw IllegalStateException("Worker response exceeded safe size limit.")
+        }
+        return source.buffer.readUtf8()
     }
 
     suspend fun checkHealth(rawBaseUrl: String): Result<RazorpayHealthStatus> = withContext(Dispatchers.IO) {
@@ -94,7 +125,7 @@ object RazorpayBackendClient {
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = readBoundedBody(res)
                 if (!res.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException("Worker returned HTTP ${res.code}"))
                 }
@@ -120,20 +151,25 @@ object RazorpayBackendClient {
         amountInr: Long,
         invoiceNumber: String,
         enquiryId: String,
+        paymentDocId: String,
         milestoneId: String?,
         idempotencyKey: String
     ): Result<RazorpayOrderResponse> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = normalizeAndValidateBaseUrl(rawBaseUrl)
                 ?: return@withContext Result.failure(IllegalArgumentException("Razorpay Worker URL is not configured or invalid."))
-            if (amountInr <= 0L) {
-                return@withContext Result.failure(IllegalArgumentException("Invoice amount must be at least ₹1."))
+            if (amountInr !in 1L..60_000_000L) {
+                return@withContext Result.failure(IllegalArgumentException("Invoice amount must be between ₹1 and ₹6,00,00,000."))
+            }
+            if (enquiryId.isBlank() || paymentDocId.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Invoice metadata is incomplete."))
             }
             val token = getFirebaseIdToken()
             val payload = JSONObject().apply {
                 put("amountInr", amountInr)
                 put("invoiceNumber", invoiceNumber.take(40))
                 put("enquiryId", enquiryId.take(128))
+                put("paymentDocId", paymentDocId.take(128))
                 if (!milestoneId.isNullOrBlank()) put("milestoneId", milestoneId.take(128))
                 put("idempotencyKey", idempotencyKey.take(80))
             }
@@ -143,26 +179,43 @@ object RazorpayBackendClient {
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = readBoundedBody(res)
                 val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
                 if (!res.isSuccessful) {
                     val err = json.optString("error").ifBlank { "Order creation failed (HTTP ${res.code})" }
                     return@withContext Result.failure(IllegalStateException(err))
                 }
-                val orderId = json.optString("orderId")
-                val keyId = json.optString("keyId")
-                if (orderId.isBlank() || keyId.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Worker response missing orderId or keyId."))
+                val orderId = json.optString("orderId").trim()
+                val keyId = json.optString("keyId").trim()
+                val mode = json.optString("mode", "").trim().lowercase()
+                val returnedPaise = json.optLong("amountPaise", -1L)
+                val returnedInr = json.optLong("amountInr", -1L)
+                val currency = json.optString("currency", "")
+
+                if (!orderIdRegex.matches(orderId) || !keyIdRegex.matches(keyId)) {
+                    return@withContext Result.failure(IllegalStateException("Worker returned malformed Razorpay orderId or keyId."))
                 }
+                if ((mode == "test" && !keyId.startsWith("rzp_test_")) ||
+                    (mode == "live" && !keyId.startsWith("rzp_live_")) ||
+                    mode !in listOf("test", "live")
+                ) {
+                    return@withContext Result.failure(IllegalStateException("Worker key/mode mismatch detected."))
+                }
+                if (currency != "INR" || returnedInr != amountInr || returnedPaise != amountInr * 100L) {
+                    return@withContext Result.failure(IllegalStateException("Order amount mismatch detected. Checkout cancelled for safety."))
+                }
+
                 Result.success(
                     RazorpayOrderResponse(
                         orderId = orderId,
                         keyId = keyId,
-                        amountPaise = json.optLong("amountPaise", amountInr * 100L),
-                        amountInr = json.optLong("amountInr", amountInr),
-                        currency = json.optString("currency", "INR"),
+                        amountPaise = returnedPaise,
+                        amountInr = returnedInr,
+                        currency = currency,
                         receipt = json.optString("receipt", invoiceNumber),
-                        mode = json.optString("mode", "test")
+                        paymentDocId = json.optString("paymentDocId", paymentDocId),
+                        enquiryId = json.optString("enquiryId", enquiryId),
+                        mode = mode
                     )
                 )
             }
@@ -176,17 +229,24 @@ object RazorpayBackendClient {
         orderId: String,
         paymentId: String,
         signature: String,
-        expectedAmountInr: Long
+        expectedAmountInr: Long,
+        paymentDocId: String,
+        enquiryId: String
     ): Result<RazorpayVerificationResponse> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = normalizeAndValidateBaseUrl(rawBaseUrl)
                 ?: return@withContext Result.failure(IllegalArgumentException("Razorpay Worker URL is not configured."))
+            if (!orderIdRegex.matches(orderId) || !paymentIdRegex.matches(paymentId) || !signatureHexRegex.matches(signature)) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid Razorpay payment confirmation data."))
+            }
             val token = getFirebaseIdToken()
             val payload = JSONObject().apply {
                 put("orderId", orderId)
                 put("paymentId", paymentId)
                 put("signature", signature)
                 put("expectedAmountInr", expectedAmountInr)
+                put("paymentDocId", paymentDocId)
+                put("enquiryId", enquiryId)
             }
             val req = Request.Builder()
                 .url("$baseUrl/verify-payment")
@@ -194,21 +254,37 @@ object RazorpayBackendClient {
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = readBoundedBody(res)
                 val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
                 if (!res.isSuccessful || !json.optBoolean("verified", false)) {
                     val err = json.optString("error").ifBlank { "Payment verification failed (HTTP ${res.code})" }
                     return@withContext Result.failure(IllegalStateException(err))
                 }
+                val verifiedOrderId = json.optString("orderId", "")
+                val verifiedPayId = json.optString("paymentId", "")
+                val verifiedAmount = json.optLong("amountInr", -1L)
+                val verifiedDocId = json.optString("paymentDocId", "")
+                val verifiedEnqId = json.optString("enquiryId", "")
+                if (verifiedOrderId != orderId || verifiedPayId != paymentId || verifiedAmount != expectedAmountInr) {
+                    return@withContext Result.failure(IllegalStateException("Verified payment details did not match invoice."))
+                }
+                if (verifiedDocId.isNotBlank() && verifiedDocId != paymentDocId) {
+                    return@withContext Result.failure(IllegalStateException("Verified payment belongs to a different invoice."))
+                }
+                if (verifiedEnqId.isNotBlank() && verifiedEnqId != enquiryId) {
+                    return@withContext Result.failure(IllegalStateException("Verified payment belongs to a different legal matter."))
+                }
                 Result.success(
                     RazorpayVerificationResponse(
                         verified = true,
-                        orderId = json.optString("orderId", orderId),
-                        paymentId = json.optString("paymentId", paymentId),
+                        orderId = verifiedOrderId,
+                        paymentId = verifiedPayId,
                         signature = json.optString("signature", signature),
                         status = json.optString("status", "captured"),
-                        amountInr = json.optLong("amountInr", expectedAmountInr),
+                        amountInr = verifiedAmount,
                         method = json.optString("method", "unknown"),
+                        paymentDocId = verifiedDocId,
+                        enquiryId = verifiedEnqId,
                         mode = json.optString("mode", "test")
                     )
                 )

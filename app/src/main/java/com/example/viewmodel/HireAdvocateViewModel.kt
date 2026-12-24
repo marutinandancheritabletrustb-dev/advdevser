@@ -65,6 +65,7 @@ import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
 import com.example.data.MilestoneStatus
 import com.example.data.PAYOUT_CLEARING_MILLIS
+import com.example.data.PaymentGatewayProvider
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutMethod
@@ -1612,8 +1613,16 @@ class HireAdvocateViewModel(
         milestoneId: String? = null,
         milestoneTitle: String? = null
     ) {
+        if (!complianceConfig.value.paymentsModuleEnabled) {
+            showMessage("Payments module is currently paused by Super Admin.")
+            return
+        }
+        val role = (userProfileState.value as? UiState.Success)?.data?.role ?: ""
+        if (role != "ADMIN" && (role != "ADVOCATE" || enquiry.advocateId != currentUserId)) {
+            showMessage("Only the assigned Advocate or Super Admin can issue an invoice.")
+            return
+        }
         viewModelScope.launch {
-            val role = (userProfileState.value as? UiState.Success)?.data?.role ?: "ADVOCATE"
             repository.createPaymentRecord(enquiry, amountInr, description, role, applyGst18, milestoneId, milestoneTitle)
                 .onSuccess { showMessage("Pro GST Invoice recorded (Sandbox Mode).") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to record invoice") }
@@ -1629,6 +1638,14 @@ class HireAdvocateViewModel(
         payerHint: String = "",
         idempotencyKey: String? = null
     ) {
+        if (!complianceConfig.value.paymentsModuleEnabled) {
+            showMessage("Payments module is currently paused by Super Admin.")
+            return
+        }
+        if (enquiry.clientId != currentUserId) {
+            showMessage("Only the client on this matter can authorize milestone escrow funding.")
+            return
+        }
         viewModelScope.launch {
             val providerWire = complianceConfig.value.paymentGatewayProvider
             repository.clientFundEscrowForMilestone(
@@ -1653,6 +1670,14 @@ class HireAdvocateViewModel(
         payerHint: String = "",
         idempotencyKey: String? = null
     ) {
+        if (!complianceConfig.value.paymentsModuleEnabled) {
+            showMessage("Payments module is currently paused by Super Admin.")
+            return
+        }
+        if (payment.clientId != currentUserId) {
+            showMessage("Only the billed client can fund this invoice.")
+            return
+        }
         viewModelScope.launch {
             val providerWire = complianceConfig.value.paymentGatewayProvider
             repository.clientFundPendingInvoiceEscrow(
@@ -1675,19 +1700,42 @@ class HireAdvocateViewModel(
 
     fun startRazorpayCheckoutForPendingInvoice(activity: Activity, payment: PaymentRecord) {
         if (_razorpayBusy.value) return
+        if (!complianceConfig.value.paymentsModuleEnabled) {
+            showMessage("Payments module is currently paused by Super Admin.")
+            return
+        }
+        if (PaymentGatewayProvider.fromWire(complianceConfig.value.paymentGatewayProvider) != PaymentGatewayProvider.RAZORPAY) {
+            showMessage("Razorpay gateway is not currently enabled by Super Admin.")
+            return
+        }
+        if (payment.clientId != currentUserId) {
+            showMessage("Only the billed client can pay this invoice.")
+            return
+        }
+        if (PaymentStatus.fromWire(payment.status) != PaymentStatus.PENDING) {
+            showMessage("Invoice ${payment.invoiceNumber} is already funded or settled.")
+            return
+        }
         val workerUrl = complianceConfig.value.razorpayWorkerUrl.trim()
         if (RazorpayBackendClient.normalizeAndValidateBaseUrl(workerUrl) == null) {
             showMessage("Razorpay Cloudflare Worker URL is not configured yet. Ask Admin to set it in Admin → Payments.")
             return
         }
+        val callerUid = currentUserId
+        if (callerUid.isBlank()) {
+            showMessage("Please sign in to proceed with Razorpay checkout.")
+            return
+        }
         viewModelScope.launch {
             _razorpayBusy.value = true
             val idemKey = PaymentGatewayRegistry.newIdempotencyKey()
+            val expectedAmountInr = payment.effectiveTotalInr
             val orderRes = RazorpayBackendClient.createOrder(
                 rawBaseUrl = workerUrl,
-                amountInr = payment.effectiveTotalInr,
+                amountInr = expectedAmountInr,
                 invoiceNumber = payment.invoiceNumber,
                 enquiryId = payment.enquiryId,
+                paymentDocId = payment.id,
                 milestoneId = payment.milestoneId,
                 idempotencyKey = idemKey
             )
@@ -1697,10 +1745,17 @@ class HireAdvocateViewModel(
                 showMessage(orderRes.exceptionOrNull()?.localizedMessage ?: "Could not create Razorpay order.")
                 return@launch
             }
+            if (order.amountInr != expectedAmountInr || order.amountPaise != expectedAmountInr * 100L) {
+                _razorpayBusy.value = false
+                showMessage("Order amount mismatch detected. Checkout cancelled for safety.")
+                return@launch
+            }
             RazorpayCheckoutBridge.beginSession(
                 PendingRazorpaySession(
                     payment = payment,
+                    callerUid = callerUid,
                     orderId = order.orderId,
+                    expectedAmountInr = expectedAmountInr,
                     idempotencyKey = idemKey,
                     workerUrl = workerUrl,
                     mode = order.mode
@@ -1724,6 +1779,7 @@ class HireAdvocateViewModel(
                     put("notes", JSONObject().apply {
                         put("invoiceNumber", payment.invoiceNumber)
                         put("enquiryId", payment.enquiryId)
+                        put("paymentDocId", payment.id)
                     })
                 }
                 checkout.open(activity, options)
@@ -1741,9 +1797,29 @@ class HireAdvocateViewModel(
             _razorpayBusy.value = false
             return
         }
+        if (session.isExpired()) {
+            _razorpayBusy.value = false
+            showMessage("Checkout session expired for security. Please start a fresh payment.")
+            return
+        }
+        if (session.callerUid != currentUserId || session.payment.clientId != currentUserId) {
+            _razorpayBusy.value = false
+            showMessage("Account mismatch detected on payment callback. No invoice updated.")
+            return
+        }
+        if (session.expectedAmountInr != session.payment.effectiveTotalInr) {
+            _razorpayBusy.value = false
+            showMessage("Invoice amount mismatch detected on callback. No invoice updated.")
+            return
+        }
         val payId = paymentData?.paymentId?.takeIf { it.isNotBlank() } ?: razorpayPaymentId.orEmpty()
         val ordId = paymentData?.orderId?.takeIf { it.isNotBlank() } ?: session.orderId
         val sig = paymentData?.signature.orEmpty()
+        if (ordId != session.orderId) {
+            _razorpayBusy.value = false
+            showMessage("Order ID mismatch detected. No invoice updated.")
+            return
+        }
         if (payId.isBlank() || sig.isBlank()) {
             _razorpayBusy.value = false
             showMessage("Razorpay response missing payment ID or signature. No invoice updated.")
@@ -1755,7 +1831,9 @@ class HireAdvocateViewModel(
                 orderId = ordId,
                 paymentId = payId,
                 signature = sig,
-                expectedAmountInr = session.payment.effectiveTotalInr
+                expectedAmountInr = session.expectedAmountInr,
+                paymentDocId = session.payment.id,
+                enquiryId = session.payment.enquiryId
             )
             val verified = verifyRes.getOrNull()
             if (verified == null) {
@@ -1766,7 +1844,8 @@ class HireAdvocateViewModel(
             repository.clientRecordVerifiedRazorpayFunding(
                 payment = session.payment,
                 verification = verified,
-                idempotencyKey = session.idempotencyKey
+                idempotencyKey = session.idempotencyKey,
+                expectedOrderId = session.orderId
             ).onSuccess {
                 showMessage("Razorpay ${verified.mode.uppercase()} payment verified! Ref: ${verified.paymentId}")
             }.onFailure {
@@ -2075,6 +2154,10 @@ class HireAdvocateViewModel(
     }
 
     fun requestPayoutWithdrawal(method: PayoutMethod, amountInr: Long) {
+        if (!complianceConfig.value.paymentsModuleEnabled) {
+            showMessage("Payments and payouts are currently paused by Super Admin.")
+            return
+        }
         viewModelScope.launch {
             val advocateName = (myAdvocateProfileState.value as? UiState.Success)?.data?.fullName
                 ?.takeIf { it.isNotBlank() }

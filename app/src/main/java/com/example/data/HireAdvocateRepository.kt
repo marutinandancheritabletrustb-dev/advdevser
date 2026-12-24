@@ -1922,6 +1922,12 @@ class HireAdvocateRepository(
         val path = "payments/$paymentId"
         return try {
             val uid = requireUserId()
+            require(actorRole == "ADMIN" || uid == enquiry.advocateId) {
+                "Only the assigned Advocate or Super Admin can issue an invoice."
+            }
+            require(enquiry.participantUids.contains(enquiry.clientId) && enquiry.participantUids.contains(enquiry.advocateId)) {
+                "Matter participant records are incomplete."
+            }
             if (EnquiryStatus.fromWire(enquiry.status).terminal() && actorRole != "ADMIN") {
                 return Result.failure(IllegalStateException("Cannot issue a new invoice after work is completed or closed."))
             }
@@ -2369,7 +2375,8 @@ class HireAdvocateRepository(
     suspend fun clientRecordVerifiedRazorpayFunding(
         payment: PaymentRecord,
         verification: RazorpayVerificationResponse,
-        idempotencyKey: String
+        idempotencyKey: String,
+        expectedOrderId: String? = null
     ): Result<PaymentRecord> {
         val path = "payments/${payment.id}"
         return try {
@@ -2378,6 +2385,25 @@ class HireAdvocateRepository(
             require(verification.verified) { "Razorpay payment was not verified by server." }
             require(PaymentStatus.fromWire(payment.status) == PaymentStatus.PENDING) {
                 "Invoice ${payment.invoiceNumber} is already funded or settled."
+            }
+            require(verification.amountInr == payment.effectiveTotalInr) {
+                "Verified payment amount (₹${verification.amountInr}) does not match invoice total (₹${payment.effectiveTotalInr})."
+            }
+            require(expectedOrderId.isNullOrBlank() || verification.orderId == expectedOrderId) {
+                "Verified Razorpay order ID does not match the active checkout session."
+            }
+            require(verification.paymentDocId.isBlank() || verification.paymentDocId == payment.id) {
+                "Verified payment belongs to a different invoice."
+            }
+            require(verification.enquiryId.isBlank() || verification.enquiryId == payment.enquiryId) {
+                "Verified payment belongs to a different matter."
+            }
+            require(
+                Regex("^order_[A-Za-z0-9]+$").matches(verification.orderId) &&
+                    Regex("^pay_[A-Za-z0-9]+$").matches(verification.paymentId) &&
+                    Regex("^[a-fA-F0-9]{64}$").matches(verification.signature)
+            ) {
+                "Razorpay confirmation payload format is invalid."
             }
             val methodWire = when (verification.method.lowercase()) {
                 "upi" -> SandboxPaymentMethod.SANDBOX_UPI.wireValue
@@ -2457,6 +2483,39 @@ class HireAdvocateRepository(
                 enquiryId = payment.enquiryId,
                 paymentId = payment.id
             )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = payment.clientId,
+                recipientName = payment.clientName,
+                recipientRole = "CLIENT",
+                headline = "Razorpay Escrow Receipt: Rs. ${payment.effectiveTotalInr} (${payment.invoiceNumber})",
+                introLine = "Your ${verification.mode.uppercase()} payment has been verified with Razorpay and locked safely in Escrow Vault.",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Advocate" to payment.advocateName,
+                    "Amount Verified" to "Rs. ${payment.effectiveTotalInr}",
+                    "Razorpay Order" to verification.orderId,
+                    "Razorpay Payment" to verification.paymentId,
+                    "Ledger Seal" to SecurityEngine.shortHash(nextHash)
+                ),
+                referenceId = payment.id
+            )
+            queueTransactionalEmail(
+                eventType = EmailEventType.PAYMENT_FUNDED,
+                recipientUid = payment.advocateId,
+                recipientName = payment.advocateName,
+                recipientRole = "ADVOCATE",
+                headline = "Payment Verified in Escrow: Rs. ${payment.effectiveTotalInr}",
+                introLine = "${payment.clientName} funded invoice ${payment.invoiceNumber} via Razorpay (${verification.mode.uppercase()} mode).",
+                details = listOf(
+                    "Invoice Number" to payment.invoiceNumber,
+                    "Client" to payment.clientName,
+                    "Amount Verified" to "Rs. ${payment.effectiveTotalInr}",
+                    "Razorpay Ref" to verification.paymentId,
+                    "Platform Fee" to "Rs. 0"
+                ),
+                referenceId = payment.id
+            )
             Result.success(
                 payment.copy(
                     status = PaymentStatus.ESCROW_FUNDED.wireValue,
@@ -2486,6 +2545,13 @@ class HireAdvocateRepository(
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
+            require(uid == payment.clientId) { "Only the client can release escrow funds." }
+            require(PaymentStatus.fromWire(payment.status) == PaymentStatus.ESCROW_FUNDED) {
+                "Only funded escrow invoices can be released."
+            }
+            require(payment.effectiveRefundedInr == 0L) {
+                "Cannot release escrow after a refund has already been issued."
+            }
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = payment.id,
@@ -2594,8 +2660,16 @@ class HireAdvocateRepository(
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
+            require(uid == payment.advocateId) { "Only the assigned Advocate can issue a credit-note refund." }
+            val currentStatus = PaymentStatus.fromWire(payment.status)
+            require(currentStatus !in listOf(PaymentStatus.PENDING, PaymentStatus.REFUNDED, PaymentStatus.RESOLVED)) {
+                "This invoice cannot be refunded in its current status (${currentStatus.label})."
+            }
             val total = payment.effectiveTotalInr
             require(refundAmountInr in 1L..total) { "Refund amount must be between ₹1 and ₹$total." }
+            require(refundAmountInr > payment.effectiveRefundedInr) {
+                "Cumulative refund must be greater than the already refunded amount (₹${payment.effectiveRefundedInr})."
+            }
             require(refundReason.trim().length >= 5) { "Please state a clear refund reason (min 5 chars)." }
             val nextStatus = if (refundAmountInr >= total) PaymentStatus.REFUNDED else PaymentStatus.PARTIALLY_REFUNDED
             val creditNote = "CN-${(100000..999999).random()}"
@@ -2715,6 +2789,10 @@ class HireAdvocateRepository(
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
+            require(uid == payment.clientId) { "Only the billed client can update this payment." }
+            require(!PaymentStatus.fromWire(payment.status).isTerminal()) {
+                "Closed or fully refunded invoices cannot be modified."
+            }
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = payment.id,
@@ -2822,6 +2900,10 @@ class HireAdvocateRepository(
         val path = "payments/${payment.id}"
         return try {
             val uid = requireUserId()
+            require(uid == payment.advocateId) { "Only the assigned Advocate can acknowledge receipt." }
+            require(PaymentStatus.fromWire(payment.status) == PaymentStatus.PENDING) {
+                "Only pending invoices can be marked as directly received."
+            }
             val prevHash = payment.ledgerHash ?: "GENESIS"
             val nextHash = SecurityEngine.computePaymentLedgerHash(
                 paymentId = payment.id,
@@ -3863,8 +3945,70 @@ class HireAdvocateRepository(
             require(amountInr >= PAYOUT_MIN_AMOUNT_INR) {
                 "Minimum withdrawal amount is ₹$PAYOUT_MIN_AMOUNT_INR."
             }
-            require(amountInr <= availableBalanceInr) {
-                "Requested amount (₹$amountInr) exceeds your Available to Withdraw balance (₹$availableBalanceInr)."
+            val methodSnap = db.collection("payout_methods").document(method.id).get().await()
+            require(methodSnap.exists() && methodSnap.getString("advocateId") == uid) {
+                "Selected payout method could not be verified on your account."
+            }
+
+            // Recompute cleared withdrawable balance fresh from Firestore to prevent stale-UI overdrafts
+            val paySnap = db.collection("payments")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val freshPayments = paySnap.documents.mapNotNull { doc ->
+                doc.toObject(PaymentRecord::class.java)?.copy(id = doc.id)
+            }
+            val wdSnap = db.collection("withdrawals")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val freshWithdrawals = wdSnap.documents.mapNotNull { doc ->
+                doc.toObject(PayoutWithdrawal::class.java)?.copy(id = doc.id)
+            }
+            val dispSnap = db.collection("disputes")
+                .whereArrayContains("participantUids", uid)
+                .get()
+                .await()
+            val freshDisputes = dispSnap.documents.mapNotNull { doc ->
+                doc.toObject(EscrowDispute::class.java)?.copy(id = doc.id)
+            }.groupBy { it.paymentId }
+
+            val nowMs = System.currentTimeMillis()
+            val freshClearedInr = freshPayments.sumOf { pay ->
+                val st = PaymentStatus.fromWire(pay.status)
+                val wasFunded = pay.escrowFundedAt != null || pay.releasedAt != null || !pay.gatewayTransactionId.isNullOrBlank()
+                val isEligible = st == PaymentStatus.RELEASED ||
+                    st == PaymentStatus.PAID ||
+                    st == PaymentStatus.PARTIALLY_REFUNDED ||
+                    (st == PaymentStatus.RESOLVED && wasFunded)
+                val net = pay.netReleasedInr
+                val linkedDisputes = freshDisputes[pay.id].orEmpty()
+                val frozenByDispute = linkedDisputes.any { d ->
+                    !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+                }
+                val coolingOffMax = linkedDisputes.maxOfOrNull { it.coolingOffUntilMillis } ?: 0L
+                if (!isEligible || net <= 0L || frozenByDispute) {
+                    0L
+                } else {
+                    val releasedMs = (pay.releasedAt ?: pay.updatedAt ?: pay.createdAt)?.toDate()?.time ?: nowMs
+                    val unlockAtMs = maxOf(releasedMs + PAYOUT_CLEARING_MILLIS, coolingOffMax)
+                    val cleared = ((pay.clearingReleasedEarly == true) && nowMs >= coolingOffMax) || (nowMs >= unlockAtMs)
+                    if (cleared) net else 0L
+                }
+            }
+            val freshReservedInr = freshWithdrawals
+                .filter {
+                    WithdrawalStatus.fromWire(it.status) in listOf(
+                        WithdrawalStatus.REQUESTED,
+                        WithdrawalStatus.PROCESSING,
+                        WithdrawalStatus.SETTLED
+                    )
+                }
+                .sumOf { it.amountInr }
+            val freshAvailableInr = (freshClearedInr - freshReservedInr).coerceAtLeast(0L)
+            val authoritativeAvailable = minOf(availableBalanceInr.coerceAtLeast(0L), freshAvailableInr)
+            require(amountInr <= authoritativeAvailable) {
+                "Requested amount (₹$amountInr) exceeds your verified Available to Withdraw balance (₹$authoritativeAvailable)."
             }
 
             val cleanAdvName = advocateName.trim().ifBlank { "Advocate" }.take(120)
@@ -3951,6 +4095,9 @@ class HireAdvocateRepository(
         val path = "withdrawals/${withdrawal.id}"
         return try {
             val uid = requireUserId()
+            require(uid == withdrawal.advocateId) {
+                "Only the requesting Advocate can cancel this withdrawal."
+            }
             require(WithdrawalStatus.fromWire(withdrawal.status) == WithdrawalStatus.REQUESTED) {
                 "Only requests in REQUESTED state can be cancelled."
             }
@@ -4018,8 +4165,8 @@ class HireAdvocateRepository(
             val cleanReject = rejectionReason?.trim()?.take(600)?.takeIf { it.isNotBlank() }
 
             if (nextStatus == WithdrawalStatus.SETTLED) {
-                require(cleanUtr != null && cleanUtr.length >= 4) {
-                    "A valid Bank/UPI UTR Reference Number (min 4 chars) is required to mark Settled."
+                require(cleanUtr != null && cleanUtr.length >= 4 && Regex("^[A-Za-z0-9/_-]{4,40}$").matches(cleanUtr)) {
+                    "A valid Bank/UPI UTR Reference Number (4-40 letters/digits/'-'/'_'/'/', no spaces) is required to mark Settled."
                 }
             }
             if (nextStatus == WithdrawalStatus.REJECTED) {

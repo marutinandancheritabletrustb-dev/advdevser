@@ -269,16 +269,30 @@ fun EscrowPaymentHubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Science, contentDescription = "Sandbox Test Mode", tint = semantic.onGoldBg)
+                        val rzpReady = activeGatewayProvider == PaymentGatewayProvider.RAZORPAY &&
+                            razorpayWorkerUrl.trim().startsWith("https://")
+                        Icon(
+                            imageVector = if (rzpReady) Icons.Filled.Verified else Icons.Filled.Science,
+                            contentDescription = if (rzpReady) "Razorpay Test Mode Ready" else "Sandbox Test Mode",
+                            tint = semantic.onGoldBg
+                        )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "SANDBOX TESTING ONLY — ₹0 Real Money Charged",
+                                text = if (rzpReady) {
+                                    "RAZORPAY TEST MODE READY — ₹0 Real Money Charged"
+                                } else {
+                                    "SANDBOX TESTING ONLY — ₹0 Real Money Charged"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.onGoldBg
                             )
                             Text(
-                                text = "Active Slot: ${activeGatewayProvider.displayName} • PBKDF2 PIN Gate • Idempotency Protection • SHA-256 Tamper-Evident Receipts. Ready for future live gateway keys.",
+                                text = if (rzpReady) {
+                                    "Active Slot: ${activeGatewayProvider.displayName} • Server HMAC-SHA256 Verified • PBKDF2 PIN Gate • SHA-256 Tamper-Evident Receipts."
+                                } else {
+                                    "Active Slot: ${activeGatewayProvider.displayName} • PBKDF2 PIN Gate • Idempotency Protection • SHA-256 Tamper-Evident Receipts. Ready for future live gateway keys."
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.onGoldBg.copy(alpha = 0.88f)
                             )
@@ -1158,6 +1172,29 @@ private fun ProPaymentLedgerCard(
                     }
 
                     else -> Unit
+                }
+            } else if (!isClient && !isAdvocate) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Read-Only Coordinator View",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Agent Coordinator View — Client authorizes Escrow & Release",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             if (isClient && (status == PaymentStatus.DISPUTED || status == PaymentStatus.REFUND_REQUESTED)) {

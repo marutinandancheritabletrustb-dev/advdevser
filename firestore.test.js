@@ -3780,3 +3780,353 @@ test("Private Advocate Case Diary: strict owner isolation & validation + synced 
   // Owner can delete own diary record
   await assertSucceeds(advDb.collection("case_diary").doc("diary_001").delete());
 });
+
+test("Deep Payment Security Audit: blocks GST math tampering, forged Razorpay proofs, invoice inflation+PAID, refund rollback, payout badge takeover, non-sandbox withdrawals, SSRF worker URL, and dispute split spoofing", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const agentDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: "marutinandancheritabletrustb@gmail.com", email_verified: true }).firestore();
+  const now = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("enquiries").doc("enq_sec_pay").set(makeEnquiryPayload({ status: "CONFIRMED" }));
+    await db.collection("enquiries").doc("enq_sec_pay").collection("milestones").doc("ms_sec_1").set({
+      enquiryId: "enq_sec_pay",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      orderIndex: 1,
+      title: "Drafting Petition",
+      scopeDescription: "Draft and review civil petition",
+      amountInr: 10000,
+      status: "PROPOSED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("enquiries").doc("enq_sec_pay").collection("milestones").doc("ms_sec_funded").set({
+      enquiryId: "enq_sec_pay",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      orderIndex: 2,
+      title: "Already Funded Stage",
+      scopeDescription: "Already funded milestone stage",
+      amountInr: 5000,
+      status: "ESCROW_FUNDED",
+      revisionsUsed: 0,
+      maxRevisions: 2,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("payout_methods").doc("pm_sec_verified").set({
+      advocateId: ADVOCATE_UID,
+      methodType: "BANK_ACCOUNT",
+      accountHolderName: "Adv. Meera Desai",
+      bankName: "State Bank of India",
+      accountNumberMasked: "XXXX-XXXX-1234",
+      accountNumberLast4: "1234",
+      ifscCode: "SBIN0001234",
+      accountType: "SAVINGS",
+      defaultMethod: true,
+      verifiedByAdmin: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const baseInv = {
+    enquiryId: "enq_sec_pay",
+    clientId: CLIENT_UID,
+    clientName: "Aarav Patel",
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    invoiceNumber: "INV-SEC-001",
+    amountInr: 11800,
+    baseAmountInr: 10000,
+    gstRatePercent: 18,
+    gstAmountInr: 1800,
+    totalAmountInr: 11800,
+    refundedAmountInr: 0,
+    direction: "CLIENT_TO_ADVOCATE",
+    description: "Drafting Petition Fee",
+    status: "PENDING",
+    sandboxMode: true,
+    lastActorUid: ADVOCATE_UID,
+    participantUids: [CLIENT_UID, ADVOCATE_UID],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // 1. GST math tampering blocked (18% rate with ₹0 GST)
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_bad_gst").set({
+      ...baseInv,
+      gstAmountInr: 0,
+      totalAmountInr: 10000,
+      amountInr: 10000,
+    })
+  );
+  // Spoofed lastActorUid blocked
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_spoof_actor").set({
+      ...baseInv,
+      lastActorUid: CLIENT_UID,
+    })
+  );
+  // Valid invoice SUCCEEDS
+  await assertSucceeds(advDb.collection("payments").doc("pay_sec_1").set(baseInv));
+
+  // 2. Advocate CANNOT inflate amount AND mark PAID in the same write
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_1").update({
+      amountInr: 23600,
+      baseAmountInr: 20000,
+      gstAmountInr: 3600,
+      totalAmountInr: 23600,
+      status: "PAID",
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 3. Client CANNOT fund already-funded milestone or spoof Razorpay live proof
+  await assertFails(
+    clientDb.collection("payments").doc("pay_sec_ms_reuse").set({
+      ...baseInv,
+      status: "ESCROW_FUNDED",
+      milestoneId: "ms_sec_funded",
+      baseAmountInr: 5000,
+      gstRatePercent: 0,
+      gstAmountInr: 0,
+      totalAmountInr: 5000,
+      amountInr: 5000,
+      lastActorUid: CLIENT_UID,
+    })
+  );
+  await assertFails(
+    clientDb.collection("payments").doc("pay_sec_1").update({
+      status: "ESCROW_FUNDED",
+      gatewayProvider: "RAZORPAY",
+      sandboxMode: false,
+      gatewayOrderId: "order_FAKE123",
+      gatewayTransactionId: "pay_FAKE123",
+      gatewaySignature: "not-a-valid-hex-sig",
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+  // Valid Razorpay test proof (order_ / pay_ / 64-hex) SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("payments").doc("pay_sec_1").update({
+      status: "ESCROW_FUNDED",
+      gatewayProvider: "RAZORPAY",
+      sandboxMode: true,
+      gatewayOrderId: "order_TestValid12345",
+      gatewayTransactionId: "pay_TestValid67890",
+      gatewaySignature: "a".repeat(64),
+      escrowFundedAt: pastDate(2000),
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 4. Agent (non-participant) CANNOT mutate or read payment
+  await assertFails(agentDb.collection("payments").doc("pay_sec_1").get());
+  await assertFails(
+    agentDb.collection("payments").doc("pay_sec_1").update({
+      status: "RELEASED",
+      lastActorUid: OTHER_UID,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 5. Refund parity & monotonic increase checks
+  // Full amount marked PARTIALLY_REFUNDED DENIED
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_1").update({
+      status: "PARTIALLY_REFUNDED",
+      refundedAmountInr: 11800,
+      refundReason: "Full refund wrong status",
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(1400),
+    })
+  );
+  // Partial refund marked REFUNDED DENIED
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_1").update({
+      status: "REFUNDED",
+      refundedAmountInr: 5000,
+      refundReason: "Partial refund wrong status",
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(1400),
+    })
+  );
+  // Valid partial refund SUCCEEDS
+  await assertSucceeds(
+    advDb.collection("payments").doc("pay_sec_1").update({
+      status: "PARTIALLY_REFUNDED",
+      direction: "ADVOCATE_TO_CLIENT",
+      refundedAmountInr: 5000,
+      refundReason: "Agreed partial adjustment",
+      creditNoteNumber: "CN-123456",
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(1300),
+    })
+  );
+  // Refund rollback (5000 -> 3000) DENIED
+  await assertFails(
+    advDb.collection("payments").doc("pay_sec_1").update({
+      status: "PARTIALLY_REFUNDED",
+      refundedAmountInr: 3000,
+      refundReason: "Attempting rollback",
+      lastActorUid: ADVOCATE_UID,
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // 6. Payout method verified-badge takeover BLOCKED
+  await assertFails(
+    advDb.collection("payout_methods").doc("pm_sec_verified").update({
+      ifscCode: "HDFC0009999",
+      accountNumberLast4: "9999",
+      accountNumberMasked: "XXXX-XXXX-9999",
+      verifiedByAdmin: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Toggling defaultMethod keeps verifiedByAdmin=true
+  await assertSucceeds(
+    advDb.collection("payout_methods").doc("pm_sec_verified").update({
+      defaultMethod: false,
+      updatedAt: pastDate(900),
+    })
+  );
+  // Editing bank details WITH verifiedByAdmin=false SUCCEEDS (re-triggers Admin review)
+  await assertSucceeds(
+    advDb.collection("payout_methods").doc("pm_sec_verified").update({
+      ifscCode: "HDFC0009999",
+      accountNumberLast4: "9999",
+      accountNumberMasked: "XXXX-XXXX-9999",
+      verifiedByAdmin: false,
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // 7. Invalid IFSC and non-sandbox withdrawal creation BLOCKED
+  await assertFails(
+    advDb.collection("payout_methods").doc("pm_sec_bad_ifsc").set({
+      advocateId: ADVOCATE_UID,
+      methodType: "BANK_ACCOUNT",
+      accountHolderName: "Adv. Meera Desai",
+      bankName: "Fake Bank",
+      accountNumberMasked: "XXXX-XXXX-1111",
+      accountNumberLast4: "1111",
+      ifscCode: "BAD12345678",
+      defaultMethod: false,
+      verifiedByAdmin: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    advDb.collection("withdrawals").doc("wdr_sec_live").set({
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      payoutMethodId: "pm_sec_verified",
+      methodType: "BANK_ACCOUNT",
+      destinationLabel: "SBI •••• 9999",
+      accountHolderName: "Adv. Meera Desai",
+      ifscCode: "HDFC0009999",
+      amountInr: 1000,
+      platformFeeInr: 0,
+      netPayoutInr: 1000,
+      status: "REQUESTED",
+      sandboxMode: false,
+      lastActorUid: ADVOCATE_UID,
+      requestedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 8. Admin SSRF razorpayWorkerUrl BLOCKED, valid HTTPS Worker domain SUCCEEDS
+  await assertFails(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: true,
+      paymentGatewayProvider: "RAZORPAY",
+      razorpayWorkerUrl: "https://127.0.0.1:8080/internal",
+      updatedBy: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("platform_config").doc("compliance").set({
+      marketplaceProposalsEnabled: true,
+      paymentsModuleEnabled: true,
+      paidRankingEnabled: false,
+      publicRatingsEnabled: true,
+      agentCommissionEnabled: false,
+      advocatePhotosPublic: true,
+      paymentGatewayProvider: "RAZORPAY",
+      razorpayWorkerUrl: "https://hire-advocate-razorpay.rinammakwana.workers.dev",
+      updatedBy: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 9. Dispute immutable field & mutual split tamper BLOCKED
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("disputes").doc("dsp_sec_1").set({
+      caseNumber: "DSP-2026-SEC1",
+      paymentId: "pay_sec_1",
+      enquiryId: "enq_sec_pay",
+      matterTitle: "Bail Drafting Dispute",
+      clientId: CLIENT_UID,
+      advocateId: ADVOCATE_UID,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      filedByUid: CLIENT_UID,
+      filedByRole: "CLIENT",
+      reasonCategory: "FEE_BILLING_MISMATCH",
+      issueSummary: "Disputing milestone drafting deliverables for review.",
+      stage: "STAGE_2_NEGOTIATION",
+      disputedTotalInr: 11800,
+      proposedClientRefundInr: 4000,
+      proposedAdvocateReleaseInr: 7800,
+      lastOfferByUid: ADVOCATE_UID,
+      arbitrationFeeInr: 0,
+      evidenceLocked: false,
+      chargebackHold: false,
+      privilegeRedactionConfirmed: true,
+      statutoryRightsPreserved: true,
+      sandboxMode: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+  await assertFails(
+    clientDb.collection("disputes").doc("dsp_sec_1").update({
+      stage: "RESOLVED_MUTUAL",
+      finalClientRefundInr: 10000,
+      finalAdvocateReleaseInr: 1800,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    clientDb.collection("disputes").doc("dsp_sec_1").update({
+      stage: "RESOLVED_MUTUAL",
+      finalClientRefundInr: 4000,
+      finalAdvocateReleaseInr: 7800,
+      updatedAt: pastDate(400),
+    })
+  );
+});
+

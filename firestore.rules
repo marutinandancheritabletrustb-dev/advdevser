@@ -97,8 +97,42 @@ service cloud.firestore {
     function paymentAmountsLocked(d, old) {
       return d.amountInr == old.amountInr &&
              d.get('baseAmountInr', null) == old.get('baseAmountInr', null) &&
+             d.get('gstRatePercent', null) == old.get('gstRatePercent', null) &&
              d.get('gstAmountInr', null) == old.get('gstAmountInr', null) &&
              d.get('totalAmountInr', null) == old.get('totalAmountInr', null);
+    }
+
+    function isValidGstBreakdown(d) {
+      let base = d.get('baseAmountInr', null);
+      let gstRate = d.get('gstRatePercent', null);
+      let gst = d.get('gstAmountInr', null);
+      let tot = d.get('totalAmountInr', null);
+      return (base == null || (base is int && base >= 1 && base <= 50000000)) &&
+             (gstRate == null || gstRate in [0, 18]) &&
+             (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
+             (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
+             (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
+             (gstRate == null ||
+              (gstRate == 0 && (gst == null || gst == 0)) ||
+              (gstRate == 18 && base != null && gst != null &&
+               (gst * 100) <= (base * 18) && ((gst + 1) * 100) > (base * 18)));
+    }
+
+    function isValidRazorpayFundingProof(d) {
+      return d.get('gatewayProvider', null) != 'RAZORPAY' ||
+             (d.get('sandboxMode', true) == false
+               ? (d.get('gatewayOrderId', '') is string &&
+                  d.get('gatewayOrderId', '').matches('^order_[A-Za-z0-9]+$') &&
+                  d.get('gatewayTransactionId', '') is string &&
+                  d.get('gatewayTransactionId', '').matches('^pay_[A-Za-z0-9]+$') &&
+                  d.get('gatewaySignature', '') is string &&
+                  d.get('gatewaySignature', '').matches('^[a-fA-F0-9]{64}$'))
+               : (d.get('gatewayOrderId', null) == null ||
+                  d.get('gatewayOrderId', '') == '' ||
+                  d.get('gatewayOrderId', '').matches('^ord_(rzp_)?sbx[A-Za-z0-9_]*$') ||
+                  (d.get('gatewayOrderId', '').matches('^order_[A-Za-z0-9]+$') &&
+                   d.get('gatewayTransactionId', '').matches('^pay_[A-Za-z0-9]+$') &&
+                   d.get('gatewaySignature', '').matches('^[a-fA-F0-9]{64}$'))));
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -317,17 +351,14 @@ service cloud.firestore {
              isOptStr(d, 'milestoneId', 128) &&
              isOptStr(d, 'milestoneTitle', 140) &&
              (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
-             (base == null || (base is int && base >= 1 && base <= 50000000)) &&
-             (gstRate == null || gstRate in [0, 18]) &&
-             (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
-             (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
-             (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
+             isValidGstBreakdown(d) &&
              (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot)) &&
              isOptStr(d, 'refundReason', 600) &&
              isOptStr(d, 'creditNoteNumber', 60) &&
              (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
              (sbx == null || sbx is bool) &&
              (gw == null || gw in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
+             isValidRazorpayFundingProof(d) &&
              isOptStr(d, 'gatewayOrderId', 80) &&
              isOptStr(d, 'gatewayTransactionId', 80) &&
              isOptStr(d, 'gatewaySignature', 128) &&
@@ -398,7 +429,7 @@ service cloud.firestore {
              data.advocatePhotosPublic is bool &&
              (data.get('paymentEnvironment', null) == null || data.paymentEnvironment in ['SANDBOX_TESTING', 'LIVE_PRODUCTION']) &&
              (data.get('paymentGatewayProvider', null) == null || data.paymentGatewayProvider in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
-             (data.get('razorpayWorkerUrl', null) == null || (data.razorpayWorkerUrl is string && data.razorpayWorkerUrl.size() <= 240 && (data.razorpayWorkerUrl == '' || data.razorpayWorkerUrl.matches('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$')))) &&
+             (data.get('razorpayWorkerUrl', null) == null || (data.razorpayWorkerUrl is string && data.razorpayWorkerUrl.size() <= 240 && (data.razorpayWorkerUrl == '' || data.razorpayWorkerUrl.matches('^https://[A-Za-z0-9][A-Za-z0-9.-]*\\.[A-Za-z]{2,}(:443)?(/.*)?$')))) &&
              (data.get('requirePaymentPinForAll', null) == null || data.requirePaymentPinForAll is bool) &&
              isOptionalString(data, 'complianceNotice', 600) &&
              (data.get('caseMarketEnabled', null) == null || data.caseMarketEnabled is bool) &&
@@ -896,33 +927,14 @@ service cloud.firestore {
 
     // 4. Two-Way Escrow Payments, GST Invoices, Refunds & Dispute Arbitration
     function isValidPaymentUpdateCore(d) {
-      let base = d.get('baseAmountInr', null);
-      let gstRate = d.get('gstRatePercent', null);
-      let gst = d.get('gstAmountInr', null);
-      let tot = d.get('totalAmountInr', null);
-      let effTot = tot != null ? tot : d.amountInr;
-      let refAmt = d.get('refundedAmountInr', null);
-      let dir = d.get('direction', null);
-      let pm = d.get('paymentMethod', null);
-      let gw = d.get('gatewayProvider', null);
       return d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
              d.description is string && d.description.size() >= 3 && d.description.size() <= 500 &&
-             isValidTimestamp(d.updatedAt) &&
+             d.updatedAt is timestamp && d.updatedAt <= request.time &&
              d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
-             (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
-             (base == null || (base is int && base >= 1 && base <= 50000000)) &&
-             (gstRate == null || gstRate in [0, 18]) &&
-             (gst == null || (gst is int && gst >= 0 && gst <= 10000000)) &&
-             (tot == null || (tot is int && tot >= 1 && tot <= 60000000)) &&
-             (base == null || gst == null || tot == null || (tot == base + gst && d.amountInr == tot)) &&
-             (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot)) &&
-             (pm == null || pm in ['SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE']) &&
-             (d.get('sandboxMode', null) == null || d.sandboxMode is bool) &&
-             (gw == null || gw in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
-             (d.get('clearingReleasedEarly', null) == null || d.clearingReleasedEarly is bool) &&
-             isOptTs(d, 'escrowFundedAt') &&
-             isOptTs(d, 'releasedAt') &&
-             isOptTs(d, 'refundedAt');
+             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+             d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
+             d.get('gatewayProvider', 'SANDBOX_SIMULATOR') in [null, 'SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA'] &&
+             d.get('sandboxMode', true) in [null, true, false];
     }
 
     function paymentIdentityLocked(d, old) {
@@ -935,33 +947,14 @@ service cloud.firestore {
              d.get('milestoneId', null) == old.get('milestoneId', null);
     }
 
-    function canClientUpdatePayment(d, old) {
-      return (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
-              d.diff(old).affectedKeys().hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-             (old.status in ['ESCROW_FUNDED', 'DISPUTED', 'REFUND_REQUESTED'] && d.status == 'RELEASED' &&
-              d.get('refundedAmountInr', 0) == 0 &&
-              d.diff(old).affectedKeys().hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-             (old.status in ['DISPUTED', 'REFUND_REQUESTED'] &&
-              d.get('refundedAmountInr', 0) == 0 &&
-              ((d.status == 'ESCROW_FUNDED' && old.get('escrowFundedAt', null) != null && old.get('releasedAt', null) == null) ||
-               (d.status == 'RELEASED' && old.get('releasedAt', null) != null) ||
-               (d.status == 'PAID' && old.get('escrowFundedAt', null) == null && old.get('releasedAt', null) == null)) &&
-              d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-             (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
-               (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
-              d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
-    }
-
-    function canAdvocateUpdatePayment(d, old) {
-      let refAmt = d.get('refundedAmountInr', 0);
-      return (old.status == 'PENDING' && d.status in ['PENDING', 'PAID'] &&
-              d.diff(old).affectedKeys().hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
-             (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
-              d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
-              refAmt is int &&
-              refAmt >= 1 &&
-              refAmt <= effectivePaymentTotal(old) &&
-              d.diff(old).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']));
+    function isValidMilestoneEscrowCreate(d) {
+      let ms = get(/databases/$(database)/documents/enquiries/$(d.enquiryId)/milestones/$(d.milestoneId)).data;
+      return d.get('milestoneId', null) != null &&
+             d.get('baseAmountInr', null) != null &&
+             ms.amountInr == d.baseAmountInr &&
+             ms.clientId == request.auth.uid &&
+             ms.advocateId == d.advocateId &&
+             ms.status == 'PROPOSED';
     }
 
     function allowPaymentCreate() {
@@ -977,33 +970,90 @@ service cloud.firestore {
              d.advocateId in d.participantUids &&
              isValidTimestamp(d.createdAt) &&
              isValidPaymentUpdateCore(d) &&
+             isValidGstBreakdown(d) &&
              (
-               (d.get('refundedAmountInr', 0) == 0 &&
+               isAdmin() ||
+               (d.get('lastActorUid', request.auth.uid) == request.auth.uid &&
+                d.get('refundedAmountInr', 0) == 0 &&
                 exists(/databases/$(database)/documents/enquiries/$(d.enquiryId)) &&
                 enquiryIsOpen(d.enquiryId) && (
                   (request.auth.uid == d.advocateId && d.status == 'PENDING') ||
                   (request.auth.uid == d.clientId &&
                    d.status == 'ESCROW_FUNDED' &&
-                   d.get('milestoneId', null) != null &&
-                   d.get('baseAmountInr', null) != null &&
-                   get(/databases/$(database)/documents/enquiries/$(d.enquiryId)/milestones/$(d.milestoneId)).data.amountInr == d.baseAmountInr)
-                )) ||
-               isAdmin()
+                   isValidRazorpayFundingProof(d) &&
+                   isValidMilestoneEscrowCreate(d))
+                ))
              );
+    }
+
+    function allowClientPayUpdate(d, old) {
+      return !(old.status in ['REFUNDED', 'RESOLVED']) &&
+             (d.get('lastActorUid', null) == request.auth.uid || d.get('lastActorUid', null) == old.get('lastActorUid', null)) && (
+               (old.status == 'PENDING' && d.status in ['ESCROW_FUNDED', 'PAID'] &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'paymentReference', 'paymentMethod', 'sandboxMode', 'gatewayProvider', 'gatewayOrderId', 'gatewayTransactionId', 'gatewaySignature', 'idempotencyKey', 'escrowFundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
+                d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
+                d.get('gatewayProvider', 'SANDBOX_SIMULATOR') in [null, 'SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA'] &&
+                d.get('sandboxMode', true) in [null, true, false] &&
+                isValidRazorpayFundingProof(d)) ||
+               (old.status in ['ESCROW_FUNDED', 'DISPUTED', 'REFUND_REQUESTED'] && d.status == 'RELEASED' &&
+                old.get('refundedAmountInr', 0) in [null, 0] &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'releasedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+               (old.status in ['DISPUTED', 'REFUND_REQUESTED'] &&
+                old.get('refundedAmountInr', 0) in [null, 0] &&
+                ((d.status == 'ESCROW_FUNDED' && old.get('escrowFundedAt', null) != null && old.get('releasedAt', null) == null) ||
+                 (d.status == 'RELEASED' && old.get('releasedAt', null) != null) ||
+                 (d.status == 'PAID' && old.get('escrowFundedAt', null) == null && old.get('releasedAt', null) == null)) &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+               (((d.status == 'DISPUTED' && old.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED']) ||
+                 (d.status == 'REFUND_REQUESTED' && old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED'])) &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'issueNote', 'refundReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']))
+             );
+    }
+
+    function allowAdvocatePayUpdate(d, old) {
+      return !(old.status in ['REFUNDED', 'RESOLVED']) &&
+             (d.get('lastActorUid', null) == request.auth.uid || d.get('lastActorUid', null) == old.get('lastActorUid', null)) && (
+               (old.status == 'PENDING' && d.status == 'PENDING' &&
+                d.diff(old).affectedKeys().hasOnly(['description', 'amountInr', 'baseAmountInr', 'gstRatePercent', 'gstAmountInr', 'totalAmountInr', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
+                d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
+                isValidGstBreakdown(d)) ||
+               (old.status == 'PENDING' && d.status == 'PAID' &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'paymentReference', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
+               (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
+                d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
+                d.diff(old).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
+                d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+                d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
+                ('refundedAmountInr' in d) && d.refundedAmountInr is int &&
+                d.refundedAmountInr > (old.get('refundedAmountInr', 0) != null ? old.get('refundedAmountInr', 0) : 0) &&
+                d.refundedAmountInr <= effectivePaymentTotal(old) &&
+                ((d.status == 'REFUNDED' && d.refundedAmountInr == effectivePaymentTotal(old)) ||
+                 (d.status == 'PARTIALLY_REFUNDED' && d.refundedAmountInr < effectivePaymentTotal(old))))
+             );
+    }
+
+    function allowAdminPayUpdate(d, old) {
+      return isAdmin() &&
+             paymentIdentityLocked(d, old) &&
+             d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
+             d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
+             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+             d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
+             d.get('gatewayProvider', 'SANDBOX_SIMULATOR') in [null, 'SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA'] &&
+             d.get('sandboxMode', true) in [null, true, false] &&
+             isValidGstBreakdown(d) &&
+             (!('refundedAmountInr' in d) || d.refundedAmountInr == null || (d.refundedAmountInr is int && d.refundedAmountInr >= 0 && d.refundedAmountInr <= effectivePaymentTotal(d)));
     }
 
     function allowPaymentUpdate() {
       let d = request.resource.data;
       let old = resource.data;
-      return isValidPaymentUpdateCore(d) &&
-             paymentIdentityLocked(d, old) &&
-             (
-               (!(old.status in ['REFUNDED', 'RESOLVED']) && (
-                 (request.auth.uid == old.clientId && canClientUpdatePayment(d, old)) ||
-                 (request.auth.uid == old.advocateId && canAdvocateUpdatePayment(d, old))
-               )) ||
-               isAdmin()
-             );
+      return d.updatedAt is timestamp && d.updatedAt <= request.time &&
+             (request.auth.uid == old.clientId
+               ? allowClientPayUpdate(d, old)
+               : (request.auth.uid == old.advocateId
+                   ? allowAdvocatePayUpdate(d, old)
+                   : allowAdminPayUpdate(d, old)));
     }
 
     match /payments/{paymentId} {
@@ -1011,9 +1061,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (request.auth.uid in existing().participantUids || isAdmin());
 
       allow create: if isSignedIn() && isValidId(paymentId) && allowPaymentCreate();
-
       allow update: if isSignedIn() && isValidId(paymentId) && allowPaymentUpdate();
-
       allow delete: if isAdmin() && isValidId(paymentId);
     }
 
@@ -1287,12 +1335,13 @@ service cloud.firestore {
              (d.get('accountType', null) == null || d.accountType in ['SAVINGS', 'CURRENT']) &&
              isOptStr(d, 'upiId', 120) &&
              (
-               (d.methodType == 'UPI' && isStr(d.get('upiId', ''), 5, 120)) ||
+               (d.methodType == 'UPI' && isStr(d.get('upiId', ''), 5, 120) &&
+                d.get('upiId', '').matches('^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$')) ||
                (d.methodType == 'BANK_ACCOUNT' &&
                 isStr(d.get('bankName', ''), 2, 100) &&
                 isStr(d.get('accountNumberMasked', ''), 4, 32) &&
                 isStr(d.get('accountNumberLast4', ''), 4, 4) &&
-                isStr(d.get('ifscCode', ''), 11, 11))
+                d.get('ifscCode', '').matches('^[A-Z]{4}0[A-Z0-9]{6}$'))
              ) &&
              isValidTimestamp(d.createdAt) &&
              isValidTimestamp(d.updatedAt);
@@ -1318,7 +1367,10 @@ service cloud.firestore {
                        (
                          (existing().advocateId == request.auth.uid &&
                           incoming().verifiedByAdmin == existing().verifiedByAdmin &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['defaultMethod', 'updatedAt'])) ||
+                         (existing().advocateId == request.auth.uid &&
+                          incoming().verifiedByAdmin == false &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByAdmin', 'updatedAt']))
                        );
@@ -1336,6 +1388,8 @@ service cloud.firestore {
              isStr(d.accountHolderName, 2, 120) &&
              isOptStr(d, 'ifscCode', 20) &&
              isOptStr(d, 'upiId', 120) &&
+             (d.methodType != 'BANK_ACCOUNT' || d.get('ifscCode', null) == null || d.get('ifscCode', '').matches('^[A-Z]{4}0[A-Z0-9]{6}$')) &&
+             (d.methodType != 'UPI' || d.get('upiId', null) == null || d.get('upiId', '').matches('^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$')) &&
              d.amountInr is int && d.amountInr >= 500 && d.amountInr <= 60000000 &&
              d.platformFeeInr is int && d.platformFeeInr == 0 &&
              d.netPayoutInr is int && d.netPayoutInr == d.amountInr &&
@@ -1362,6 +1416,8 @@ service cloud.firestore {
                        isValidPayoutWithdrawal(incoming()) &&
                        (
                          (incoming().advocateId == request.auth.uid &&
+                          incoming().get('lastActorUid', null) == request.auth.uid &&
+                          incoming().sandboxMode == true &&
                           incoming().status == 'REQUESTED' &&
                           incoming().get('utrNumber', null) == null &&
                           incoming().get('rejectionReason', null) == null &&
@@ -1386,6 +1442,7 @@ service cloud.firestore {
                          (existing().advocateId == request.auth.uid &&
                           existing().status == 'REQUESTED' &&
                           incoming().status == 'CANCELLED' &&
+                          incoming().get('lastActorUid', null) == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'utrNumber', 'adminNote', 'rejectionReason', 'processedAt', 'settledAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
@@ -1472,6 +1529,10 @@ service cloud.firestore {
                        isValidId(disputeId) &&
                        request.resource.data.arbitrationFeeInr == 0 &&
                        request.resource.data.statutoryRightsPreserved == true &&
+                       request.resource.data.caseNumber == resource.data.caseNumber &&
+                       request.resource.data.filedByRole == resource.data.filedByRole &&
+                       request.resource.data.matterTitle == resource.data.matterTitle &&
+                       request.resource.data.sandboxMode == resource.data.sandboxMode &&
                        request.resource.data.paymentId == resource.data.paymentId &&
                        request.resource.data.enquiryId == resource.data.enquiryId &&
                        request.resource.data.clientId == resource.data.clientId &&
@@ -1496,6 +1557,9 @@ service cloud.firestore {
                            request.resource.data.chargebackHold == resource.data.chargebackHold &&
                            (!resource.data.evidenceLocked || request.resource.data.evidenceLocked == true) &&
                            (!resource.data.get('adjournmentUsed', false) || request.resource.data.get('adjournmentUsed', false) == true) &&
+                           ((request.resource.data.proposedClientRefundInr == resource.data.proposedClientRefundInr &&
+                             request.resource.data.proposedAdvocateReleaseInr == resource.data.proposedAdvocateReleaseInr) ||
+                            request.resource.data.get('lastOfferByUid', null) == request.auth.uid) &&
                            (request.resource.data.stage != 'WITHDRAWN' || request.auth.uid == resource.data.filedByUid) &&
                            (request.resource.data.stage != 'RESOLVED_MUTUAL' || (
                              request.auth.uid != resource.data.get('lastOfferByUid', '') &&
@@ -1503,6 +1567,8 @@ service cloud.firestore {
                              request.resource.data.finalAdvocateReleaseInr is int &&
                              request.resource.data.finalClientRefundInr >= 0 &&
                              request.resource.data.finalAdvocateReleaseInr >= 0 &&
+                             request.resource.data.finalClientRefundInr == resource.data.proposedClientRefundInr &&
+                             request.resource.data.finalAdvocateReleaseInr == resource.data.proposedAdvocateReleaseInr &&
                              (request.resource.data.finalClientRefundInr + request.resource.data.finalAdvocateReleaseInr) == request.resource.data.disputedTotalInr
                            ))
                          )

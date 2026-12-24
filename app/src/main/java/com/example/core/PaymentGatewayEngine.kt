@@ -419,7 +419,11 @@ object PaymentSecurityAuditor {
         val sig = p.gatewaySignature?.takeIf { it.isNotBlank() } ?: return null
         if (p.sandboxMode == false) return null
         val provider = PaymentGatewayProvider.fromWire(p.gatewayProvider)
-        if (provider == PaymentGatewayProvider.RAZORPAY && orderId.startsWith("order_") && txnId.startsWith("pay_")) {
+        if (provider == PaymentGatewayProvider.RAZORPAY && orderId.startsWith("order_")) {
+            val orderOk = Regex("^order_[A-Za-z0-9]+$").matches(orderId)
+            val payOk = Regex("^pay_[A-Za-z0-9]+$").matches(txnId)
+            val sigOk = Regex("^[a-fA-F0-9]{64}$").matches(sig)
+            if (!orderOk || !payOk || !sigOk) return false
             // Verified server-side via HMAC-SHA256 & Razorpay API inside Cloudflare Worker
             return null
         }

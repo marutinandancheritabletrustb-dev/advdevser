@@ -1,26 +1,28 @@
 /**
- * Hire Advocate — Secure Razorpay Backend (Cloudflare Worker, Zero Dependencies)
+ * Hire Advocate — Hardened Razorpay Backend (Cloudflare Worker, Zero Dependencies)
  *
- * Copy-paste this entire file into:
- * Cloudflare Dashboard -> Workers & Pages -> Create Worker -> Edit Code -> Deploy
+ * Security Safeguards:
+ *   - Firebase Auth RS256 ID Token verification via Google JWKs (cached, key-rotation safe)
+ *   - Strict Order <-> User UID <-> Payment Document <-> Exact INR Amount binding
+ *   - Admin-only /refund (verified email allowlist + optional X-Admin-Key) with remaining-balance check
+ *   - Constant-time HMAC-SHA256 verification for both /verify-payment and /webhook
+ *   - Strict CORS allowlist (no wildcard '*' on authenticated endpoints)
+ *   - Sliding-window per-UID & per-IP rate limiting + request body size caps
+ *   - Hardened security response headers (HSTS, nosniff, DENY framing, no-referrer, no-store)
  *
- * Required Environment Variables / Secrets (Workers -> Settings -> Variables and Secrets):
- *   - RAZORPAY_KEY_ID          (e.g. rzp_test_xxxxxxxx or rzp_live_xxxxxxxx)  [Encrypt/Secret]
- *   - RAZORPAY_KEY_SECRET      (Razorpay Key Secret)                          [Encrypt/Secret]
+ * Required Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+ *   - RAZORPAY_KEY_ID          (rzp_test_... or rzp_live_...)  [Secret]
+ *   - RAZORPAY_KEY_SECRET      (Razorpay Key Secret)            [Secret]
  * Optional:
- *   - RAZORPAY_WEBHOOK_SECRET  (for POST /webhook signature check)            [Encrypt/Secret]
+ *   - RAZORPAY_WEBHOOK_SECRET  (for POST /webhook HMAC check)   [Secret]
+ *   - ADMIN_EMAILS             (comma-separated verified admin emails)
+ *   - ADMIN_API_KEY            (optional extra X-Admin-Key for /refund) [Secret]
  *   - FIREBASE_PROJECT_ID      (default: gen-lang-client-0915250513)
  *   - ALLOWED_ORIGINS          (comma-separated HTTPS origins for browser CORS)
- *
- * Endpoints:
- *   GET  /health           -> Mode & config check (never exposes secrets)
- *   POST /create-order     -> Creates Razorpay Order (requires Firebase Auth Bearer token)
- *   POST /verify-payment   -> Verifies HMAC-SHA256 + fetches Razorpay Payment (requires Bearer token)
- *   POST /refund           -> Issues Razorpay Refund (requires Bearer token)
- *   POST /webhook          -> Verifies X-Razorpay-Signature raw-body HMAC
  */
 
 const DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0915250513";
+const DEFAULT_ADMIN_EMAILS = ["marutinandancheritabletrustb@gmail.com"];
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://hireadvocate.web.app",
   "https://hireadvocate.firebaseapp.com",
@@ -28,15 +30,36 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 const JWK_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const MAX_AMOUNT_INR = 60_000_000;
+const MAX_JSON_BODY_BYTES = 16_384;
+const MAX_WEBHOOK_BODY_BYTES = 262_144;
+const RATE_WINDOW_MS = 60_000;
 
 let jwkCache = { keys: null, expiresAt: 0 };
+const rateBuckets = new Map();
 
 function getAllowedOrigins(env) {
   const custom = (env.ALLOWED_ORIGINS || "")
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((s) => s.startsWith("https://"));
   return custom.length ? custom : DEFAULT_ALLOWED_ORIGINS;
+}
+
+function getAdminEmails(env) {
+  const custom = (env.ADMIN_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return custom.length ? custom : DEFAULT_ADMIN_EMAILS;
+}
+
+function securityHeaders() {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains"
+  };
 }
 
 function corsHeaders(request, env) {
@@ -44,7 +67,7 @@ function corsHeaders(request, env) {
   const allowed = getAllowedOrigins(env);
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Key",
     "Vary": "Origin"
   };
   if (origin && allowed.includes(origin)) {
@@ -53,15 +76,66 @@ function corsHeaders(request, env) {
   return headers;
 }
 
+function isOriginAllowedIfPresent(request, env) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true; // Native Android OkHttp requests omit Origin
+  return getAllowedOrigins(env).includes(origin);
+}
+
 function jsonResponse(payload, status, request, env) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      ...securityHeaders(),
       ...corsHeaders(request, env)
     }
   });
+}
+
+function checkRateLimit(bucketKey, maxRequests) {
+  const now = Date.now();
+  if (rateBuckets.size > 2000) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (now > v.resetAt) rateBuckets.delete(k);
+    }
+  }
+  const existing = rateBuckets.get(bucketKey);
+  if (!existing || now > existing.resetAt) {
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return true;
+  }
+  if (existing.count >= maxRequests) return false;
+  existing.count += 1;
+  return true;
+}
+
+function getClientIp(request) {
+  return (
+    request.headers.get("CF-Connecting-IP") ||
+    (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim() ||
+    "unknown"
+  ).slice(0, 64);
+}
+
+function isSafeId(val, maxLen = 128) {
+  return typeof val === "string" && val.length >= 1 && val.length <= maxLen && /^[A-Za-z0-9_-]+$/.test(val);
+}
+
+function constantTimeEqualString(a, b) {
+  const x = String(a || "");
+  const y = String(b || "");
+  if (x.length !== y.length || x.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) {
+    diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function constantTimeEqualHex(a, b) {
+  return constantTimeEqualString(String(a || "").toLowerCase(), String(b || "").toLowerCase());
 }
 
 function base64UrlToUint8Array(str) {
@@ -73,17 +147,6 @@ function base64UrlToUint8Array(str) {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-function constantTimeEqualHex(a, b) {
-  const x = String(a || "").toLowerCase();
-  const y = String(b || "").toLowerCase();
-  if (x.length !== y.length || x.length === 0) return false;
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) {
-    diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
-  }
-  return diff === 0;
 }
 
 function bytesToHex(buf) {
@@ -105,6 +168,18 @@ async function hmacSha256Hex(secret, message) {
   return bytesToHex(sig);
 }
 
+async function readBoundedText(request, maxBytes) {
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error("PAYLOAD_TOO_LARGE");
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > maxBytes) {
+    throw new Error("PAYLOAD_TOO_LARGE");
+  }
+  return text;
+}
+
 async function getFirebaseJwks() {
   const now = Date.now();
   if (jwkCache.keys && now < jwkCache.expiresAt) {
@@ -122,12 +197,34 @@ async function getFirebaseJwks() {
   return jwkCache.keys;
 }
 
+async function verifyJwtSignature(jwk, parts, payload) {
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+  const sig = base64UrlToUint8Array(parts[2]);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, data);
+  if (!ok) throw new Error("Invalid token signature");
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === "string" ? payload.email.toLowerCase() : "",
+    emailVerified: payload.email_verified === true
+  };
+}
+
 async function verifyFirebaseIdToken(request, env) {
   const auth = request.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) {
     throw new Error("Missing Firebase Authorization Bearer token");
   }
   const token = auth.slice(7).trim();
+  if (token.length < 40 || token.length > 4096) {
+    throw new Error("Malformed token length");
+  }
   const parts = token.split(".");
   if (parts.length !== 3) {
     throw new Error("Malformed JWT token");
@@ -145,6 +242,7 @@ async function verifyFirebaseIdToken(request, env) {
   if (payload.iss !== `https://securetoken.google.com/${projectId}`) throw new Error("Invalid token issuer");
   if (typeof payload.exp !== "number" || payload.exp <= nowSec) throw new Error("Token expired");
   if (typeof payload.iat !== "number" || payload.iat > nowSec + 60) throw new Error("Invalid token issued-at");
+  if (typeof payload.auth_time !== "number" || payload.auth_time > nowSec + 60) throw new Error("Invalid token auth_time");
   if (typeof payload.sub !== "string" || payload.sub.length < 1 || payload.sub.length > 128) {
     throw new Error("Invalid token subject");
   }
@@ -152,7 +250,6 @@ async function verifyFirebaseIdToken(request, env) {
   const jwks = await getFirebaseJwks();
   const jwk = jwks.find((k) => k.kid === header.kid);
   if (!jwk) {
-    // Force refresh once on key rotation
     jwkCache = { keys: null, expiresAt: 0 };
     const refreshed = await getFirebaseJwks();
     const retryJwk = refreshed.find((k) => k.kid === header.kid);
@@ -160,21 +257,6 @@ async function verifyFirebaseIdToken(request, env) {
     return verifyJwtSignature(retryJwk, parts, payload);
   }
   return verifyJwtSignature(jwk, parts, payload);
-}
-
-async function verifyJwtSignature(jwk, parts, payload) {
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"]
-  );
-  const data = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
-  const sig = base64UrlToUint8Array(parts[2]);
-  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, data);
-  if (!ok) throw new Error("Invalid token signature");
-  return { uid: payload.sub, email: payload.email || "" };
 }
 
 function getRazorpayConfig(env) {
@@ -195,13 +277,20 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    const ip = getClientIp(request);
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+      if (!isOriginAllowedIfPresent(request, env)) {
+        return jsonResponse({ error: "Origin not allowed" }, 403, request, env);
+      }
+      return new Response(null, { status: 204, headers: { ...securityHeaders(), ...corsHeaders(request, env) } });
     }
 
-    // 1. Health Check (no secrets exposed)
+    // 1. Health Check (never exposes secrets)
     if (request.method === "GET" && (path === "/" || path === "/health")) {
+      if (!checkRateLimit(`health:${ip}`, 60)) {
+        return jsonResponse({ error: "Too many requests" }, 429, request, env);
+      }
       const cfg = getRazorpayConfig(env);
       return jsonResponse({
         ok: true,
@@ -213,28 +302,46 @@ export default {
       }, 200, request, env);
     }
 
-    // 2. Webhook (authenticated by X-Razorpay-Signature raw-body HMAC)
+    // 2. Webhook (authenticated strictly by X-Razorpay-Signature raw-body HMAC)
     if (request.method === "POST" && path === "/webhook") {
+      if (!checkRateLimit(`webhook:${ip}`, 120)) {
+        return jsonResponse({ error: "Too many requests" }, 429, request, env);
+      }
       const webhookSecret = (env.RAZORPAY_WEBHOOK_SECRET || "").trim();
       if (!webhookSecret) {
         return jsonResponse({ error: "RAZORPAY_WEBHOOK_SECRET not configured" }, 503, request, env);
       }
-      const sigHeader = request.headers.get("X-Razorpay-Signature") || "";
-      const rawBody = await request.text();
+      const sigHeader = (request.headers.get("X-Razorpay-Signature") || "").trim();
+      if (!/^[a-fA-F0-9]{64}$/.test(sigHeader)) {
+        return jsonResponse({ error: "Missing or malformed webhook signature" }, 401, request, env);
+      }
+      let rawBody;
+      try {
+        rawBody = await readBoundedText(request, MAX_WEBHOOK_BODY_BYTES);
+      } catch {
+        return jsonResponse({ error: "Webhook payload too large" }, 413, request, env);
+      }
       const expected = await hmacSha256Hex(webhookSecret, rawBody);
       if (!constantTimeEqualHex(expected, sigHeader)) {
         return jsonResponse({ error: "Invalid webhook signature" }, 401, request, env);
       }
-      let event = {};
+      let event;
       try {
         event = JSON.parse(rawBody);
+        if (!event || typeof event !== "object" || Array.isArray(event)) {
+          throw new Error("Invalid shape");
+        }
       } catch {
         return jsonResponse({ error: "Invalid JSON payload" }, 400, request, env);
       }
-      return jsonResponse({ received: true, event: event.event || "unknown" }, 200, request, env);
+      return jsonResponse({ received: true, event: String(event.event || "unknown").slice(0, 64) }, 200, request, env);
     }
 
-    // Authenticated endpoints require valid Razorpay secrets + Firebase Auth ID token
+    // Reject disallowed browser origins on authenticated routes
+    if (!isOriginAllowedIfPresent(request, env)) {
+      return jsonResponse({ error: "Origin not allowed" }, 403, request, env);
+    }
+
     const cfg = getRazorpayConfig(env);
     if (!cfg.configured) {
       return jsonResponse({
@@ -249,23 +356,40 @@ export default {
       return jsonResponse({ error: err.message || "Unauthorized" }, 401, request, env);
     }
 
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ error: "Invalid JSON request body" }, 400, request, env);
+    const contentType = (request.headers.get("Content-Type") || "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      return jsonResponse({ error: "Content-Type must be application/json" }, 415, request, env);
     }
 
-    // 3. Create Order
+    let body;
+    try {
+      const raw = await readBoundedText(request, MAX_JSON_BODY_BYTES);
+      body = JSON.parse(raw);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResponse({ error: "JSON body must be an object" }, 400, request, env);
+      }
+    } catch (err) {
+      const status = err.message === "PAYLOAD_TOO_LARGE" ? 413 : 400;
+      return jsonResponse({ error: status === 413 ? "Request body too large" : "Invalid JSON request body" }, status, request, env);
+    }
+
+    // 3. Create Order (bound to caller UID, paymentDocId, enquiryId & exact INR amount)
     if (request.method === "POST" && path === "/create-order") {
+      if (!checkRateLimit(`order:${authUser.uid}:${ip}`, 20)) {
+        return jsonResponse({ error: "Rate limit exceeded. Please wait a minute and retry." }, 429, request, env);
+      }
       const amountInr = Number(body.amountInr);
       if (!Number.isInteger(amountInr) || amountInr < 1 || amountInr > MAX_AMOUNT_INR) {
         return jsonResponse({ error: "amountInr must be an integer between 1 and 60000000" }, 400, request, env);
       }
+      const enquiryId = String(body.enquiryId || "").trim();
+      const paymentDocId = String(body.paymentDocId || "").trim();
+      const milestoneId = String(body.milestoneId || "").trim();
+      if (!isSafeId(enquiryId) || (paymentDocId && !isSafeId(paymentDocId)) || (milestoneId && !isSafeId(milestoneId))) {
+        return jsonResponse({ error: "Invalid enquiryId, paymentDocId, or milestoneId" }, 400, request, env);
+      }
       const invoiceNumber = String(body.invoiceNumber || "INV").slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, "");
-      const enquiryId = String(body.enquiryId || "").slice(0, 128);
-      const milestoneId = String(body.milestoneId || "").slice(0, 128);
-      const idempotencyKey = String(body.idempotencyKey || "").slice(0, 80);
+      const idempotencyKey = String(body.idempotencyKey || "").slice(0, 80).replace(/[^a-zA-Z0-9_-]/g, "");
       const amountPaise = amountInr * 100;
       const receipt = (invoiceNumber || `HA_${Date.now()}`).slice(0, 40);
 
@@ -283,8 +407,10 @@ export default {
             app: "Hire Advocate",
             uid: authUser.uid,
             enquiryId,
+            paymentDocId,
             milestoneId,
             invoiceNumber,
+            expectedAmountInr: String(amountInr),
             idempotencyKey
           }
         })
@@ -305,19 +431,29 @@ export default {
         amountInr,
         currency: rzpData.currency || "INR",
         receipt: rzpData.receipt || receipt,
+        paymentDocId,
+        enquiryId,
         mode: cfg.mode
       }, 200, request, env);
     }
 
-    // 4. Verify Payment Signature & Cross-Check Payment Status
+    // 4. Verify Payment Signature & Cross-Check Order Ownership, Payment Doc, Amount & Status
     if (request.method === "POST" && path === "/verify-payment") {
+      if (!checkRateLimit(`verify:${authUser.uid}:${ip}`, 30)) {
+        return jsonResponse({ error: "Rate limit exceeded. Please wait a minute and retry." }, 429, request, env);
+      }
       const orderId = String(body.orderId || "").trim();
       const paymentId = String(body.paymentId || "").trim();
       const signature = String(body.signature || "").trim();
-      const expectedAmountInr = Number(body.expectedAmountInr || 0);
+      const expectedAmountInr = Number(body.expectedAmountInr);
+      const expectedPaymentDocId = String(body.paymentDocId || "").trim();
+      const expectedEnquiryId = String(body.enquiryId || "").trim();
 
-      if (!/^order_[A-Za-z0-9]+$/.test(orderId) || !/^pay_[A-Za-z0-9]+$/.test(paymentId) || !signature) {
-        return jsonResponse({ error: "Invalid orderId, paymentId, or signature" }, 400, request, env);
+      if (!/^order_[A-Za-z0-9]+$/.test(orderId) || !/^pay_[A-Za-z0-9]+$/.test(paymentId) || !/^[a-fA-F0-9]{64}$/.test(signature)) {
+        return jsonResponse({ verified: false, error: "Invalid orderId, paymentId, or signature format" }, 400, request, env);
+      }
+      if (!Number.isInteger(expectedAmountInr) || expectedAmountInr < 1 || expectedAmountInr > MAX_AMOUNT_INR) {
+        return jsonResponse({ verified: false, error: "Valid expectedAmountInr is required" }, 400, request, env);
       }
 
       const expectedSig = await hmacSha256Hex(cfg.keySecret, `${orderId}|${paymentId}`);
@@ -325,17 +461,35 @@ export default {
         return jsonResponse({ verified: false, error: "Signature mismatch" }, 400, request, env);
       }
 
-      const payRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
-        headers: { "Authorization": razorpayAuthHeader(cfg.keyId, cfg.keySecret) }
-      });
+      const authHdr = { "Authorization": razorpayAuthHeader(cfg.keyId, cfg.keySecret) };
+      const [payRes, orderRes] = await Promise.all([
+        fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, { headers: authHdr }),
+        fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, { headers: authHdr })
+      ]);
       const payData = await payRes.json().catch(() => ({}));
-      if (!payRes.ok || !payData.id) {
-        return jsonResponse({ verified: false, error: "Could not verify payment with Razorpay" }, 502, request, env);
+      const orderData = await orderRes.json().catch(() => ({}));
+
+      if (!payRes.ok || !payData.id || !orderRes.ok || !orderData.id) {
+        return jsonResponse({ verified: false, error: "Could not verify payment and order with Razorpay" }, 502, request, env);
+      }
+
+      const notes = orderData.notes || {};
+      if (notes.app !== "Hire Advocate" || notes.uid !== authUser.uid) {
+        return jsonResponse({ verified: false, error: "Order does not belong to the signed-in user" }, 403, request, env);
+      }
+      if (expectedPaymentDocId && notes.paymentDocId && notes.paymentDocId !== expectedPaymentDocId) {
+        return jsonResponse({ verified: false, error: "Order is bound to a different invoice" }, 403, request, env);
+      }
+      if (expectedEnquiryId && notes.enquiryId && notes.enquiryId !== expectedEnquiryId) {
+        return jsonResponse({ verified: false, error: "Order is bound to a different legal matter" }, 403, request, env);
       }
       if (payData.order_id !== orderId) {
         return jsonResponse({ verified: false, error: "Payment does not belong to this order" }, 400, request, env);
       }
-      if (expectedAmountInr > 0 && Number(payData.amount) !== expectedAmountInr * 100) {
+      if (payData.currency !== "INR" || orderData.currency !== "INR") {
+        return jsonResponse({ verified: false, error: "Invalid currency — INR required" }, 400, request, env);
+      }
+      if (Number(payData.amount) !== expectedAmountInr * 100 || Number(orderData.amount) !== expectedAmountInr * 100) {
         return jsonResponse({ verified: false, error: "Paid amount does not match invoice amount" }, 400, request, env);
       }
       if (payData.status !== "captured" && payData.status !== "authorized") {
@@ -350,15 +504,30 @@ export default {
         status: payData.status,
         amountInr: Math.round(Number(payData.amount) / 100),
         method: String(payData.method || "unknown"),
+        paymentDocId: String(notes.paymentDocId || ""),
+        enquiryId: String(notes.enquiryId || ""),
         mode: cfg.mode
       }, 200, request, env);
     }
 
-    // 5. Issue Refund (Test/Live Razorpay Refund API)
+    // 5. Issue Refund (STRICTLY Admin-Only with Verified Email + Remaining-Balance Check)
     if (request.method === "POST" && path === "/refund") {
+      if (!checkRateLimit(`refund:${authUser.uid}:${ip}`, 10)) {
+        return jsonResponse({ error: "Rate limit exceeded for refunds." }, 429, request, env);
+      }
+      const adminEmails = getAdminEmails(env);
+      const isVerifiedAdmin = authUser.emailVerified && adminEmails.includes(authUser.email);
+      const configuredAdminKey = (env.ADMIN_API_KEY || "").trim();
+      const providedAdminKey = (request.headers.get("X-Admin-Key") || "").trim();
+      const adminKeyOk = !configuredAdminKey || constantTimeEqualString(configuredAdminKey, providedAdminKey);
+
+      if (!isVerifiedAdmin || !adminKeyOk) {
+        return jsonResponse({ error: "Forbidden: Only a verified Super Admin may initiate gateway refunds." }, 403, request, env);
+      }
+
       const paymentId = String(body.paymentId || "").trim();
       const amountInr = Number(body.amountInr || 0);
-      const reason = String(body.reason || "Client refund").slice(0, 200);
+      const reason = String(body.reason || "Admin authorized refund").slice(0, 200);
       if (!/^pay_[A-Za-z0-9]+$/.test(paymentId)) {
         return jsonResponse({ error: "Invalid paymentId" }, 400, request, env);
       }
@@ -366,17 +535,33 @@ export default {
         return jsonResponse({ error: "amountInr must be a positive integer" }, 400, request, env);
       }
 
+      const authHdr = { "Authorization": razorpayAuthHeader(cfg.keyId, cfg.keySecret) };
+      const payCheckRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, { headers: authHdr });
+      const payCheck = await payCheckRes.json().catch(() => ({}));
+      if (!payCheckRes.ok || !payCheck.id) {
+        return jsonResponse({ error: "Unable to verify payment before refund" }, 502, request, env);
+      }
+      if (payCheck.status !== "captured") {
+        return jsonResponse({ error: `Only captured payments can be refunded (current status: ${payCheck.status}).` }, 400, request, env);
+      }
+      const requestedPaise = amountInr * 100;
+      const alreadyRefundedPaise = Number(payCheck.amount_refunded || 0);
+      const remainingPaise = Number(payCheck.amount || 0) - alreadyRefundedPaise;
+      if (requestedPaise > remainingPaise) {
+        return jsonResponse({
+          error: `Requested refund exceeds remaining refundable balance (₹${Math.floor(remainingPaise / 100)}).`
+        }, 400, request, env);
+      }
+
       const refRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
         method: "POST",
-        headers: {
-          "Authorization": razorpayAuthHeader(cfg.keyId, cfg.keySecret),
-          "Content-Type": "application/json"
-        },
+        headers: { ...authHdr, "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: amountInr * 100,
+          amount: requestedPaise,
           notes: {
             app: "Hire Advocate",
-            uid: authUser.uid,
+            adminUid: authUser.uid,
+            adminEmail: authUser.email,
             reason
           }
         })
@@ -390,7 +575,7 @@ export default {
       return jsonResponse({
         refundId: refData.id,
         status: refData.status || "processed",
-        amountInr: Math.round(Number(refData.amount || amountInr * 100) / 100),
+        amountInr: Math.round(Number(refData.amount || requestedPaise) / 100),
         mode: cfg.mode
       }, 200, request, env);
     }
