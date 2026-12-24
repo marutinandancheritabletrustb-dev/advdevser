@@ -398,6 +398,7 @@ service cloud.firestore {
              data.advocatePhotosPublic is bool &&
              (data.get('paymentEnvironment', null) == null || data.paymentEnvironment in ['SANDBOX_TESTING', 'LIVE_PRODUCTION']) &&
              (data.get('paymentGatewayProvider', null) == null || data.paymentGatewayProvider in ['SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA']) &&
+             (data.get('razorpayWorkerUrl', null) == null || (data.razorpayWorkerUrl is string && data.razorpayWorkerUrl.size() <= 240 && (data.razorpayWorkerUrl == '' || data.razorpayWorkerUrl.matches('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$')))) &&
              (data.get('requirePaymentPinForAll', null) == null || data.requirePaymentPinForAll is bool) &&
              isOptionalString(data, 'complianceNotice', 600) &&
              (data.get('caseMarketEnabled', null) == null || data.caseMarketEnabled is bool) &&
@@ -1098,7 +1099,7 @@ service cloud.firestore {
                          (configId == 'compliance' &&
                           isValidPlatformConfig(incoming()) &&
                           incoming().keys().hasAll(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'updatedBy', 'updatedAt']) &&
-                          incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'createdAt', 'updatedAt'])) ||
+                          incoming().keys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'razorpayWorkerUrl', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'createdAt', 'updatedAt'])) ||
                          (configId == 'backup_schedule' &&
                           isValidBackupSchedule(incoming()) &&
                           incoming().keys().hasAll(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'nextScheduledAtMillis', 'lastStatus', 'updatedBy', 'updatedAt']) &&
@@ -1110,7 +1111,7 @@ service cloud.firestore {
                        (
                          (configId == 'compliance' &&
                           isValidPlatformConfig(incoming()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceProposalsEnabled', 'paymentsModuleEnabled', 'paidRankingEnabled', 'publicRatingsEnabled', 'agentCommissionEnabled', 'advocatePhotosPublic', 'paymentEnvironment', 'paymentGatewayProvider', 'razorpayWorkerUrl', 'requirePaymentPinForAll', 'complianceNotice', 'caseMarketEnabled', 'requireVerifiedAdvocateToBid', 'sealedBidsEnabled', 'revealBidderContactBeforeAward', 'maxOpenRequirementsPerClient', 'maxActiveBidsPerAdvocate', 'caseMarketPostingFeeInr', 'caseMarketBidFeeInr', 'caseMarketSealedBidFeeInr', 'caseMarketPlatformFeePercent', 'updatedBy', 'updatedAt'])) ||
                          (configId == 'backup_schedule' &&
                           isValidBackupSchedule(incoming()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'frequency', 'scheduledHour24', 'scheduledMinute', 'retentionCount', 'includedTables', 'autoBackupBeforeReset', 'autoSaveLocalCopy', 'lastRunAt', 'nextScheduledAtMillis', 'lastBackupId', 'lastStatus', 'updatedBy', 'updatedAt']))

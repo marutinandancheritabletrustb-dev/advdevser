@@ -507,6 +507,7 @@ data class PlatformComplianceConfig(
     val advocatePhotosPublic: Boolean = false,
     val paymentEnvironment: String = "SANDBOX_TESTING",
     val paymentGatewayProvider: String = "SANDBOX_SIMULATOR",
+    val razorpayWorkerUrl: String = "",
     val requirePaymentPinForAll: Boolean = true,
     val complianceNotice: String = "Operates strictly as a BCI Rule 36 compliant factual information, milestone collaboration, and sandbox fee tracking platform. No solicitation, advertising, paid ranking, or real money payment processing during testing.",
     val caseMarketEnabled: Boolean = true,
@@ -763,9 +764,9 @@ enum class PaymentGatewayProvider(
     ),
     RAZORPAY(
         wireValue = "RAZORPAY",
-        displayName = "Razorpay Route (Future Ready)",
-        subtitle = "Indian UPI, Cards, NetBanking & Split Escrow — plug server key in production",
-        readyForSandbox = false
+        displayName = "Razorpay (Cloudflare Worker)",
+        subtitle = "Official Razorpay Checkout SDK — UPI, Cards & NetBanking (Test Mode via Worker)",
+        readyForSandbox = true
     ),
     CASHFREE(
         wireValue = "CASHFREE",

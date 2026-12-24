@@ -147,6 +147,9 @@ fun EscrowPaymentHubScreen(
     onAdvocateAcknowledgePaid: (payment: PaymentRecord, reference: String?) -> Unit,
     onRequirePaymentPin: (title: String, subtitle: String, onAuthorized: () -> Unit) -> Unit,
     activeGatewayProvider: PaymentGatewayProvider = PaymentGatewayProvider.SANDBOX_SIMULATOR,
+    razorpayWorkerUrl: String = "",
+    razorpayBusy: Boolean = false,
+    onPayWithRazorpay: (PaymentRecord) -> Unit = {},
     advocateWallet: AdvocateWalletSummary = AdvocateWalletSummary(),
     payoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
     withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
@@ -697,7 +700,18 @@ fun EscrowPaymentHubScreen(
         FundPendingEscrowDialog(
             payment = pay,
             activeGatewayProvider = activeGatewayProvider,
+            razorpayWorkerUrl = razorpayWorkerUrl,
+            razorpayBusy = razorpayBusy,
             onDismiss = { fundTarget = null },
+            onPayWithRazorpay = {
+                fundTarget = null
+                onRequirePaymentPin(
+                    "Authorize Razorpay Checkout",
+                    "Open Razorpay Test Checkout for ₹${pay.effectiveTotalInr} (${pay.invoiceNumber})."
+                ) {
+                    onPayWithRazorpay(pay)
+                }
+            },
             onProceed = { method, scenario, payerHint, idemKey ->
                 fundTarget = null
                 onRequirePaymentPin(
@@ -1334,7 +1348,10 @@ private fun EscrowLifecycleStepper(status: PaymentStatus) {
 private fun FundPendingEscrowDialog(
     payment: PaymentRecord,
     activeGatewayProvider: PaymentGatewayProvider,
+    razorpayWorkerUrl: String = "",
+    razorpayBusy: Boolean = false,
     onDismiss: () -> Unit,
+    onPayWithRazorpay: () -> Unit = {},
     onProceed: (
         method: SandboxPaymentMethod,
         scenario: SandboxCheckoutScenario,
@@ -1399,6 +1416,45 @@ private fun FundPendingEscrowDialog(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Escrow Lock Total", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = semantic.onHero)
                             Text("₹${payment.effectiveTotalInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = semantic.goldBright)
+                        }
+                    }
+                }
+
+                if (activeGatewayProvider == PaymentGatewayProvider.RAZORPAY) {
+                    val workerReady = razorpayWorkerUrl.startsWith("https://")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (workerReady) semantic.escrowBg else semantic.warningBg,
+                        border = BorderStroke(1.dp, (if (workerReady) semantic.escrow else semantic.warning).copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (workerReady) "Razorpay Official Checkout Ready (UPI / Cards / NetBanking)" else "Razorpay selected — Cloudflare Worker URL pending",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (workerReady) semantic.escrow else semantic.warning
+                            )
+                            if (workerReady) {
+                                Button(
+                                    enabled = !razorpayBusy,
+                                    onClick = onPayWithRazorpay,
+                                    colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("razorpay_checkout_pay_btn")
+                                ) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (razorpayBusy) "Opening Razorpay..." else "Pay ₹${payment.effectiveTotalInr} via Razorpay")
+                                }
+                            } else {
+                                Text(
+                                    text = "Admin → Payments → Razorpay ma Cloudflare Worker URL save karo athva niche Sandbox Vault (₹0) vapro.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

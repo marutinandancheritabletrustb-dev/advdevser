@@ -167,16 +167,22 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     private val pendingEmailActionLinkFlow = MutableStateFlow<String?>(null)
+    var razorpayResultCallback: ((paymentId: String?, data: PaymentData?) -> Unit)? = null
+    var razorpayErrorCallback: ((code: Int, description: String?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        runCatching { Checkout.preload(applicationContext) }
         captureEmailActionIntent(intent)
         setContent {
             val pendingLink by pendingEmailActionLinkFlow.collectAsStateWithLifecycle()
@@ -191,6 +197,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         captureEmailActionIntent(intent)
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        razorpayResultCallback?.invoke(razorpayPaymentId, paymentData)
+    }
+
+    override fun onPaymentError(code: Int, description: String?, paymentData: PaymentData?) {
+        razorpayErrorCallback?.invoke(code, description)
     }
 
     private fun captureEmailActionIntent(intent: Intent?) {
@@ -554,6 +568,20 @@ private fun AuthenticatedHireAdvocateShell(
     val snackbarMsg by vm.snackbarMessage.collectAsStateWithLifecycle()
     val userProfileState by vm.userProfileState.collectAsStateWithLifecycle()
     val complianceConfig by vm.complianceConfig.collectAsStateWithLifecycle()
+    val razorpayBusy by vm.razorpayBusy.collectAsStateWithLifecycle()
+    val hostActivity = context.findActivity() as? MainActivity
+    androidx.compose.runtime.DisposableEffect(hostActivity, vm) {
+        hostActivity?.razorpayResultCallback = { paymentId, data ->
+            vm.handleRazorpayPaymentSuccess(paymentId, data)
+        }
+        hostActivity?.razorpayErrorCallback = { code, desc ->
+            vm.handleRazorpayPaymentError(code, desc)
+        }
+        onDispose {
+            hostActivity?.razorpayResultCallback = null
+            hostActivity?.razorpayErrorCallback = null
+        }
+    }
     val activeLocation by vm.activeLocation.collectAsStateWithLifecycle()
     val searchFilters by vm.searchFilters.collectAsStateWithLifecycle()
     val nearbyAdvocatesState by vm.filteredNearbyAdvocates.collectAsStateWithLifecycle()
@@ -1451,6 +1479,14 @@ private fun AuthenticatedHireAdvocateShell(
                                     },
                                     onRequirePaymentPin = requestPaymentPin,
                                     activeGatewayProvider = PaymentGatewayProvider.fromWire(complianceConfig.paymentGatewayProvider),
+                                    razorpayWorkerUrl = complianceConfig.razorpayWorkerUrl,
+                                    razorpayBusy = razorpayBusy,
+                                    onPayWithRazorpay = { payment ->
+                                        val act = context.findActivity()
+                                        if (act != null) {
+                                            vm.startRazorpayCheckoutForPendingInvoice(act, payment)
+                                        }
+                                    },
                                     advocateWallet = advocateWalletSummary,
                                     payoutMethodsState = myPayoutMethodsState,
                                     withdrawalsState = myWithdrawalsState,

@@ -61,8 +61,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.ProDocumentPrintEngine
+import com.example.core.RazorpayBackendClient
 import com.example.core.SandboxDiagnosticsReport
 import com.example.core.SecurityEngine
 import com.example.data.AuditLog
@@ -220,7 +223,7 @@ internal fun AdminPaymentsTab(
                                     Text(
                                         text = when (provider) {
                                             PaymentGatewayProvider.SANDBOX_SIMULATOR -> "Sandbox Vault"
-                                            PaymentGatewayProvider.RAZORPAY -> "Razorpay (Future)"
+                                            PaymentGatewayProvider.RAZORPAY -> "Razorpay (Test)"
                                             PaymentGatewayProvider.CASHFREE -> "Cashfree (Future)"
                                             PaymentGatewayProvider.PHONEPE_PG -> "PhonePe (Future)"
                                             PaymentGatewayProvider.STRIPE_INDIA -> "Stripe IN (Future)"
@@ -232,6 +235,97 @@ internal fun AdminPaymentsTab(
                                     .heightIn(min = 48.dp)
                                     .testTag("admin_gateway_slot_${provider.wireValue}")
                             )
+                        }
+                    }
+
+                    if (selectedProvider == PaymentGatewayProvider.RAZORPAY) {
+                        val scope = rememberCoroutineScope()
+                        var workerUrlInput by remember(complianceConfig.razorpayWorkerUrl) {
+                            mutableStateOf(complianceConfig.razorpayWorkerUrl)
+                        }
+                        var workerStatusText by remember { mutableStateOf<String?>(null) }
+                        var workerStatusOk by remember { mutableStateOf(false) }
+                        var checkingWorker by remember { mutableStateOf(false) }
+
+                        Surface(
+                            shape = AppDesignTokens.InputShape,
+                            color = semantic.heroEnd.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, semantic.goldBright.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Razorpay Cloudflare Worker Backend (₹0 Free)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.goldBright
+                                )
+                                Text(
+                                    text = "Paste your deployed HTTPS Worker URL (secrets stay on Cloudflare — never inside APK).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.onHeroMuted
+                                )
+                                OutlinedTextField(
+                                    value = workerUrlInput,
+                                    onValueChange = { workerUrlInput = it.trim().take(240) },
+                                    placeholder = { Text("https://hire-advocate-razorpay.xxx.workers.dev") },
+                                    singleLine = true,
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = AppDesignTokens.outlinedTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_razorpay_worker_url_input")
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = {
+                                            val normalized = RazorpayBackendClient.normalizeAndValidateBaseUrl(workerUrlInput)
+                                            if (workerUrlInput.isNotBlank() && normalized == null) {
+                                                workerStatusOk = false
+                                                workerStatusText = "URL must start with https:// (no localhost/private IP)."
+                                            } else {
+                                                onSaveGatewayConfig(complianceConfig.copy(razorpayWorkerUrl = normalized.orEmpty()))
+                                                workerStatusOk = true
+                                                workerStatusText = if (normalized.isNullOrBlank()) "Worker URL cleared." else "Saved Worker URL!"
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_save_razorpay_worker_btn")
+                                    ) {
+                                        Text("Save URL", fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        enabled = !checkingWorker && workerUrlInput.isNotBlank(),
+                                        onClick = {
+                                            checkingWorker = true
+                                            workerStatusText = "Checking Worker /health..."
+                                            scope.launch {
+                                                RazorpayBackendClient.checkHealth(workerUrlInput)
+                                                    .onSuccess { st ->
+                                                        workerStatusOk = st.ok && st.configured
+                                                        workerStatusText = st.message
+                                                    }
+                                                    .onFailure { err ->
+                                                        workerStatusOk = false
+                                                        workerStatusText = err.localizedMessage ?: "Health check failed."
+                                                    }
+                                                checkingWorker = false
+                                            }
+                                        },
+                                        border = BorderStroke(1.dp, semantic.goldBright.copy(alpha = 0.7f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.onHero),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_check_razorpay_worker_btn")
+                                    ) {
+                                        Text(if (checkingWorker) "Checking..." else "Check Health")
+                                    }
+                                }
+                                workerStatusText?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (workerStatusOk) semantic.goldBright else semantic.error
+                                    )
+                                }
+                            }
                         }
                     }
 

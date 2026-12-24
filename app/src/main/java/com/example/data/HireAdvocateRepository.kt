@@ -25,6 +25,8 @@ import com.example.core.IndiaLegalDirectoryData
 import com.example.core.OperationType
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.PreferencesManager
+import com.example.core.RazorpayBackendClient
+import com.example.core.RazorpayVerificationResponse
 import com.example.core.SecurityEngine
 import com.example.core.StorageScaleHelper
 import com.example.core.handleFirestoreError
@@ -2359,6 +2361,127 @@ class HireAdvocateRepository(
         }
     }
 
+    /**
+     * Records an invoice escrow funding event ONLY AFTER the Cloudflare Worker backend
+     * has verified the Razorpay HMAC-SHA256 signature and cross-checked the payment
+     * status and amount directly with Razorpay's API.
+     */
+    suspend fun clientRecordVerifiedRazorpayFunding(
+        payment: PaymentRecord,
+        verification: RazorpayVerificationResponse,
+        idempotencyKey: String
+    ): Result<PaymentRecord> {
+        val path = "payments/${payment.id}"
+        return try {
+            val uid = requireUserId()
+            require(uid == payment.clientId) { "Only the billed client can fund this invoice." }
+            require(verification.verified) { "Razorpay payment was not verified by server." }
+            require(PaymentStatus.fromWire(payment.status) == PaymentStatus.PENDING) {
+                "Invoice ${payment.invoiceNumber} is already funded or settled."
+            }
+            val methodWire = when (verification.method.lowercase()) {
+                "upi" -> SandboxPaymentMethod.SANDBOX_UPI.wireValue
+                "card" -> SandboxPaymentMethod.SANDBOX_CARD.wireValue
+                "netbanking" -> SandboxPaymentMethod.SANDBOX_NETBANKING.wireValue
+                else -> SandboxPaymentMethod.SANDBOX_UPI.wireValue
+            }
+            val isTestMode = verification.mode != "live"
+            val modeTag = if (isTestMode) "RZP-TEST" else "RZP-LIVE"
+            val refText = "$modeTag-${verification.paymentId} [${verification.method.uppercase()}]".take(120)
+            val prevHash = payment.ledgerHash ?: "GENESIS"
+            val nextHash = SecurityEngine.computePaymentLedgerHash(
+                paymentId = payment.id,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                totalAmountInr = payment.effectiveTotalInr,
+                refundedAmountInr = payment.effectiveRefundedInr,
+                status = PaymentStatus.ESCROW_FUNDED.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+            db.collection("payments").document(payment.id).update(
+                mapOf(
+                    "status" to PaymentStatus.ESCROW_FUNDED.wireValue,
+                    "paymentMethod" to methodWire,
+                    "paymentReference" to refText,
+                    "gatewayProvider" to PaymentGatewayProvider.RAZORPAY.wireValue,
+                    "gatewayOrderId" to verification.orderId.take(80),
+                    "gatewayTransactionId" to verification.paymentId.take(80),
+                    "gatewaySignature" to verification.signature.take(128),
+                    "idempotencyKey" to idempotencyKey.take(80),
+                    "sandboxMode" to isTestMode,
+                    "escrowFundedAt" to FieldValue.serverTimestamp(),
+                    "previousLedgerHash" to prevHash,
+                    "ledgerHash" to nextHash,
+                    "lastActorUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            payment.milestoneId?.takeIf { it.isNotBlank() }?.let { msId ->
+                runCatching {
+                    db.collection("enquiries").document(payment.enquiryId)
+                        .collection("milestones").document(msId)
+                        .update(
+                            mapOf(
+                                "status" to MilestoneStatus.ESCROW_FUNDED.wireValue,
+                                "paymentId" to payment.id,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            recordAuditLog(
+                actorRole = "CLIENT",
+                action = "PAYMENT_ESCROW_FUNDED",
+                category = "PAYMENT",
+                targetId = payment.id,
+                details = "Razorpay ${verification.mode.uppercase()} verified ₹${payment.effectiveTotalInr} [${verification.orderId} / ${verification.paymentId}]. Seal ${SecurityEngine.shortHash(nextHash)}"
+            )
+            sendNotification(
+                recipientId = payment.advocateId,
+                recipientRole = "ADVOCATE",
+                category = NotificationCategory.PAYMENT,
+                title = "Invoice Funded via Razorpay: ₹${payment.effectiveTotalInr}",
+                body = "${payment.clientName} funded ${payment.invoiceNumber} (${verification.mode.uppercase()} mode, ref ${verification.paymentId}).",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.PAYMENT,
+                title = "Razorpay Escrow Funded: ${payment.invoiceNumber}",
+                body = "${payment.clientName} paid ₹${payment.effectiveTotalInr} (${verification.mode.uppercase()}) for ${payment.advocateName}.",
+                senderNameOverride = payment.clientName,
+                enquiryId = payment.enquiryId,
+                paymentId = payment.id
+            )
+            Result.success(
+                payment.copy(
+                    status = PaymentStatus.ESCROW_FUNDED.wireValue,
+                    paymentMethod = methodWire,
+                    paymentReference = refText,
+                    gatewayProvider = PaymentGatewayProvider.RAZORPAY.wireValue,
+                    gatewayOrderId = verification.orderId,
+                    gatewayTransactionId = verification.paymentId,
+                    gatewaySignature = verification.signature,
+                    idempotencyKey = idempotencyKey,
+                    sandboxMode = isTestMode,
+                    previousLedgerHash = prevHash,
+                    ledgerHash = nextHash,
+                    lastActorUid = uid,
+                    escrowFundedAt = Timestamp.now()
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun clientReleaseEscrow(payment: PaymentRecord): Result<Unit> {
         val path = "payments/${payment.id}"
         return try {
@@ -3427,6 +3550,7 @@ class HireAdvocateRepository(
                 "advocatePhotosPublic" to config.advocatePhotosPublic,
                 "paymentEnvironment" to safeEnv,
                 "paymentGatewayProvider" to safeProvider,
+                "razorpayWorkerUrl" to (RazorpayBackendClient.normalizeAndValidateBaseUrl(config.razorpayWorkerUrl) ?: ""),
                 "requirePaymentPinForAll" to config.requirePaymentPinForAll,
                 "complianceNotice" to config.complianceNotice.trim().take(600),
                 "caseMarketEnabled" to config.caseMarketEnabled,

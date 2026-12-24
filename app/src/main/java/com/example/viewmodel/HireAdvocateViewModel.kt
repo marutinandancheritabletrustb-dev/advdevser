@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -11,10 +12,17 @@ import com.example.core.DirectEmailSender
 import com.example.core.DisputeEngine
 import com.example.core.EncodedAttachment
 import com.example.core.IndiaLegalDirectoryData
+import com.example.core.PaymentGatewayRegistry
 import com.example.core.PaymentSecurityAuditor
+import com.example.core.PendingRazorpaySession
 import com.example.core.PreferencesManager
+import com.example.core.RazorpayBackendClient
+import com.example.core.RazorpayCheckoutBridge
 import com.example.core.ResolvedLocation
 import com.example.core.StorageScaleHelper
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import org.json.JSONObject
 import com.example.data.AdminDatabaseTable
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
@@ -1660,6 +1668,119 @@ class HireAdvocateViewModel(
                 }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not fund escrow") }
         }
+    }
+
+    private val _razorpayBusy = MutableStateFlow(false)
+    val razorpayBusy: StateFlow<Boolean> = _razorpayBusy.asStateFlow()
+
+    fun startRazorpayCheckoutForPendingInvoice(activity: Activity, payment: PaymentRecord) {
+        if (_razorpayBusy.value) return
+        val workerUrl = complianceConfig.value.razorpayWorkerUrl.trim()
+        if (RazorpayBackendClient.normalizeAndValidateBaseUrl(workerUrl) == null) {
+            showMessage("Razorpay Cloudflare Worker URL is not configured yet. Ask Admin to set it in Admin → Payments.")
+            return
+        }
+        viewModelScope.launch {
+            _razorpayBusy.value = true
+            val idemKey = PaymentGatewayRegistry.newIdempotencyKey()
+            val orderRes = RazorpayBackendClient.createOrder(
+                rawBaseUrl = workerUrl,
+                amountInr = payment.effectiveTotalInr,
+                invoiceNumber = payment.invoiceNumber,
+                enquiryId = payment.enquiryId,
+                milestoneId = payment.milestoneId,
+                idempotencyKey = idemKey
+            )
+            val order = orderRes.getOrNull()
+            if (order == null) {
+                _razorpayBusy.value = false
+                showMessage(orderRes.exceptionOrNull()?.localizedMessage ?: "Could not create Razorpay order.")
+                return@launch
+            }
+            RazorpayCheckoutBridge.beginSession(
+                PendingRazorpaySession(
+                    payment = payment,
+                    orderId = order.orderId,
+                    idempotencyKey = idemKey,
+                    workerUrl = workerUrl,
+                    mode = order.mode
+                )
+            )
+            try {
+                val checkout = Checkout()
+                checkout.setKeyID(order.keyId)
+                val profile = (userProfileState.value as? UiState.Success)?.data
+                val options = JSONObject().apply {
+                    put("name", "Hire Advocate")
+                    put("description", "Invoice ${payment.invoiceNumber} (${order.mode.uppercase()} Mode)")
+                    put("order_id", order.orderId)
+                    put("currency", order.currency)
+                    put("amount", order.amountPaise)
+                    put("theme", JSONObject().apply { put("color", "#0D223E") })
+                    put("prefill", JSONObject().apply {
+                        if (!profile?.email.isNullOrBlank()) put("email", profile?.email)
+                        if (!profile?.phone.isNullOrBlank()) put("contact", profile?.phone)
+                    })
+                    put("notes", JSONObject().apply {
+                        put("invoiceNumber", payment.invoiceNumber)
+                        put("enquiryId", payment.enquiryId)
+                    })
+                }
+                checkout.open(activity, options)
+            } catch (e: Exception) {
+                RazorpayCheckoutBridge.clear()
+                _razorpayBusy.value = false
+                showMessage(e.localizedMessage ?: "Unable to launch Razorpay Checkout.")
+            }
+        }
+    }
+
+    fun handleRazorpayPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        val session = RazorpayCheckoutBridge.consumeSession()
+        if (session == null) {
+            _razorpayBusy.value = false
+            return
+        }
+        val payId = paymentData?.paymentId?.takeIf { it.isNotBlank() } ?: razorpayPaymentId.orEmpty()
+        val ordId = paymentData?.orderId?.takeIf { it.isNotBlank() } ?: session.orderId
+        val sig = paymentData?.signature.orEmpty()
+        if (payId.isBlank() || sig.isBlank()) {
+            _razorpayBusy.value = false
+            showMessage("Razorpay response missing payment ID or signature. No invoice updated.")
+            return
+        }
+        viewModelScope.launch {
+            val verifyRes = RazorpayBackendClient.verifyPayment(
+                rawBaseUrl = session.workerUrl,
+                orderId = ordId,
+                paymentId = payId,
+                signature = sig,
+                expectedAmountInr = session.payment.effectiveTotalInr
+            )
+            val verified = verifyRes.getOrNull()
+            if (verified == null) {
+                _razorpayBusy.value = false
+                showMessage("Server verification failed: ${verifyRes.exceptionOrNull()?.localizedMessage ?: "Unknown error"}")
+                return@launch
+            }
+            repository.clientRecordVerifiedRazorpayFunding(
+                payment = session.payment,
+                verification = verified,
+                idempotencyKey = session.idempotencyKey
+            ).onSuccess {
+                showMessage("Razorpay ${verified.mode.uppercase()} payment verified! Ref: ${verified.paymentId}")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Payment verified by Razorpay, but failed to update ledger.")
+            }
+            _razorpayBusy.value = false
+        }
+    }
+
+    fun handleRazorpayPaymentError(code: Int, description: String?) {
+        RazorpayCheckoutBridge.clear()
+        _razorpayBusy.value = false
+        val msg = description?.takeIf { it.isNotBlank() } ?: "Checkout cancelled (code $code)."
+        showMessage("Razorpay: $msg")
     }
 
     fun releaseEscrowToAdvocate(payment: PaymentRecord) {
