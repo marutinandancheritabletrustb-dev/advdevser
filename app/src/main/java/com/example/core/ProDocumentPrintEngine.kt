@@ -1,8 +1,10 @@
 package com.example.core
 
 import android.content.Context
+import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -249,6 +251,20 @@ object ProDocumentPrintEngine {
             activePrintWebView = webView
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (activePrintWebView === view) {
+                        activePrintWebView = null
+                    }
+                    runCatching { view.destroy() }
+                    val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail.didCrash()) {
+                        "Document renderer stopped unexpectedly. Please try printing again."
+                    } else {
+                        "Document renderer was reclaimed by the system. Please try again."
+                    }
+                    onError?.invoke(reason)
+                    return true
+                }
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     try {

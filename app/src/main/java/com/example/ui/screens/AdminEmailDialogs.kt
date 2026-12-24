@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +85,19 @@ fun HtmlEmailWebViewPreview(
     val safeHtml = remember(html) {
         html.ifBlank { "<html><body style='font-family:sans-serif;padding:16px;color:#475569;'>No HTML preview available.</body></html>" }
     }
+    var rendererUnavailable by remember(safeHtml) { mutableStateOf(false) }
+
+    if (rendererUnavailable) {
+        Box(modifier = modifier.padding(16.dp)) {
+            Text(
+                text = "HTML preview renderer stopped unexpectedly. Reopen the preview to retry.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -92,11 +108,26 @@ fun HtmlEmailWebViewPreview(
                 settings.loadsImagesAutomatically = false
                 isVerticalScrollBarEnabled = true
                 setBackgroundColor(android.graphics.Color.WHITE)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        runCatching { view.destroy() }
+                        rendererUnavailable = true
+                        return true
+                    }
+                }
                 loadDataWithBaseURL(null, safeHtml, "text/html", "utf-8", null)
             }
         },
         update = { webView ->
             webView.loadDataWithBaseURL(null, safeHtml, "text/html", "utf-8", null)
+        },
+        onRelease = { webView ->
+            runCatching {
+                webView.stopLoading()
+                webView.destroy()
+            }
         }
     )
 }

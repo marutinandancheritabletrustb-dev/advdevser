@@ -167,7 +167,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.razorpay.Checkout
 import com.razorpay.PaymentData
 import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -182,7 +181,6 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        runCatching { Checkout.preload(applicationContext) }
         captureEmailActionIntent(intent)
         setContent {
             val pendingLink by pendingEmailActionLinkFlow.collectAsStateWithLifecycle()
