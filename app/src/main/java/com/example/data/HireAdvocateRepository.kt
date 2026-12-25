@@ -39,13 +39,17 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 data class AdminEmailDispatchOutcome(
@@ -80,6 +84,26 @@ class HireAdvocateRepository(
         val uid = auth.currentUser?.uid
         check(!uid.isNullOrBlank()) { "User must be signed in with Google before accessing Firestore." }
         return uid
+    }
+
+    /**
+     * Ensures the Firebase Auth ID token is materialized (or force-refreshed) before Firestore RPCs
+     * run, preventing intermittent PERMISSION_DENIED right after login or cold start with a stale JWT.
+     */
+    suspend fun ensureAuthTokenReady(expectedUid: String, forceRefresh: Boolean = false): Boolean {
+        val user = auth.currentUser ?: return false
+        if (user.uid != expectedUid) return false
+        return try {
+            withTimeoutOrNull(8_000L) {
+                user.getIdToken(forceRefresh).await()
+            }
+            auth.currentUser?.uid == expectedUid
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("HireAdvocateRepo", "Auth token refresh warning (force=$forceRefresh): ${e.message}")
+            auth.currentUser?.uid == expectedUid
+        }
     }
 
     private fun currentUserEmail(): String = auth.currentUser?.email ?: "unknown@user"
@@ -326,9 +350,18 @@ class HireAdvocateRepository(
     // ==================== USER PROFILE ====================
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
-        val uid = requireUserId()
+        val activeUser = auth.currentUser
+        if (activeUser == null) {
+            return@flow
+        }
+        val uid = activeUser.uid
         check(uid == userId) { "Refusing cross-user profile stream." }
         val path = "users/$userId"
+
+        // Wait for the current JWT ID token to be ready before opening the profile snapshot listener
+        ensureAuthTokenReady(userId, forceRefresh = false)
+        if (auth.currentUser?.uid != userId) return@flow
+
         emitAll(
             db.collection("users").document(userId)
                 .snapshots()
@@ -337,6 +370,32 @@ class HireAdvocateRepository(
                         snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     } else {
                         null
+                    }
+                }
+                .retryWhen { cause, attempt ->
+                    val firestoreError = generateSequence(cause) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && cause is CancellationException) return@retryWhen false
+                    val code = firestoreError?.code
+                    val isTransientAuthOrNet = code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
+                        code == FirebaseFirestoreException.Code.UNAVAILABLE
+                    val stillSignedInAsUser = auth.currentUser?.uid == userId
+                    if (isTransientAuthOrNet && stillSignedInAsUser && attempt < 3L) {
+                        Log.w(
+                            "HireAdvocateRepo",
+                            "Transient $code observing $path (attempt ${attempt + 1}/3). Refreshing auth token and retrying."
+                        )
+                        if (code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                            code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                        ) {
+                            ensureAuthTokenReady(userId, forceRefresh = true)
+                        }
+                        delay(450L * (attempt + 1))
+                        true
+                    } else {
+                        false
                     }
                 }
                 .logFirestoreErrors(uid, OperationType.GET, path)
@@ -9226,9 +9285,23 @@ class HireAdvocateRepository(
      */
     suspend fun claimPendingOnboardingAndSyncEmail(): Result<String?> {
         val initialUser = auth.currentUser ?: return Result.success(null)
+        val prevEmail = initialUser.email?.trim()?.lowercase().orEmpty()
+        val prevVerified = initialUser.isEmailVerified
         try {
             initialUser.reload().await()
-            auth.currentUser?.getIdToken(true)?.await()
+            val reloaded = auth.currentUser
+            if (reloaded != null) {
+                val newEmail = reloaded.email?.trim()?.lowercase().orEmpty()
+                val claimsChanged = newEmail != prevEmail || reloaded.isEmailVerified != prevVerified
+                // Only force-rotate the JWT when claims changed or cached token is missing/near expiry
+                val tokenResult = runCatching { reloaded.getIdToken(false).await() }.getOrNull()
+                val expSeconds = tokenResult?.expirationTimestamp ?: 0L
+                val nowSeconds = System.currentTimeMillis() / 1000L
+                val needsForceRefresh = claimsChanged || tokenResult == null || (expSeconds - nowSeconds) < 300L
+                if (needsForceRefresh) {
+                    reloaded.getIdToken(true).await()
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

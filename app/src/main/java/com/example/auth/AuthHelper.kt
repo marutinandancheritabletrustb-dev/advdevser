@@ -121,6 +121,10 @@ private suspend fun exchangeGoogleCredentialForFirebase(cred: Credential): Resul
             }
             val user = authResult.user ?: Firebase.auth.currentUser
             if (user != null) {
+                // Warm the JWT ID token before returning so Firestore listeners do not race ahead with a missing token
+                withTimeoutOrNull(5_000L) {
+                    runCatching { user.getIdToken(false).await() }
+                }
                 Result.success(user)
             } else {
                 Result.failure(IllegalStateException("Firebase returned a null user after Google Sign-In."))
@@ -333,8 +337,11 @@ private fun formatAuthError(context: Context, error: Throwable): String {
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    onSignOutStarting: () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
+    // Clear UI session references before revoking Firebase auth to prevent active listeners firing PERMISSION_DENIED during teardown
+    onSignOutStarting()
     scope.launch {
         withContext(NonCancellable) {
             try {
@@ -462,6 +469,9 @@ suspend fun signInWithEmailPassword(email: String, password: String): Result<Fir
         }
         val user = result.user ?: Firebase.auth.currentUser
             ?: return Result.failure(IllegalStateException("Signed in user missing."))
+        withTimeoutOrNull(5_000L) {
+            runCatching { user.getIdToken(false).await() }
+        }
         Result.success(user)
     } catch (e: CancellationException) {
         throw e

@@ -109,6 +109,7 @@ import com.example.ui.screens.PendingManualRegistration
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -121,6 +122,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -252,8 +255,36 @@ class HireAdvocateViewModel(
     val preferences: StateFlow<AppPreferences> = preferencesManager.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), AppPreferences())
 
-    private fun <T> Flow<T>.toSafeUiState(label: String): StateFlow<UiState<T>> =
+    private val _profileRetryTrigger = MutableStateFlow(0)
+
+    private fun <T> Flow<T>.toSafeUiState(
+        label: String,
+        retryOnAuthRace: Boolean = true
+    ): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
+            .retryWhen { cause, attempt ->
+                if (!retryOnAuthRace || attempt >= 2L) return@retryWhen false
+                val firestoreError = generateSequence(cause) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && cause is CancellationException) return@retryWhen false
+                val code = firestoreError?.code
+                val shouldRetry = code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
+                    code == FirebaseFirestoreException.Code.UNAVAILABLE
+                if (shouldRetry) {
+                    Log.w(TAG, "Transient $code observing $label (attempt ${attempt + 1}/2). Retrying after token check.")
+                    if (code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    ) {
+                        repository.ensureAuthTokenReady(currentUserId, forceRefresh = true)
+                    }
+                    delay(450L * (attempt + 1))
+                    true
+                } else {
+                    false
+                }
+            }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -267,7 +298,35 @@ class HireAdvocateViewModel(
 
     // Core User & Compliance Streams
     val userProfileState: StateFlow<UiState<UserProfile?>> =
-        repository.observeUserProfile(currentUserId).toSafeUiState("user profile")
+        _profileRetryTrigger.flatMapLatest {
+            repository.observeUserProfile(currentUserId)
+                .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing user profile", rootError)
+                    emit(UiState.Error(rootError.localizedMessage ?: "Failed to load user profile"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), UiState.Loading)
+
+    fun retryAccountSync() {
+        viewModelScope.launch {
+            repository.ensureAuthTokenReady(currentUserId, forceRefresh = true)
+            _profileRetryTrigger.value += 1
+            repository.claimPendingOnboardingAndSyncEmail().onSuccess { activationMsg ->
+                if (!activationMsg.isNullOrBlank()) {
+                    showMessage(activationMsg)
+                }
+            }
+            val admin = repository.checkIsAdmin(currentUserId)
+            _isAdmin.value = admin
+            _adminAuthSecurityState.value = readCurrentAdminSecurityState()
+        }
+    }
 
     val complianceConfig: StateFlow<PlatformComplianceConfig> =
         repository.observeComplianceConfig()

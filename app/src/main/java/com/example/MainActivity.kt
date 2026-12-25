@@ -47,15 +47,18 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -749,6 +752,7 @@ private fun AuthenticatedHireAdvocateShell(
         signOut(
             credentialManager = credentialManager,
             scope = scope,
+            onSignOutStarting = onSignedOut,
             onSignOutComplete = onSignedOut
         )
     }
@@ -887,6 +891,9 @@ private fun AuthenticatedHireAdvocateShell(
                 }
 
                 is UiState.Error -> {
+                    val isPermissionIssue = pState.message.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                        pState.message.contains("UNAUTHENTICATED", ignoreCase = true) ||
+                        pState.message.contains("insufficient permissions", ignoreCase = true)
                     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { inner ->
                         Column(
                             modifier = Modifier
@@ -896,11 +903,67 @@ private fun AuthenticatedHireAdvocateShell(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("Account Sync Error", style = MaterialTheme.typography.headlineSmall)
+                            Icon(
+                                imageVector = Icons.Filled.SyncProblem,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Account Sync Error",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(pState.message, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(onClick = performSignOut) { Text(strings.signOut) }
+                            Text(
+                                text = if (isPermissionIssue) {
+                                    "Your secure login session took a moment to sync with the server. Tap Retry Sync to refresh your session and continue."
+                                } else {
+                                    pState.message
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (isPermissionIssue) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = pState.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Button(
+                                onClick = { vm.retryAccountSync() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 320.dp)
+                                    .height(48.dp)
+                                    .testTag("retry_account_sync_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Retry Sync")
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = performSignOut,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 320.dp)
+                                    .height(48.dp)
+                                    .testTag("sync_error_sign_out_button")
+                            ) {
+                                Text(strings.signOut)
+                            }
                         }
                     }
                 }
