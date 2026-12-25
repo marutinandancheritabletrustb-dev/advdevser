@@ -91,6 +91,7 @@ import com.example.core.ProDocumentPrintEngine
 import com.example.core.ReportRangeOption
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateWalletSummary
+import com.example.data.ClientRefundWalletSummary
 import com.example.data.DisputeStage
 import com.example.data.EnquiryStatus
 import com.example.data.EscrowDispute
@@ -103,6 +104,7 @@ import com.example.data.PayoutMethod
 import com.example.data.PayoutMethodType
 import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
+import com.example.data.REFUND_WITHDRAWAL_MIN_AMOUNT_INR
 import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
 import com.example.data.UserRole
@@ -121,7 +123,7 @@ private enum class EscrowFilter(val label: String) {
     ALL("All"),
     ESCROW("In Escrow"),
     CLIENT_TO_ADV("Client -> Adv"),
-    REFUNDS("Adv -> Client Refunds"),
+    REFUNDS("Refunds & Splits"),
     DISPUTED("Disputed"),
     PENDING("Pending")
 }
@@ -159,6 +161,7 @@ fun EscrowPaymentHubScreen(
     razorpayBusy: Boolean = false,
     onPayWithRazorpay: (PaymentRecord) -> Unit = {},
     advocateWallet: AdvocateWalletSummary = AdvocateWalletSummary(),
+    clientRefundWallet: ClientRefundWalletSummary = ClientRefundWalletSummary(),
     payoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
     withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
     defaultAccountHolderName: String = "",
@@ -210,10 +213,13 @@ fun EscrowPaymentHubScreen(
         val byStatus = when (selectedFilter) {
             EscrowFilter.ALL -> allPayments
             EscrowFilter.ESCROW -> allPayments.filter { PaymentStatus.fromWire(it.status) == PaymentStatus.ESCROW_FUNDED }
-            EscrowFilter.CLIENT_TO_ADV -> allPayments.filter { it.direction != "ADVOCATE_TO_CLIENT" }
+            EscrowFilter.CLIENT_TO_ADV -> allPayments.filter { it.direction != "ADVOCATE_TO_CLIENT" || it.isSplitSettlement }
             EscrowFilter.REFUNDS -> allPayments.filter {
                 val st = PaymentStatus.fromWire(it.status)
-                st == PaymentStatus.REFUNDED || st == PaymentStatus.PARTIALLY_REFUNDED || it.direction == "ADVOCATE_TO_CLIENT"
+                st == PaymentStatus.REFUNDED ||
+                    st == PaymentStatus.PARTIALLY_REFUNDED ||
+                    it.direction == "ADVOCATE_TO_CLIENT" ||
+                    it.isSplitSettlement
             }
             EscrowFilter.DISPUTED -> allPayments.filter {
                 val st = PaymentStatus.fromWire(it.status)
@@ -314,7 +320,11 @@ fun EscrowPaymentHubScreen(
                 }
             }
 
-            // Advocate Freelancing Payout Wallet Card (Advocate-only)
+            val verifiedPayoutMethods = payoutMethods.filter {
+                it.verifiedByAdmin && it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED
+            }
+
+            // Role-aware Wallet Hero Card (Advocate Earnings vs Client/Agent Refund Wallet)
             if (currentRole == UserRole.ADVOCATE) {
                 item {
                     AdvocateWalletHeroCard(
@@ -325,6 +335,30 @@ fun EscrowPaymentHubScreen(
                                 advocateTab = AdvocateHubTab.BANK_UPI
                                 editingPayoutMethod = null
                                 showAddPayoutMethodDialog = true
+                            } else if (verifiedPayoutMethods.isEmpty()) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
+                            } else {
+                                showRequestWithdrawalDialog = true
+                            }
+                        },
+                        onClickManageAccounts = {
+                            advocateTab = AdvocateHubTab.BANK_UPI
+                        }
+                    )
+                }
+            } else if (currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
+                item {
+                    ClientRefundWalletHeroCard(
+                        role = currentRole,
+                        wallet = clientRefundWallet,
+                        payoutMethods = payoutMethods,
+                        onClickWithdraw = {
+                            if (payoutMethods.isEmpty()) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
+                                editingPayoutMethod = null
+                                showAddPayoutMethodDialog = true
+                            } else if (verifiedPayoutMethods.isEmpty()) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
                             } else {
                                 showRequestWithdrawalDialog = true
                             }
@@ -336,13 +370,9 @@ fun EscrowPaymentHubScreen(
                 }
             }
 
-            // Role-aware Hub Tab Switcher (Advocate: 4 tabs | Client & Agent: Ledger + Bank/UPI + Reports)
+            // Unified 4-Tab Hub Switcher (Advocate, Client & Agent)
             if (currentRole == UserRole.ADVOCATE || currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
-                val visibleTabs = if (currentRole == UserRole.ADVOCATE) {
-                    AdvocateHubTab.entries
-                } else {
-                    listOf(AdvocateHubTab.LEDGER, AdvocateHubTab.BANK_UPI, AdvocateHubTab.REPORTS)
-                }
+                val visibleTabs = AdvocateHubTab.entries
                 item {
                     Row(
                         modifier = Modifier
@@ -432,7 +462,7 @@ fun EscrowPaymentHubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 VaultKpiBox(
-                                    label = "Adv -> Client Refunds",
+                                    label = "Refunds & Splits",
                                     amount = "₹$refundedTotal",
                                     accent = Color(0xFF8ED8F8),
                                     modifier = Modifier.weight(1f)
@@ -682,8 +712,13 @@ fun EscrowPaymentHubScreen(
                         }
                     }
                 }
-            } else if (advocateTab == AdvocateHubTab.WITHDRAWALS && currentRole == UserRole.ADVOCATE) {
-                // Advocate Withdrawals Tab
+            } else if (advocateTab == AdvocateHubTab.WITHDRAWALS) {
+                val isAdvocateRole = currentRole == UserRole.ADVOCATE
+                val activeAvailable = if (isAdvocateRole) advocateWallet.availableToWithdrawInr else clientRefundWallet.availableToWithdrawInr
+                val activeMin = if (isAdvocateRole) PAYOUT_MIN_AMOUNT_INR else REFUND_WITHDRAWAL_MIN_AMOUNT_INR
+                val verifiedCount = payoutMethods.count { it.verifiedByAdmin && it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
+                val canTapWithdraw = activeAvailable >= activeMin && verifiedCount > 0
+
                 item {
                     Button(
                         onClick = {
@@ -691,11 +726,13 @@ fun EscrowPaymentHubScreen(
                                 advocateTab = AdvocateHubTab.BANK_UPI
                                 editingPayoutMethod = null
                                 showAddPayoutMethodDialog = true
+                            } else if (verifiedCount == 0) {
+                                advocateTab = AdvocateHubTab.BANK_UPI
                             } else {
                                 showRequestWithdrawalDialog = true
                             }
                         },
-                        enabled = advocateWallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR,
+                        enabled = canTapWithdraw || payoutMethods.isEmpty(),
                         shape = AppDesignTokens.InputShape,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -705,10 +742,15 @@ fun EscrowPaymentHubScreen(
                         Icon(Icons.Filled.CurrencyRupee, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (advocateWallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR) {
-                                "Withdraw Funds (Available: ₹${advocateWallet.availableToWithdrawInr})"
-                            } else {
-                                "Minimum ₹$PAYOUT_MIN_AMOUNT_INR Cleared Balance Required"
+                            text = when {
+                                payoutMethods.isEmpty() -> "Link Bank/UPI to Withdraw"
+                                verifiedCount == 0 -> "Awaiting Admin Bank/UPI Verification"
+                                activeAvailable >= activeMin -> if (isAdvocateRole) {
+                                    "Withdraw Earnings (Available: ₹$activeAvailable)"
+                                } else {
+                                    "Withdraw Refund (Available: ₹$activeAvailable)"
+                                }
+                                else -> "Minimum ₹$activeMin Available Balance Required"
                             },
                             fontWeight = FontWeight.Bold
                         )
@@ -729,7 +771,11 @@ fun EscrowPaymentHubScreen(
                                     icon = Icons.Filled.AccountBalanceWallet,
                                     illustrationRes = R.drawable.img_empty_chambers_1797421712140,
                                     title = "No Withdrawal Requests Yet",
-                                    subtitle = "Once Client/Agent releases Escrow and the 3-day security clearing completes (or Admin unlocks early in Sandbox), withdraw to Bank Account (IFSC) or UPI with ₹0 platform commission."
+                                    subtitle = if (isAdvocateRole) {
+                                        "Once Client/Agent releases Escrow and the 3-day security clearing completes, withdraw to your Admin-verified Bank Account (IFSC) or UPI with ₹0 platform commission."
+                                    } else {
+                                        "When a dispute split or partial refund is credited to your Refund Wallet, withdraw to your Admin-verified Bank Account (IFSC) or UPI with ₹0 fee (min ₹$REFUND_WITHDRAWAL_MIN_AMOUNT_INR)."
+                                    }
                                 )
                             }
                         } else {
@@ -1004,14 +1050,22 @@ fun EscrowPaymentHubScreen(
     }
 
     if (showRequestWithdrawalDialog) {
+        val isAdvocateRole = currentRole == UserRole.ADVOCATE
+        val activeAvailable = if (isAdvocateRole) advocateWallet.availableToWithdrawInr else clientRefundWallet.availableToWithdrawInr
+        val activeMin = if (isAdvocateRole) PAYOUT_MIN_AMOUNT_INR else REFUND_WITHDRAWAL_MIN_AMOUNT_INR
+        val activeTitle = if (isAdvocateRole) "Withdraw Net Released Money" else "Withdraw Dispute Refund"
+        val activeSource = if (isAdvocateRole) "Fee Earnings" else "Dispute Refund"
         RequestWithdrawalDialog(
-            availableBalanceInr = advocateWallet.availableToWithdrawInr,
+            availableBalanceInr = activeAvailable,
             payoutMethods = payoutMethods,
+            minAmountInr = activeMin,
+            title = activeTitle,
+            sourceLabel = activeSource,
             onConfirmWithdrawal = { method, amountInr ->
                 showRequestWithdrawalDialog = false
                 onRequirePaymentPin(
                     "Authorize Payout Withdrawal",
-                    "Confirm withdrawal of ₹$amountInr (₹0 fee) to ${method.destinationLabel}."
+                    "Confirm withdrawal of ₹$amountInr ($activeSource • ₹0 fee) to ${method.destinationLabel}."
                 ) {
                     onRequestWithdrawal(method, amountInr)
                     advocateTab = AdvocateHubTab.WITHDRAWALS
@@ -1102,10 +1156,14 @@ private fun ProPaymentLedgerCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isRefundFlow) "ADV -> CLIENT REFUND" else "CLIENT -> ADVOCATE",
+                        text = when {
+                            payment.isSplitSettlement -> "SPLIT SETTLEMENT"
+                            isRefundFlow -> "ADV -> CLIENT REFUND"
+                            else -> "CLIENT -> ADVOCATE"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isRefundFlow) semantic.info else semantic.gold
+                        color = if (payment.isSplitSettlement) semantic.teal else if (isRefundFlow) semantic.info else semantic.gold
                     )
                 }
                 PremiumStatusPill(
@@ -1191,12 +1249,24 @@ private fun ProPaymentLedgerCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Refunded to Client: ₹${payment.effectiveRefundedInr} (${payment.creditNoteNumber ?: "Credit Note"})",
+                                text = if (payment.isSplitSettlement) {
+                                    "Split Refund to Wallet: ₹${payment.effectiveRefundedInr} • Advocate Share: ₹${payment.netReleasedInr} (${payment.creditNoteNumber ?: "Credit Note"})"
+                                } else {
+                                    "Refunded to Client Wallet: ₹${payment.effectiveRefundedInr} (${payment.creditNoteNumber ?: "Credit Note"})"
+                                },
                                 fontFamily = MonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.info,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (payment.effectiveGstInr > 0L) {
+                                Text(
+                                    text = "Credit Note Reversal • Base: ₹${payment.refundedBaseInr} • GST: ₹${payment.refundedGstInr}",
+                                    fontFamily = MonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.info
+                                )
+                            }
                             if (!payment.refundReason.isNullOrBlank()) {
                                 Text(payment.refundReason, style = MaterialTheme.typography.bodySmall, color = semantic.info)
                             }
@@ -2078,8 +2148,16 @@ private fun ProGstInvoiceViewerDialog(
                 InvoiceLine("GST (${payment.gstRatePercent ?: 0}%)", "₹${payment.effectiveGstInr}")
                 InvoiceLine("Gross Total", "₹${payment.effectiveTotalInr}", bold = true)
                 if (payment.effectiveRefundedInr > 0L) {
-                    InvoiceLine("Refunded (Adv->Client)", "- ₹${payment.effectiveRefundedInr}", bold = true)
-                    InvoiceLine("Net Settled", "₹${payment.netReleasedInr}", bold = true)
+                    InvoiceLine(
+                        if (payment.isSplitSettlement) "Refunded (Split Settlement)" else "Refunded (Adv->Client)",
+                        "- ₹${payment.effectiveRefundedInr}",
+                        bold = true
+                    )
+                    InvoiceLine("Base Fee Reversed", "- ₹${payment.refundedBaseInr}")
+                    if (payment.refundedGstInr > 0L) {
+                        InvoiceLine("GST Credit Note Reversal", "- ₹${payment.refundedGstInr}")
+                    }
+                    InvoiceLine("Net Settled to Advocate", "₹${payment.netReleasedInr}", bold = true)
                 }
                 HorizontalDivider()
                 Surface(

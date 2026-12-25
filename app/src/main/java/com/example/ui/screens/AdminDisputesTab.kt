@@ -513,14 +513,15 @@ private fun AdminDisputeCaseInspector(
 
     // Stage 4 Determination Order Dialog
     if (showDeterminationDialog) {
-        val total = dispute.disputedTotalInr.coerceAtLeast(1L)
-        var refundInr by remember { mutableLongStateOf(dispute.proposedClientRefundInr) }
-        var refundText by remember { mutableStateOf(dispute.proposedClientRefundInr.toString()) }
+        val total = (linkedPayment?.effectiveTotalInr ?: dispute.disputedTotalInr).coerceAtLeast(1L)
+        var refundInr by remember(total) { mutableLongStateOf(dispute.proposedClientRefundInr.coerceIn(0L, total)) }
+        var refundText by remember(total) { mutableStateOf(dispute.proposedClientRefundInr.coerceIn(0L, total).toString()) }
         var orderNote by remember { mutableStateOf("") }
         var holdChargeback by remember { mutableStateOf(dispute.chargebackHold) }
         var nonWaiverAck by remember { mutableStateOf(true) }
         val (clampedRefund, clampedRelease) = DisputeEngine.computeSplit(total, refundInr)
-        val gstPreview = DisputeEngine.computeRefundGstPreview(total, dispute.disputedGstInr, clampedRefund)
+        val gstPreview = DisputeEngine.computeRefundGstPreview(total, linkedPayment?.effectiveGstInr ?: dispute.disputedGstInr, clampedRefund)
+        val baseReversed = (clampedRefund - gstPreview.second).coerceAtLeast(0L)
 
         AlertDialog(
             onDismissRequest = { showDeterminationDialog = false },
@@ -563,22 +564,27 @@ private fun AdminDisputeCaseInspector(
                         color = semantic.goldBg,
                         border = BorderStroke(0.8.dp, semantic.goldBorder)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                "Client Refund: ₹$clampedRefund (Pro-rata GST Credit: ₹${gstPreview.second})",
+                                "Client/Agent Refund Wallet Credit: ₹$clampedRefund",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.onGoldBg
                             )
                             Text(
-                                "Advocate Escrow Release: ₹$clampedRelease",
+                                "Credit Note Reversal: Base ₹$baseReversed • GST ₹${gstPreview.second}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.onGoldBg
+                            )
+                            Text(
+                                "Advocate 3-Day Clearing Share: ₹$clampedRelease",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = semantic.escrow
                             )
                             Text(
                                 if (holdChargeback) "Payment ledger sync PAUSED while Chargeback Hold is active."
-                                else "Updates /payments ledger automatically with auto GST Credit Note & 24h cooling-off.",
+                                else "Client share is withdrawable via verified Bank/UPI; Advocate share enters 3-day clearing + 24h cooling-off.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = semantic.onGoldBg
                             )

@@ -158,8 +158,8 @@ private fun RoleWalletReportsSummaryCard(
                 MiniStatBox("Refunded", WalletReportExporter.formatInr(refundedInr), Modifier.weight(1f))
                 MiniStatBox("Bank / UPI", "${payoutMethods.size} linked", Modifier.weight(1f))
                 MiniStatBox(
-                    label = if (role == UserRole.ADVOCATE) "Payouts" else "Invoices",
-                    value = if (role == UserRole.ADVOCATE) "${withdrawals.size} req" else "${filtered.size} docs",
+                    label = "Payouts",
+                    value = "${withdrawals.size} req",
                     modifier = Modifier.weight(1f)
                 )
             }

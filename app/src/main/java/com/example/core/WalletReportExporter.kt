@@ -453,7 +453,7 @@ object WalletReportExporter {
                         it.status == PaymentStatus.REFUNDED.wireValue ||
                         it.status == PaymentStatus.PARTIALLY_REFUNDED.wireValue
                 }
-                val headers = listOf("Date", "Invoice #", "Credit Note #", "Status", "Total INR", "Refunded INR", "Net INR", "Reason / Note")
+                val headers = listOf("Date", "Invoice #", "Credit Note #", "Status", "Total INR", "Refunded INR", "Base Reversed INR", "GST Reversed INR", "Net INR", "Reason / Note")
                 val rows = filtered.map { p ->
                     listOf(
                         formatShortDate(p.refundedAt ?: p.updatedAt ?: p.createdAt),
@@ -462,6 +462,8 @@ object WalletReportExporter {
                         PaymentStatus.fromWire(p.status).label,
                         p.effectiveTotalInr.toString(),
                         p.effectiveRefundedInr.toString(),
+                        p.refundedBaseInr.toString(),
+                        p.refundedGstInr.toString(),
                         p.netReleasedInr.toString(),
                         p.refundReason ?: p.issueNote ?: p.adminResolutionNote ?: "—"
                     )
@@ -470,19 +472,21 @@ object WalletReportExporter {
                     "TOTAL", "${filtered.size} Items", "", "",
                     filtered.sumOf { it.effectiveTotalInr }.toString(),
                     filtered.sumOf { it.effectiveRefundedInr }.toString(),
+                    filtered.sumOf { it.refundedBaseInr }.toString(),
+                    filtered.sumOf { it.refundedGstInr }.toString(),
                     filtered.sumOf { it.netReleasedInr }.toString(),
                     ""
                 )
                 WalletReportData(
                     fileBaseName = "Refunds_Disputes_${role.name}_${range.shortLabel}",
                     title = "Refunds & Credit Notes Register",
-                    subtitle = "Disputed escrow holds, reversals & formal credit note audit",
+                    subtitle = "Disputed escrow holds, 50-50 splits, proportional GST reversals & credit notes",
                     filterSummary = filterSummary,
                     ownerLabel = ownerLabel,
                     kpis = listOf(
                         ReportKpiItem("Records", filtered.size.toString(), "#1B365D"),
                         ReportKpiItem("Total Refunded", formatInr(filtered.sumOf { it.effectiveRefundedInr }), "#B45309"),
-                        ReportKpiItem("Active Disputes", filtered.count { it.status == PaymentStatus.DISPUTED.wireValue }.toString(), "#B91C1C"),
+                        ReportKpiItem("GST Reversed", formatInr(filtered.sumOf { it.refundedGstInr }), "#0F766E"),
                         ReportKpiItem("Dispute Fee", "₹0", "#15803D", "BCI Rule 36")
                     ),
                     sheets = listOf(ExcelSheet("Refunds & Disputes", headers, rows, totalRow))
@@ -521,11 +525,13 @@ object WalletReportExporter {
             }
 
             RoleWalletReportType.WITHDRAWALS -> {
-                val headers = listOf("Requested Date", "Withdrawal ID", "Destination", "Method", "Amount INR", "Fee INR", "Net Payout INR", "Status", "UTR Reference", "Integrity")
+                val headers = listOf("Requested Date", "Withdrawal ID", "Role", "Wallet Source", "Destination", "Method", "Amount INR", "Fee INR", "Net Payout INR", "Status", "UTR Reference", "Integrity")
                 val rows = fWithdrawals.map { w ->
                     listOf(
                         formatShortDate(w.requestedAt),
                         w.id.take(10),
+                        w.resolvedOwnerRole,
+                        if (w.isRefundWithdrawal) "Dispute Refund" else "Fee Earnings",
                         w.destinationLabel,
                         if (w.methodType == "UPI") "UPI" else "Bank Transfer",
                         w.amountInr.toString(),
@@ -537,16 +543,16 @@ object WalletReportExporter {
                     )
                 }
                 val totalRow = listOf(
-                    "TOTAL", "${fWithdrawals.size} Payouts", "", "",
+                    "TOTAL", "${fWithdrawals.size} Payouts", "", "", "", "",
                     fWithdrawals.sumOf { it.amountInr }.toString(),
                     fWithdrawals.sumOf { it.platformFeeInr }.toString(),
                     fWithdrawals.sumOf { it.netPayoutInr }.toString(),
                     "", "", ""
                 )
                 WalletReportData(
-                    fileBaseName = "Advocate_Withdrawals_${range.shortLabel}",
-                    title = "Advocate Withdrawal Register",
-                    subtitle = "Cleared balance payouts, UTR numbers & ₹0 platform fee compliance",
+                    fileBaseName = "Withdrawals_${role.name}_${range.shortLabel}",
+                    title = "${role.displayLabel} Withdrawal & Refund Register",
+                    subtitle = "Fee earnings & dispute refund payouts, UTR numbers & ₹0 platform fee compliance",
                     filterSummary = filterSummary,
                     ownerLabel = ownerLabel,
                     kpis = listOf(
@@ -710,12 +716,14 @@ object WalletReportExporter {
         )
 
         val payoutSheet = ExcelSheet(
-            name = "Advocate Payouts",
-            headers = listOf("Requested", "Advocate", "Destination", "Amount INR", "Fee INR", "Net INR", "Status", "UTR", "Integrity"),
+            name = "Payouts & Refunds",
+            headers = listOf("Requested", "Owner", "Role", "Source", "Destination", "Amount INR", "Fee INR", "Net INR", "Status", "UTR", "Integrity"),
             rows = fWithdrawals.map { w ->
                 listOf(
                     formatShortDate(w.requestedAt),
                     w.advocateName,
+                    w.resolvedOwnerRole,
+                    if (w.isRefundWithdrawal) "Dispute Refund" else "Fee Earnings",
                     w.destinationLabel,
                     w.amountInr.toString(),
                     w.platformFeeInr.toString(),
@@ -726,7 +734,7 @@ object WalletReportExporter {
                 )
             },
             totalRow = listOf(
-                "TOTAL", "${fWithdrawals.size} Requests", "",
+                "TOTAL", "${fWithdrawals.size} Requests", "", "", "",
                 fWithdrawals.sumOf { it.amountInr }.toString(),
                 fWithdrawals.sumOf { it.platformFeeInr }.toString(),
                 fWithdrawals.sumOf { it.netPayoutInr }.toString(),

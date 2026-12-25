@@ -23,6 +23,12 @@ enum class AdminPayoutMethodFilter(val label: String) {
     UPI("UPI")
 }
 
+enum class AdminPayoutSourceFilter(val label: String) {
+    ALL("All Sources"),
+    FEE_EARNINGS("Advocate Earnings"),
+    DISPUTE_REFUND("Client/Agent Refunds")
+}
+
 enum class AdminPayoutSortOption(val label: String) {
     NEWEST("Newest"),
     OLDEST("Oldest"),
@@ -177,7 +183,8 @@ object AdminPayoutsHelper {
         statusFilter: AdminPayoutFilter,
         methodFilter: AdminPayoutMethodFilter,
         searchQuery: String,
-        sortOption: AdminPayoutSortOption
+        sortOption: AdminPayoutSortOption,
+        sourceFilter: AdminPayoutSourceFilter = AdminPayoutSourceFilter.ALL
     ): List<PayoutWithdrawal> {
         val q = searchQuery.trim().lowercase(Locale.ENGLISH)
         val filtered = withdrawals.filter { w ->
@@ -194,8 +201,15 @@ object AdminPayoutsHelper {
                 AdminPayoutMethodFilter.BANK_ACCOUNT -> w.methodType == "BANK_ACCOUNT"
                 AdminPayoutMethodFilter.UPI -> w.methodType == "UPI"
             }
+            val okSource = when (sourceFilter) {
+                AdminPayoutSourceFilter.ALL -> true
+                AdminPayoutSourceFilter.FEE_EARNINGS -> w.resolvedWithdrawalSource == "FEE_EARNINGS"
+                AdminPayoutSourceFilter.DISPUTE_REFUND -> w.resolvedWithdrawalSource == "DISPUTE_REFUND"
+            }
             val okQuery = q.isEmpty() ||
                 w.advocateName.lowercase(Locale.ENGLISH).contains(q) ||
+                w.resolvedOwnerRole.lowercase(Locale.ENGLISH).contains(q) ||
+                w.resolvedWithdrawalSource.lowercase(Locale.ENGLISH).contains(q) ||
                 w.accountHolderName.lowercase(Locale.ENGLISH).contains(q) ||
                 w.destinationLabel.lowercase(Locale.ENGLISH).contains(q) ||
                 (w.ifscCode?.lowercase(Locale.ENGLISH)?.contains(q) == true) ||
@@ -203,7 +217,7 @@ object AdminPayoutsHelper {
                 (w.utrNumber?.lowercase(Locale.ENGLISH)?.contains(q) == true) ||
                 w.amountInr.toString().contains(q) ||
                 w.id.lowercase(Locale.ENGLISH).contains(q)
-            okStatus && okMethod && okQuery
+            okStatus && okMethod && okSource && okQuery
         }
 
         return when (sortOption) {
@@ -267,7 +281,7 @@ object AdminPayoutsHelper {
         val sb = StringBuilder()
         val line = { cells: List<String> -> cells.joinToString(",") { AdminQueryBuilder.escapeCsvCell(it) } }
 
-        sb.appendLine(line(listOf("Hire Advocate — Advocate Payout Register", filterLabel)))
+        sb.appendLine(line(listOf("Hire Advocate — Payout & Refund Register", filterLabel)))
         sb.appendLine(line(listOf("Generated On", dateFmt.format(Date()))))
         sb.appendLine(line(listOf("Authorized By", generatedBy.ifBlank { "Super Admin" })))
         sb.appendLine(line(listOf("Total Rows", withdrawals.size.toString(), "Total Amount", formatInr(withdrawals.sumOf { it.amountInr }))))
@@ -275,7 +289,7 @@ object AdminPayoutsHelper {
         sb.appendLine(
             line(
                 listOf(
-                    "Withdrawal ID", "Advocate Name", "Amount (INR)", "Fee (INR)",
+                    "Withdrawal ID", "Owner Name", "Owner Role", "Wallet Source", "Amount (INR)", "Fee (INR)",
                     "Method", "Destination", "Account Holder", "IFSC / UPI",
                     "Status", "UTR Reference", "SHA-256 Seal", "Requested At", "Settled At", "Note / Reason"
                 )
@@ -292,6 +306,8 @@ object AdminPayoutsHelper {
                     listOf(
                         w.id,
                         w.advocateName,
+                        w.resolvedOwnerRole,
+                        if (w.isRefundWithdrawal) "Dispute Refund" else "Fee Earnings",
                         w.amountInr.toString(),
                         w.platformFeeInr.toString(),
                         w.methodType,
@@ -314,7 +330,7 @@ object AdminPayoutsHelper {
     fun buildShareSummary(summary: AdminPayoutSummary, filterLabel: String): String {
         val nowLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date())
         return buildString {
-            appendLine("*Advocate Payout Settlement Summary*")
+            appendLine("*Payout & Refund Settlement Summary*")
             appendLine("View: $filterLabel | Generated: $nowLabel")
             appendLine()
             appendLine("• Requested: ${summary.requestedCount} (${formatInr(summary.requestedInr)})")

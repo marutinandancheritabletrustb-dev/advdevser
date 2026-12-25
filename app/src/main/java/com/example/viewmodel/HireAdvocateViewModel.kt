@@ -32,6 +32,8 @@ import com.example.data.AdminWalletStatus
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AdvocateWalletSummary
+import com.example.data.ClientRefundWalletSummary
+import com.example.data.REFUND_WITHDRAWAL_MIN_AMOUNT_INR
 import com.example.data.AppNotification
 import com.example.data.AuditLog
 import com.example.data.BackupFrequency
@@ -476,6 +478,7 @@ class HireAdvocateViewModel(
             val payments = (payState as? UiState.Success)?.data.orEmpty()
                 .filter { it.advocateId == currentUserId }
             val withdrawals = (wdState as? UiState.Success)?.data.orEmpty()
+                .filter { it.resolvedWithdrawalSource == "FEE_EARNINGS" }
             val disputes = (dispState as? UiState.Success)?.data.orEmpty()
             val disputesByPayment = disputes.groupBy { it.paymentId }
             val nowMs = System.currentTimeMillis()
@@ -536,6 +539,58 @@ class HireAdvocateViewModel(
                 clearingItems = clearingItems
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), AdvocateWalletSummary())
+
+    val clientRefundWalletSummary: StateFlow<ClientRefundWalletSummary> =
+        combine(myPaymentsState, myWithdrawalsState, myDisputesState) { payState, wdState, dispState ->
+            val payments = (payState as? UiState.Success)?.data.orEmpty()
+                .filter { it.clientId == currentUserId }
+            val withdrawals = (wdState as? UiState.Success)?.data.orEmpty()
+                .filter { it.resolvedWithdrawalSource == "DISPUTE_REFUND" }
+            val disputes = (dispState as? UiState.Success)?.data.orEmpty()
+            val disputesByPayment = disputes.groupBy { it.paymentId }
+
+            var totalCreditedRefundsInr = 0L
+            var frozenRefundHoldInr = 0L
+            val refundPayments = mutableListOf<PaymentRecord>()
+
+            for (pay in payments) {
+                val st = PaymentStatus.fromWire(pay.status)
+                val refunded = when {
+                    st == PaymentStatus.PARTIALLY_REFUNDED -> (pay.refundedAmountInr ?: 0L).coerceIn(0L, pay.effectiveTotalInr)
+                    st == PaymentStatus.REFUNDED -> (pay.refundedAmountInr?.takeIf { it > 0L } ?: pay.effectiveTotalInr).coerceIn(0L, pay.effectiveTotalInr)
+                    else -> 0L
+                }
+                if (refunded <= 0L) continue
+                refundPayments.add(pay)
+                val linkedDisputes = disputesByPayment[pay.id].orEmpty()
+                val frozen = linkedDisputes.any { d ->
+                    !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+                }
+                if (frozen) {
+                    frozenRefundHoldInr += refunded
+                } else {
+                    totalCreditedRefundsInr += refunded
+                }
+            }
+
+            val inProcessingPayoutInr = withdrawals
+                .filter { WithdrawalStatus.fromWire(it.status) in listOf(WithdrawalStatus.REQUESTED, WithdrawalStatus.PROCESSING) }
+                .sumOf { it.amountInr }
+            val totalWithdrawnInr = withdrawals
+                .filter { WithdrawalStatus.fromWire(it.status) == WithdrawalStatus.SETTLED }
+                .sumOf { it.amountInr }
+            val availableToWithdrawInr = (totalCreditedRefundsInr - inProcessingPayoutInr - totalWithdrawnInr)
+                .coerceAtLeast(0L)
+
+            ClientRefundWalletSummary(
+                totalRefundedLifetimeInr = totalCreditedRefundsInr,
+                frozenRefundHoldInr = frozenRefundHoldInr,
+                inProcessingPayoutInr = inProcessingPayoutInr,
+                totalWithdrawnInr = totalWithdrawnInr,
+                availableToWithdrawInr = availableToWithdrawInr,
+                eligibleRefundCount = refundPayments.size
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), ClientRefundWalletSummary())
 
     val myComplaintsState: StateFlow<UiState<List<ComplaintRecord>>> =
         repository.observeMyComplaints(currentUserId).toSafeUiState("complaints")
@@ -2502,19 +2557,45 @@ class HireAdvocateViewModel(
             return
         }
         viewModelScope.launch {
-            val advocateName = (myAdvocateProfileState.value as? UiState.Success)?.data?.fullName
-                ?.takeIf { it.isNotBlank() }
-                ?: (userProfileState.value as? UiState.Success)?.data?.displayName
-                ?.takeIf { it.isNotBlank() }
-                ?: currentUserDisplayName
-            val available = advocateWalletSummary.value.availableToWithdrawInr
+            val activeRole = (userProfileState.value as? UiState.Success)?.data?.role?.uppercase()
+                ?.takeIf { it in setOf("CLIENT", "AGENT", "ADVOCATE") } ?: "ADVOCATE"
+            val isAdvocate = activeRole == "ADVOCATE"
+            val source = if (isAdvocate) "FEE_EARNINGS" else "DISPUTE_REFUND"
+            val minAllowed = if (isAdvocate) com.example.data.PAYOUT_MIN_AMOUNT_INR else REFUND_WITHDRAWAL_MIN_AMOUNT_INR
+            if (method.resolvedVerificationStatus != com.example.data.PayoutVerificationStatus.VERIFIED || !method.verifiedByAdmin) {
+                showMessage("Selected Bank/UPI account must be verified by Super Admin before withdrawal.")
+                return@launch
+            }
+            if (amountInr < minAllowed) {
+                showMessage("Minimum withdrawal amount is ₹$minAllowed.")
+                return@launch
+            }
+            val ownerName = if (isAdvocate) {
+                (myAdvocateProfileState.value as? UiState.Success)?.data?.fullName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: (userProfileState.value as? UiState.Success)?.data?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: currentUserDisplayName
+            } else {
+                (userProfileState.value as? UiState.Success)?.data?.displayName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: currentUserDisplayName
+            }
+            val available = if (isAdvocate) {
+                advocateWalletSummary.value.availableToWithdrawInr
+            } else {
+                clientRefundWalletSummary.value.availableToWithdrawInr
+            }
             repository.requestPayoutWithdrawal(
-                advocateName = advocateName,
+                advocateName = ownerName,
                 method = method,
                 amountInr = amountInr,
-                availableBalanceInr = available
+                availableBalanceInr = available,
+                ownerRole = activeRole,
+                withdrawalSource = source
             ).onSuccess {
-                showMessage("Withdrawal of ₹$amountInr requested (₹0 fee). Super Admin notified for UTR settlement.")
+                val label = if (isAdvocate) "Withdrawal" else "Refund withdrawal"
+                showMessage("$label of ₹$amountInr requested (₹0 fee). Super Admin notified for UTR settlement.")
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not submit withdrawal request")
             }
@@ -2549,7 +2630,8 @@ class HireAdvocateViewModel(
                 rejectionReason = rejectionReason
             ).onSuccess {
                 val suffix = if (!utrNumber.isNullOrBlank()) " (UTR: ${utrNumber.trim()})" else ""
-                showMessage("Payout ${nextStatus.label}$suffix. Advocate notified.")
+                val roleLabel = withdrawal.resolvedOwnerRole.lowercase().replaceFirstChar { it.uppercase() }
+                showMessage("Payout ${nextStatus.label}$suffix. $roleLabel notified.")
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Failed to update payout status")
             }

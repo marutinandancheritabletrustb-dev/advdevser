@@ -603,6 +603,7 @@ private fun AuthenticatedHireAdvocateShell(
     val myDisputesState by vm.myDisputesState.collectAsStateWithLifecycle()
     val selectedDisputeEntriesState by vm.selectedDisputeEntriesState.collectAsStateWithLifecycle()
     val advocateWalletSummary by vm.advocateWalletSummary.collectAsStateWithLifecycle()
+    val clientRefundWalletSummary by vm.clientRefundWalletSummary.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
     val workspaceMilestonesState by vm.workspaceMilestonesState.collectAsStateWithLifecycle()
     val workspaceDocumentsState by vm.workspaceDocumentsState.collectAsStateWithLifecycle()
@@ -1344,6 +1345,7 @@ private fun AuthenticatedHireAdvocateShell(
                                         }
                                     },
                                     advocateWallet = advocateWalletSummary,
+                                    clientRefundWallet = clientRefundWalletSummary,
                                     payoutMethodsState = myPayoutMethodsState,
                                     withdrawalsState = myWithdrawalsState,
                                     defaultAccountHolderName = (myAdvocateState as? UiState.Success)?.data?.fullName

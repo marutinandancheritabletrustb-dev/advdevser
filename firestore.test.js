@@ -1585,6 +1585,28 @@ test("Advocate payout methods, withdrawals (min Rs.500, zero fee, Admin UTR sett
 
   // Valid withdrawal create -> SUCCEEDS
   await assertSucceeds(advDb.collection("withdrawals").doc("wd_001").set(validWithdrawal));
+  // Withdrawal to UNVERIFIED UPI method (pm_upi_1) -> DENIED
+  await assertFails(
+    advDb.collection("withdrawals").doc("wd_002_unverified").set({
+      ...validWithdrawal,
+      payoutMethodId: "pm_upi_1",
+      methodType: "UPI",
+      destinationLabel: "meeradesai@oksbi",
+      upiId: "meeradesai@oksbi",
+      ifscCode: null,
+      amountInr: 1500,
+      netPayoutInr: 1500,
+    })
+  );
+
+  // Admin verifies pm_upi_1 -> withdrawal now SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_upi_1").update({
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      updatedAt: pastDate(4200),
+    })
+  );
   await assertSucceeds(
     advDb.collection("withdrawals").doc("wd_002").set({
       ...validWithdrawal,
@@ -4516,6 +4538,228 @@ test("24. Admin Personal Wallet ledger & ADMIN treasury Bank/UPI vault enforce s
   await assertFails(clientDb.collection("payout_methods").doc("pm_admin_bank_1").get());
   await assertSucceeds(adminDb.collection("admin_wallet_transactions").doc("aw_fee_1").delete());
   await assertSucceeds(adminDb.collection("payout_methods").doc("pm_admin_bank_1").delete());
+});
+
+test("25. Split dispute settlements, Admin-verified withdrawal gating, and role-based withdrawal minimums enforce zero-trust rules", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+
+  const now = pastDate(4000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("payout_methods").doc("pm_cli_pending").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "aarav@okaxis",
+      defaultMethod: false,
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      accountFingerprint: "1".repeat(64),
+      securitySeal: "2".repeat(64),
+      lastActorUid: CLIENT_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("payout_methods").doc("pm_cli_rejected").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "aaravrej@okaxis",
+      defaultMethod: false,
+      verifiedByAdmin: false,
+      verificationStatus: "REJECTED",
+      rejectionReason: "Name mismatch",
+      accountFingerprint: "3".repeat(64),
+      securitySeal: "4".repeat(64),
+      lastActorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("payout_methods").doc("pm_cli_verified").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "aaravok@okaxis",
+      defaultMethod: true,
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      verifiedAt: now,
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      accountFingerprint: "5".repeat(64),
+      securitySeal: "6".repeat(64),
+      lastActorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("payout_methods").doc("pm_adv_verified").set({
+      advocateId: ADVOCATE_UID,
+      ownerRole: "ADVOCATE",
+      ownerName: "Adv. Meera Desai",
+      methodType: "BANK_ACCOUNT",
+      accountHolderName: "Meera Desai",
+      bankName: "HDFC Bank",
+      accountNumberMasked: "XXXXXXXX4321",
+      accountNumberLast4: "4321",
+      ifscCode: "HDFC0001234",
+      accountType: "SAVINGS",
+      defaultMethod: true,
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      verifiedAt: now,
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      accountFingerprint: "7".repeat(64),
+      securitySeal: "8".repeat(64),
+      lastActorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("payments").doc("pay_split_1").set({
+      enquiryId: "enq_split_1",
+      clientId: CLIENT_UID,
+      clientName: "Aarav Patel",
+      advocateId: ADVOCATE_UID,
+      advocateName: "Adv. Meera Desai",
+      invoiceNumber: "INV-2026-SPLIT1",
+      amountInr: 11800,
+      baseAmountInr: 10000,
+      gstRatePercent: 18,
+      gstAmountInr: 1800,
+      totalAmountInr: 11800,
+      refundedAmountInr: 0,
+      direction: "CLIENT_TO_ADVOCATE",
+      paymentMethod: "SANDBOX_UPI",
+      sandboxMode: true,
+      paymentReference: "SBX-SPLIT-1",
+      description: "Milestone split test",
+      status: "DISPUTED",
+      ledgerHash: "a".repeat(64),
+      previousLedgerHash: "GENESIS",
+      lastActorUid: CLIENT_UID,
+      escrowFundedAt: now,
+      participantUids: [CLIENT_UID, ADVOCATE_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // 1. Admin records SPLIT_SETTLEMENT on PARTIALLY_REFUNDED payment -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payments").doc("pay_split_1").update({
+      status: "PARTIALLY_REFUNDED",
+      direction: "SPLIT_SETTLEMENT",
+      refundedAmountInr: 5900,
+      refundReason: "50-50 Stage 4 Escrow Order",
+      creditNoteNumber: "CN-2026-SPLIT1",
+      releasedAt: pastDate(2000),
+      refundedAt: pastDate(2000),
+      ledgerHash: "b".repeat(64),
+      previousLedgerHash: "a".repeat(64),
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  const baseCliWd = {
+    advocateId: CLIENT_UID,
+    advocateName: "Aarav Patel",
+    ownerRole: "CLIENT",
+    withdrawalSource: "DISPUTE_REFUND",
+    payoutMethodId: "pm_cli_verified",
+    methodType: "UPI",
+    destinationLabel: "aaravok@okaxis",
+    accountHolderName: "Aarav Patel",
+    upiId: "aaravok@okaxis",
+    amountInr: 250,
+    platformFeeInr: 0,
+    netPayoutInr: 250,
+    status: "REQUESTED",
+    sandboxMode: true,
+    ledgerHash: "c".repeat(64),
+    previousLedgerHash: "GENESIS",
+    lastActorUid: CLIENT_UID,
+    requestedAt: pastDate(1500),
+    updatedAt: pastDate(1500),
+  };
+
+  // 2. Withdrawal to PENDING or REJECTED Bank/UPI method -> BLOCKED
+  await assertFails(
+    clientDb.collection("withdrawals").doc("wd_cli_pending").set({
+      ...baseCliWd,
+      payoutMethodId: "pm_cli_pending",
+      destinationLabel: "aarav@okaxis",
+      upiId: "aarav@okaxis",
+    })
+  );
+  await assertFails(
+    clientDb.collection("withdrawals").doc("wd_cli_rejected").set({
+      ...baseCliWd,
+      payoutMethodId: "pm_cli_rejected",
+      destinationLabel: "aaravrej@okaxis",
+      upiId: "aaravrej@okaxis",
+    })
+  );
+
+  // 3. Client DISPUTE_REFUND withdrawal under ₹500 (₹250) to VERIFIED account -> SUCCEEDS
+  await assertSucceeds(clientDb.collection("withdrawals").doc("wd_cli_ok").set(baseCliWd));
+
+  // 4. Advocate FEE_EARNINGS withdrawal under ₹500 (₹400) -> BLOCKED
+  const baseAdvWd = {
+    advocateId: ADVOCATE_UID,
+    advocateName: "Adv. Meera Desai",
+    ownerRole: "ADVOCATE",
+    withdrawalSource: "FEE_EARNINGS",
+    payoutMethodId: "pm_adv_verified",
+    methodType: "BANK_ACCOUNT",
+    destinationLabel: "HDFC Bank •••• 4321",
+    accountHolderName: "Meera Desai",
+    ifscCode: "HDFC0001234",
+    amountInr: 400,
+    platformFeeInr: 0,
+    netPayoutInr: 400,
+    status: "REQUESTED",
+    sandboxMode: true,
+    ledgerHash: "d".repeat(64),
+    previousLedgerHash: "GENESIS",
+    lastActorUid: ADVOCATE_UID,
+    requestedAt: pastDate(1400),
+    updatedAt: pastDate(1400),
+  };
+  await assertFails(advDb.collection("withdrawals").doc("wd_adv_too_small").set(baseAdvWd));
+
+  // 5. Advocate FEE_EARNINGS withdrawal >= ₹500 (₹500) to VERIFIED account -> SUCCEEDS
+  await assertSucceeds(
+    advDb.collection("withdrawals").doc("wd_adv_ok").set({
+      ...baseAdvWd,
+      amountInr: 500,
+      netPayoutInr: 500,
+    })
+  );
+
+  // 6. Tampering with ownerRole or withdrawalSource on update -> BLOCKED
+  await assertFails(
+    clientDb.collection("withdrawals").doc("wd_cli_ok").update({
+      ownerRole: "ADVOCATE",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    clientDb.collection("withdrawals").doc("wd_cli_ok").update({
+      withdrawalSource: "FEE_EARNINGS",
+      updatedAt: pastDate(1000),
+    })
+  );
 });
 
 

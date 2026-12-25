@@ -350,7 +350,7 @@ service cloud.firestore {
              d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
              isOptStr(d, 'milestoneId', 128) &&
              isOptStr(d, 'milestoneTitle', 140) &&
-             (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT']) &&
+             (dir == null || dir in ['CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT', 'SPLIT_SETTLEMENT']) &&
              isValidGstBreakdown(d) &&
              (refAmt == null || (refAmt is int && refAmt >= 0 && refAmt <= effTot)) &&
              isOptStr(d, 'refundReason', 600) &&
@@ -931,7 +931,7 @@ service cloud.firestore {
              d.description is string && d.description.size() >= 3 && d.description.size() <= 500 &&
              d.updatedAt is timestamp && d.updatedAt <= request.time &&
              d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
-             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT', 'SPLIT_SETTLEMENT'] &&
              d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
              d.get('gatewayProvider', 'SANDBOX_SIMULATOR') in [null, 'SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA'] &&
              d.get('sandboxMode', true) in [null, true, false];
@@ -1022,7 +1022,7 @@ service cloud.firestore {
                (old.status in ['ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED', 'DISPUTED'] &&
                 d.status in ['PARTIALLY_REFUNDED', 'REFUNDED'] &&
                 d.diff(old).affectedKeys().hasOnly(['status', 'direction', 'refundedAmountInr', 'refundReason', 'creditNoteNumber', 'paymentMethod', 'refundedAt', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'updatedAt']) &&
-                d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+                d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT', 'SPLIT_SETTLEMENT'] &&
                 d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
                 ('refundedAmountInr' in d) && d.refundedAmountInr is int &&
                 d.refundedAmountInr > (old.get('refundedAmountInr', 0) != null ? old.get('refundedAmountInr', 0) : 0) &&
@@ -1037,7 +1037,7 @@ service cloud.firestore {
              paymentIdentityLocked(d, old) &&
              d.status in ['PENDING', 'ESCROW_FUNDED', 'RELEASED', 'PAID', 'PARTIALLY_REFUNDED', 'DISPUTED', 'REFUND_REQUESTED', 'REFUNDED', 'RESOLVED'] &&
              d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 60000000 &&
-             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT'] &&
+             d.get('direction', 'CLIENT_TO_ADVOCATE') in [null, 'CLIENT_TO_ADVOCATE', 'ADVOCATE_TO_CLIENT', 'SPLIT_SETTLEMENT'] &&
              d.get('paymentMethod', 'MANUAL_REFERENCE') in [null, 'SANDBOX_UPI', 'SANDBOX_CARD', 'SANDBOX_NETBANKING', 'SANDBOX_ESCROW_REFUND', 'MANUAL_REFERENCE'] &&
              d.get('gatewayProvider', 'SANDBOX_SIMULATOR') in [null, 'SANDBOX_SIMULATOR', 'RAZORPAY', 'CASHFREE', 'PHONEPE_PG', 'STRIPE_INDIA'] &&
              d.get('sandboxMode', true) in [null, true, false] &&
@@ -1408,11 +1408,15 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(methodId) && (existing().advocateId == request.auth.uid || isAdmin());
     }
 
-    // 11. Freelancing-Style Advocate Payout Withdrawals (3-Day Clearing -> Min Rs. 500 -> Zero Fee -> Admin UTR)
+    // 11. Freelancing-Style Multi-Role Payout Withdrawals (Earnings: Min ₹500 | Dispute Refunds: Min ₹1 | Admin-Verified Bank/UPI Required | Zero Fee)
     function isValidPayoutWithdrawal(d) {
+      let src = d.get('withdrawalSource', 'FEE_EARNINGS');
+      let role = d.get('ownerRole', 'ADVOCATE');
       return isStr(d.advocateId, 1, 128) &&
              isStr(d.advocateName, 2, 120) &&
              isStr(d.payoutMethodId, 1, 128) &&
+             (role == null || role in ['CLIENT', 'AGENT', 'ADVOCATE']) &&
+             (src == null || src in ['FEE_EARNINGS', 'DISPUTE_REFUND']) &&
              d.methodType in ['BANK_ACCOUNT', 'UPI'] &&
              isStr(d.destinationLabel, 3, 180) &&
              isStr(d.accountHolderName, 2, 120) &&
@@ -1420,7 +1424,8 @@ service cloud.firestore {
              isOptStr(d, 'upiId', 120) &&
              (d.methodType != 'BANK_ACCOUNT' || d.get('ifscCode', null) == null || d.get('ifscCode', '').matches('^[A-Z]{4}0[A-Z0-9]{6}$')) &&
              (d.methodType != 'UPI' || d.get('upiId', null) == null || d.get('upiId', '').matches('^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$')) &&
-             d.amountInr is int && d.amountInr >= 500 && d.amountInr <= 60000000 &&
+             d.amountInr is int && d.amountInr <= 60000000 &&
+             ((src == 'DISPUTE_REFUND' && d.amountInr >= 1) || (src != 'DISPUTE_REFUND' && d.amountInr >= 500)) &&
              d.platformFeeInr is int && d.platformFeeInr == 0 &&
              d.netPayoutInr is int && d.netPayoutInr == d.amountInr &&
              d.status in ['REQUESTED', 'PROCESSING', 'SETTLED', 'REJECTED', 'CANCELLED'] &&
@@ -1452,17 +1457,21 @@ service cloud.firestore {
                           incoming().get('utrNumber', null) == null &&
                           incoming().get('rejectionReason', null) == null &&
                           exists(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)) &&
-                          get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.advocateId == request.auth.uid) ||
+                          get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.advocateId == request.auth.uid &&
+                          get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.verifiedByAdmin == true &&
+                          get(/databases/$(database)/documents/payout_methods/$(incoming().payoutMethodId)).data.get('verificationStatus', 'VERIFIED') == 'VERIFIED') ||
                          isAdmin()
                        ) &&
                        incoming().keys().hasAll(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'requestedAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['advocateId', 'advocateName', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'ifscCode', 'upiId', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'utrNumber', 'adminNote', 'rejectionReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'requestedAt', 'processedAt', 'settledAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['advocateId', 'advocateName', 'ownerRole', 'withdrawalSource', 'payoutMethodId', 'methodType', 'destinationLabel', 'accountHolderName', 'ifscCode', 'upiId', 'amountInr', 'platformFeeInr', 'netPayoutInr', 'status', 'sandboxMode', 'utrNumber', 'adminNote', 'rejectionReason', 'ledgerHash', 'previousLedgerHash', 'lastActorUid', 'requestedAt', 'processedAt', 'settledAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(withdrawalId) &&
                        isValidPayoutWithdrawal(incoming()) &&
                        !(existing().status in ['SETTLED', 'REJECTED', 'CANCELLED']) &&
                        incoming().advocateId == existing().advocateId &&
+                       incoming().get('ownerRole', null) == existing().get('ownerRole', null) &&
+                       incoming().get('withdrawalSource', null) == existing().get('withdrawalSource', null) &&
                        incoming().payoutMethodId == existing().payoutMethodId &&
                        incoming().amountInr == existing().amountInr &&
                        incoming().platformFeeInr == existing().platformFeeInr &&

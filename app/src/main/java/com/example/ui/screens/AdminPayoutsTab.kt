@@ -76,6 +76,7 @@ import com.example.R
 import com.example.core.AdminPayoutFilter
 import com.example.core.AdminPayoutMethodFilter
 import com.example.core.AdminPayoutSortOption
+import com.example.core.AdminPayoutSourceFilter
 import com.example.core.AdminPayoutsHelper
 import com.example.core.ProDocumentPrintEngine
 import com.example.data.PAYOUT_CLEARING_MILLIS
@@ -133,6 +134,7 @@ internal fun AdminPayoutsTab(
 
     var selectedFilter by remember { mutableStateOf(AdminPayoutFilter.PENDING) }
     var methodFilter by remember { mutableStateOf(AdminPayoutMethodFilter.ALL) }
+    var sourceFilter by remember { mutableStateOf(AdminPayoutSourceFilter.ALL) }
     var sortOption by remember { mutableStateOf(AdminPayoutSortOption.NEWEST) }
     var searchQuery by remember { mutableStateOf("") }
     var showClearingHelper by remember { mutableStateOf(false) }
@@ -202,18 +204,20 @@ internal fun AdminPayoutsTab(
         AdminPayoutsHelper.computeSummary(allWithdrawals, clearingPayments)
     }
 
-    val filteredWithdrawals = remember(allWithdrawals, selectedFilter, methodFilter, searchQuery, sortOption) {
+    val filteredWithdrawals = remember(allWithdrawals, selectedFilter, methodFilter, sourceFilter, searchQuery, sortOption) {
         AdminPayoutsHelper.filterAndSort(
             withdrawals = allWithdrawals,
             statusFilter = selectedFilter,
             methodFilter = methodFilter,
             searchQuery = searchQuery,
-            sortOption = sortOption
+            sortOption = sortOption,
+            sourceFilter = sourceFilter
         )
     }
 
     val hasActiveExtraFilter = searchQuery.isNotBlank() ||
         methodFilter != AdminPayoutMethodFilter.ALL ||
+        sourceFilter != AdminPayoutSourceFilter.ALL ||
         sortOption != AdminPayoutSortOption.NEWEST
 
     fun copyToClipboard(label: String, value: String) {
@@ -282,13 +286,13 @@ internal fun AdminPayoutsTab(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Advocate Payout Settlement Desk",
+                                    text = "Payout & Refund Settlement Desk",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = semantic.onHero
                                 )
                                 Text(
-                                    text = "₹0 Commission (BCI Rule 36) • Bank / UPI UTR Ledger",
+                                    text = "Advocate Earnings & Client/Agent Refunds • ₹0 Fee (BCI Rule 36)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = semantic.onHeroMuted
                                 )
@@ -644,6 +648,25 @@ internal fun AdminPayoutsTab(
                             }
                         }
 
+                        // Source Filter Chips (All / Advocate Earnings / Client & Agent Refunds)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AdminPayoutSourceFilter.entries.forEach { sf ->
+                                FilterChip(
+                                    selected = sourceFilter == sf,
+                                    onClick = { sourceFilter = sf },
+                                    label = { Text(sf.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_payout_source_${sf.name.lowercase()}")
+                                )
+                            }
+                        }
+
                         // Method & Sort Controls
                         Row(
                             modifier = Modifier
@@ -709,6 +732,7 @@ internal fun AdminPayoutsTab(
                                     {
                                         searchQuery = ""
                                         methodFilter = AdminPayoutMethodFilter.ALL
+                                        sourceFilter = AdminPayoutSourceFilter.ALL
                                         sortOption = AdminPayoutSortOption.NEWEST
                                         selectedFilter = AdminPayoutFilter.ALL
                                     }
@@ -911,12 +935,42 @@ private fun AdminWithdrawalCard(
                             )
                         }
                     }
-                    Text(
-                        text = withdrawal.advocateName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isRefund = withdrawal.isRefundWithdrawal
+                        Text(
+                            text = withdrawal.advocateName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = withdrawal.resolvedOwnerRole,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isRefund) semantic.infoBg else semantic.goldBg
+                        ) {
+                            Text(
+                                text = if (isRefund) "DISPUTE REFUND" else "FEE EARNINGS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isRefund) semantic.info else semantic.onGoldBg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = "Holder: ${withdrawal.accountHolderName} • ₹0 Fee",
                         style = MaterialTheme.typography.labelSmall,

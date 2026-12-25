@@ -67,12 +67,14 @@ import androidx.compose.ui.unit.dp
 import com.example.core.ProDocumentPrintEngine
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateWalletSummary
+import com.example.data.ClientRefundWalletSummary
 import com.example.data.PAYOUT_CLEARING_DAYS
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
 import com.example.data.PayoutMethod
 import com.example.data.PayoutMethodType
 import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
+import com.example.data.REFUND_WITHDRAWAL_MIN_AMOUNT_INR
 import com.example.data.UserRole
 import com.example.data.WithdrawalStatus
 import com.example.ui.components.AppDesignTokens
@@ -116,7 +118,10 @@ fun AdvocateWalletHeroCard(
     val semantic = MaterialTheme.appColors
     var showClearingDetails by remember { mutableStateOf(false) }
     val pendingItems = wallet.clearingItems.filter { !it.cleared }
-    val canWithdrawNow = wallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR && payoutMethods.isNotEmpty()
+    val verifiedMethods = remember(payoutMethods) {
+        payoutMethods.filter { it.verifiedByAdmin && it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
+    }
+    val canWithdrawNow = wallet.availableToWithdrawInr >= PAYOUT_MIN_AMOUNT_INR && verifiedMethods.isNotEmpty()
 
     PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,6 +213,7 @@ fun AdvocateWalletHeroCard(
                         Text(
                             text = when {
                                 payoutMethods.isEmpty() -> "Add your Bank Account (IFSC) or UPI ID first to enable withdrawals."
+                                verifiedMethods.isEmpty() -> "Pending Admin Verification: Your linked Bank/UPI account must be approved by Super Admin before withdrawing."
                                 wallet.pendingClearingInr > 0L -> "₹${wallet.pendingClearingInr} is in the 3-day clearing safety hold. Minimum ₹$PAYOUT_MIN_AMOUNT_INR cleared required."
                                 else -> "Minimum cleared balance of ₹$PAYOUT_MIN_AMOUNT_INR is required to request payout."
                             },
@@ -313,6 +319,148 @@ fun AdvocateWalletHeroCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ClientRefundWalletHeroCard(
+    role: UserRole,
+    wallet: ClientRefundWalletSummary,
+    payoutMethods: List<PayoutMethod>,
+    onClickWithdraw: () -> Unit,
+    onClickManageAccounts: () -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    val verifiedMethods = remember(payoutMethods) {
+        payoutMethods.filter { it.verifiedByAdmin && it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
+    }
+    val canWithdrawNow = wallet.availableToWithdrawInr >= REFUND_WITHDRAWAL_MIN_AMOUNT_INR && verifiedMethods.isNotEmpty()
+    val roleLabel = if (role == UserRole.AGENT) "Agent Refund Wallet" else "Client Refund Wallet"
+
+    PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = semantic.goldBright)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = roleLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = semantic.onHero,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Dispute & Split Refunds • Min ₹$REFUND_WITHDRAWAL_MIN_AMOUNT_INR • ₹0 Fee",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.goldBright
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = semantic.onHero.copy(alpha = 0.11f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, semantic.escrow.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "AVAILABLE REFUND TO WITHDRAW",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9AF0C2),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "₹${wallet.availableToWithdrawInr}",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = semantic.onHero,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onClickWithdraw,
+                            enabled = canWithdrawNow,
+                            shape = AppDesignTokens.InputShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = semantic.escrow,
+                                contentColor = Color.White,
+                                disabledContainerColor = semantic.onHero.copy(alpha = 0.18f),
+                                disabledContentColor = semantic.onHero.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("client_withdraw_refund_button")
+                        ) {
+                            Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Withdraw Funds", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onClickManageAccounts,
+                            shape = AppDesignTokens.InputShape,
+                            border = BorderStroke(1.dp, semantic.goldBright),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("client_manage_bank_upi_button")
+                        ) {
+                            Text(
+                                text = if (payoutMethods.isEmpty()) "+ Bank/UPI" else "Bank/UPI (${payoutMethods.size})",
+                                color = semantic.goldBright
+                            )
+                        }
+                    }
+                    if (!canWithdrawNow) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = when {
+                                payoutMethods.isEmpty() -> "Link your Bank Account (IFSC) or UPI ID to withdraw dispute refunds."
+                                verifiedMethods.isEmpty() -> "Pending Admin Verification: Your Bank/UPI must be approved by Super Admin before withdrawing."
+                                wallet.frozenRefundHoldInr > 0L -> "₹${wallet.frozenRefundHoldInr} is held while an active dispute or chargeback hold is open."
+                                else -> "Dispute or partial refund credits will appear here and can be withdrawn to your verified Bank/UPI."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.onHeroMuted
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WalletMiniBucket(
+                    label = "Frozen Hold",
+                    value = "₹${wallet.frozenRefundHoldInr}",
+                    accent = semantic.goldBright,
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMiniBucket(
+                    label = "Processing",
+                    value = "₹${wallet.inProcessingPayoutInr}",
+                    accent = Color(0xFF93C5FD),
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMiniBucket(
+                    label = "Withdrawn",
+                    value = "₹${wallet.totalWithdrawnInr}",
+                    accent = Color(0xFF9AF0C2),
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -677,6 +825,34 @@ fun WithdrawalHistoryCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val isRefund = withdrawal.isRefundWithdrawal
+                        Surface(
+                            color = if (isRefund) semantic.infoBg else semantic.goldBg,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (isRefund) "DISPUTE REFUND" else "FEE EARNINGS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isRefund) semantic.info else semantic.onGoldBg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = withdrawal.resolvedOwnerRole,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 PremiumStatusPill(
                     label = status.label,
@@ -865,16 +1041,24 @@ fun AddPayoutMethodDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (isEditing) {
+                    val wasVerified = editingMethod?.verifiedByAdmin == true &&
+                        editingMethod.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED
                     Surface(
                         color = semantic.warningBg,
                         shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Security Rule: Saving changes resets Admin verification to Pending until re-reviewed.",
+                            text = if (wasVerified) {
+                                "Verified Account Warning: Saving changes resets this Admin-verified account to Pending. Withdrawals remain locked until Super Admin re-verifies it."
+                            } else {
+                                "Security Rule: Saving changes resets Admin verification to Pending until re-reviewed."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.warning,
-                            modifier = Modifier.padding(8.dp)
+                            fontWeight = if (wasVerified) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 } else {
@@ -1040,24 +1224,33 @@ fun AddPayoutMethodDialog(
 fun RequestWithdrawalDialog(
     availableBalanceInr: Long,
     payoutMethods: List<PayoutMethod>,
+    minAmountInr: Long = PAYOUT_MIN_AMOUNT_INR,
+    title: String = "Withdraw Net Released Money",
+    sourceLabel: String = "Fee Earnings",
     onConfirmWithdrawal: (method: PayoutMethod, amountInr: Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     val semantic = MaterialTheme.appColors
-    var selectedMethodId by remember(payoutMethods) {
-        mutableStateOf(payoutMethods.firstOrNull { it.defaultMethod }?.id ?: payoutMethods.firstOrNull()?.id.orEmpty())
+    val verifiedMethods = remember(payoutMethods) {
+        payoutMethods.filter { it.verifiedByAdmin && it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
     }
-    var amountInput by remember(availableBalanceInr) {
-        mutableStateOf(availableBalanceInr.coerceAtLeast(PAYOUT_MIN_AMOUNT_INR).toString())
+    var selectedMethodId by remember(payoutMethods) {
+        mutableStateOf(
+            verifiedMethods.firstOrNull { it.defaultMethod }?.id
+                ?: verifiedMethods.firstOrNull()?.id.orEmpty()
+        )
+    }
+    var amountInput by remember(availableBalanceInr, minAmountInr) {
+        mutableStateOf(availableBalanceInr.coerceAtLeast(minAmountInr).toString())
     }
 
     val amount = amountInput.toLongOrNull() ?: 0L
-    val selectedMethod = payoutMethods.firstOrNull { it.id == selectedMethodId }
-    val validAmount = amount in PAYOUT_MIN_AMOUNT_INR..availableBalanceInr
+    val selectedMethod = verifiedMethods.firstOrNull { it.id == selectedMethodId }
+    val validAmount = amount in minAmountInr..availableBalanceInr
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Withdraw Net Released Money", fontWeight = FontWeight.Bold) },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1068,8 +1261,24 @@ fun RequestWithdrawalDialog(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Available to Withdraw", style = MaterialTheme.typography.labelMedium, color = semantic.escrow)
+                        Text("Available ($sourceLabel)", style = MaterialTheme.typography.labelMedium, color = semantic.escrow)
                         Text("₹$availableBalanceInr", style = MaterialTheme.typography.titleSmall, color = semantic.escrow, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (verifiedMethods.isEmpty()) {
+                    Surface(
+                        color = semantic.warningBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No Admin-verified Bank/UPI account found. Add or wait for Super Admin to verify your account before withdrawing.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.warning,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
 
@@ -1081,10 +1290,10 @@ fun RequestWithdrawalDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = amountInput.isNotEmpty() && !validAmount,
                     supportingText = {
-                        if (amount < PAYOUT_MIN_AMOUNT_INR) {
-                            Text("Minimum withdrawal is ₹$PAYOUT_MIN_AMOUNT_INR.")
+                        if (amount < minAmountInr) {
+                            Text("Minimum withdrawal for $sourceLabel is ₹$minAmountInr.")
                         } else if (amount > availableBalanceInr) {
-                            Text("Cannot exceed your cleared balance of ₹$availableBalanceInr.")
+                            Text("Cannot exceed your available balance of ₹$availableBalanceInr.")
                         }
                     },
                     singleLine = true,
@@ -1094,15 +1303,15 @@ fun RequestWithdrawalDialog(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (availableBalanceInr >= PAYOUT_MIN_AMOUNT_INR) {
+                    if (availableBalanceInr >= minAmountInr && minAmountInr < availableBalanceInr) {
                         FilterChip(
-                            selected = amount == PAYOUT_MIN_AMOUNT_INR,
-                            onClick = { amountInput = PAYOUT_MIN_AMOUNT_INR.toString() },
-                            label = { Text("₹$PAYOUT_MIN_AMOUNT_INR") }
+                            selected = amount == minAmountInr,
+                            onClick = { amountInput = minAmountInr.toString() },
+                            label = { Text("₹$minAmountInr") }
                         )
                     }
-                    val half = (availableBalanceInr / 2L).coerceAtLeast(PAYOUT_MIN_AMOUNT_INR)
-                    if (half < availableBalanceInr) {
+                    val half = (availableBalanceInr / 2L).coerceAtLeast(minAmountInr)
+                    if (half < availableBalanceInr && half > minAmountInr) {
                         FilterChip(
                             selected = amount == half,
                             onClick = { amountInput = half.toString() },
@@ -1116,22 +1325,60 @@ fun RequestWithdrawalDialog(
                     )
                 }
 
-                Text("Select Payout Destination", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text("Select Admin-Verified Destination", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 payoutMethods.forEach { method ->
-                    Row(
+                    val isVerified = method.verifiedByAdmin && method.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED
+                    val vStatus = method.resolvedVerificationStatus
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            selectedMethodId == method.id && isVerified -> semantic.escrowBg.copy(alpha = 0.65f)
+                            !isVerified -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            else -> Color.Transparent
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedMethodId == method.id && isVerified) semantic.escrow else semantic.cardBorder
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selectedMethodId = method.id }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .clickable(enabled = isVerified) { selectedMethodId = method.id }
                     ) {
-                        RadioButton(
-                            selected = selectedMethodId == method.id,
-                            onClick = { selectedMethodId = method.id }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(method.destinationLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(method.accountHolderName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isVerified && selectedMethodId == method.id,
+                                enabled = isVerified,
+                                onClick = { if (isVerified) selectedMethodId = method.id }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    method.destinationLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isVerified) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = when {
+                                        isVerified -> "${method.accountHolderName} • Admin Verified"
+                                        vStatus == PayoutVerificationStatus.REJECTED -> "${method.accountHolderName} • Rejected (edit & resubmit)"
+                                        else -> "${method.accountHolderName} • Pending Admin verification"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        isVerified -> semantic.escrow
+                                        vStatus == PayoutVerificationStatus.REJECTED -> semantic.error
+                                        else -> semantic.warning
+                                    }
+                                )
+                            }
+                            if (isVerified) {
+                                Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = semantic.escrow, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -1142,12 +1389,14 @@ fun RequestWithdrawalDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PayoutSummaryRow("Wallet Source", sourceLabel)
+                        PayoutSummaryRow("Minimum Withdrawal", "₹$minAmountInr")
                         PayoutSummaryRow("Requested Amount", "₹$amount")
                         PayoutSummaryRow("Platform Fee (BCI Rule 36)", "₹0 (0% Commission)")
                         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                         PayoutSummaryRow("Net Bank / UPI Transfer", "₹$amount", bold = true)
                         Text(
-                            text = "Sandbox Settlement: Super Admin reviews & marks Settled with Bank/UPI UTR (typical 1–2 business days; IMPS/UPI same day).",
+                            text = "Settlement: Super Admin approves & settles with Bank/UPI UTR reference (typical 1–2 business days; IMPS/UPI same day).",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1217,7 +1466,8 @@ fun PayoutReceiptDialog(
                     )
                 }
                 PayoutSummaryRow("Payout ID", withdrawal.id)
-                PayoutSummaryRow("Advocate", withdrawal.advocateName)
+                PayoutSummaryRow("Account Owner", "${withdrawal.advocateName} (${withdrawal.resolvedOwnerRole})")
+                PayoutSummaryRow("Wallet Source", if (withdrawal.isRefundWithdrawal) "Dispute Refund" else "Fee Earnings")
                 PayoutSummaryRow("Account Holder", withdrawal.accountHolderName)
                 PayoutSummaryRow("Destination", withdrawal.destinationLabel)
                 PayoutSummaryRow("Status", WithdrawalStatus.fromWire(withdrawal.status).label, bold = true)

@@ -395,6 +395,19 @@ data class PaymentRecord(
     val effectiveTotalInr: Long get() = totalAmountInr ?: amountInr
     val effectiveRefundedInr: Long get() = refundedAmountInr ?: 0L
     val netReleasedInr: Long get() = (effectiveTotalInr - effectiveRefundedInr).coerceAtLeast(0L)
+    val isSplitSettlement: Boolean
+        get() = direction == "SPLIT_SETTLEMENT" ||
+            (PaymentStatus.fromWire(status) == PaymentStatus.PARTIALLY_REFUNDED &&
+                effectiveRefundedInr in 1L until effectiveTotalInr)
+    val refundedBaseInr: Long
+        get() = when {
+            effectiveRefundedInr <= 0L || effectiveTotalInr <= 0L -> 0L
+            effectiveRefundedInr >= effectiveTotalInr -> effectiveBaseInr
+            effectiveGstInr <= 0L -> effectiveRefundedInr.coerceAtMost(effectiveBaseInr)
+            else -> ((effectiveRefundedInr * effectiveBaseInr) / effectiveTotalInr).coerceIn(0L, effectiveBaseInr)
+        }
+    val refundedGstInr: Long
+        get() = (effectiveRefundedInr - refundedBaseInr).coerceAtLeast(0L)
 
     fun verifyLedgerIntegrity(): Boolean {
         val recorded = ledgerHash ?: return false
@@ -698,6 +711,8 @@ data class PayoutWithdrawal(
     val advocateId: String = "",
     val advocateName: String = "",
     val payoutMethodId: String = "",
+    val ownerRole: String? = null,
+    val withdrawalSource: String? = null,
     val methodType: String = "BANK_ACCOUNT",
     val destinationLabel: String = "",
     val accountHolderName: String = "",
@@ -719,6 +734,15 @@ data class PayoutWithdrawal(
     val settledAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val resolvedOwnerRole: String
+        get() = ownerRole?.uppercase()?.takeIf { it in setOf("CLIENT", "AGENT", "ADVOCATE") } ?: "ADVOCATE"
+
+    val resolvedWithdrawalSource: String
+        get() = withdrawalSource?.uppercase()?.takeIf { it in setOf("FEE_EARNINGS", "DISPUTE_REFUND") } ?: "FEE_EARNINGS"
+
+    val isRefundWithdrawal: Boolean
+        get() = resolvedWithdrawalSource == "DISPUTE_REFUND"
+
     fun verifyLedgerIntegrity(): Boolean {
         val recorded = ledgerHash ?: return false
         val actor = lastActorUid ?: return false
@@ -754,6 +778,17 @@ data class AdvocateWalletSummary(
     val availableToWithdrawInr: Long = 0L,
     val clearingItems: List<ClearingPaymentItem> = emptyList()
 )
+
+data class ClientRefundWalletSummary(
+    val totalRefundedLifetimeInr: Long = 0L,
+    val frozenRefundHoldInr: Long = 0L,
+    val inProcessingPayoutInr: Long = 0L,
+    val totalWithdrawnInr: Long = 0L,
+    val availableToWithdrawInr: Long = 0L,
+    val eligibleRefundCount: Int = 0
+)
+
+const val REFUND_WITHDRAWAL_MIN_AMOUNT_INR = 1L
 
 enum class AdminDatabaseTable(
     val collectionName: String,
@@ -1828,9 +1863,9 @@ enum class RoleWalletReportType(val title: String, val subtitle: String, val adv
         subtitle = "Masked accounts, IFSC, UPI & Admin verification status"
     ),
     WITHDRAWALS(
-        title = "Advocate Withdrawal Register",
-        subtitle = "Clearing status, UTR numbers & ₹0 payout fee audit",
-        advocateOnly = true
+        title = "Withdrawal & Refund Payouts",
+        subtitle = "Source, clearing status, UTR numbers & ₹0 payout fee audit",
+        advocateOnly = false
     )
 }
 

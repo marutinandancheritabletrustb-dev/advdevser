@@ -2746,7 +2746,7 @@ class HireAdvocateRepository(
             db.collection("payments").document(payment.id).update(
                 mapOf(
                     "status" to nextStatus.wireValue,
-                    "direction" to "ADVOCATE_TO_CLIENT",
+                    "direction" to if (nextStatus == PaymentStatus.PARTIALLY_REFUNDED) "SPLIT_SETTLEMENT" else "ADVOCATE_TO_CLIENT",
                     "refundedAmountInr" to refundAmountInr,
                     "refundReason" to refundReason.trim().take(600),
                     "creditNoteNumber" to creditNote,
@@ -3500,7 +3500,7 @@ class HireAdvocateRepository(
             updates["ledgerHash"] = nextHash
             updates["lastActorUid"] = uid
             if (newStatus == PaymentStatus.REFUNDED || newStatus == PaymentStatus.PARTIALLY_REFUNDED) {
-                updates["direction"] = "ADVOCATE_TO_CLIENT"
+                updates["direction"] = if (newStatus == PaymentStatus.PARTIALLY_REFUNDED) "SPLIT_SETTLEMENT" else "ADVOCATE_TO_CLIENT"
                 updates["refundedAmountInr"] = finalRefund
                 updates["refundReason"] = cleanNote.take(600)
                 updates["creditNoteNumber"] = payment.creditNoteNumber?.takeIf { it.isNotBlank() } ?: "CN-ADM-${(10000..99999).random()}"
@@ -4405,6 +4405,18 @@ class HireAdvocateRepository(
         val path = "payout_methods/${method.id}"
         return try {
             requireUserId()
+            // Guard against orphaning active REQUESTED or PROCESSING withdrawals referencing this Bank/UPI method
+            val activeSnap = db.collection("withdrawals")
+                .whereEqualTo("payoutMethodId", method.id)
+                .get()
+                .await()
+            val hasActive = activeSnap.documents.any { doc ->
+                val st = WithdrawalStatus.fromWire(doc.getString("status").orEmpty())
+                st == WithdrawalStatus.REQUESTED || st == WithdrawalStatus.PROCESSING
+            }
+            require(!hasActive) {
+                "Cannot delete this Bank/UPI account while a REQUESTED or PROCESSING withdrawal is linked to it. Settle or reject the payout first."
+            }
             db.collection("payout_methods").document(method.id).delete().await()
             recordAuditLog(
                 actorRole = "ADMIN",
@@ -4427,31 +4439,35 @@ class HireAdvocateRepository(
         advocateName: String,
         method: PayoutMethod,
         amountInr: Long,
-        availableBalanceInr: Long
+        availableBalanceInr: Long,
+        ownerRole: String = "ADVOCATE",
+        withdrawalSource: String = "FEE_EARNINGS"
     ): Result<String> {
         val withdrawalId = "wdr_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "withdrawals/$withdrawalId"
         return try {
             val uid = requireUserId()
+            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "AGENT", "ADVOCATE") } ?: "ADVOCATE"
+            val safeSource = withdrawalSource.uppercase().takeIf { it in setOf("FEE_EARNINGS", "DISPUTE_REFUND") } ?: "FEE_EARNINGS"
+            val minAllowed = if (safeSource == "DISPUTE_REFUND") REFUND_WITHDRAWAL_MIN_AMOUNT_INR else PAYOUT_MIN_AMOUNT_INR
+
             require(method.id.isNotBlank() && method.advocateId == uid) {
                 "Please select one of your verified Bank or UPI payout methods."
             }
-            require(amountInr >= PAYOUT_MIN_AMOUNT_INR) {
-                "Minimum withdrawal amount is ₹$PAYOUT_MIN_AMOUNT_INR."
+            require(amountInr >= minAllowed) {
+                "Minimum withdrawal amount is ₹$minAllowed."
             }
             val methodSnap = db.collection("payout_methods").document(method.id).get().await()
             require(methodSnap.exists() && methodSnap.getString("advocateId") == uid) {
                 "Selected payout method could not be verified on your account."
             }
-
-            // Recompute cleared withdrawable balance fresh from Firestore to prevent stale-UI overdrafts
-            val paySnap = db.collection("payments")
-                .whereEqualTo("advocateId", uid)
-                .get()
-                .await()
-            val freshPayments = paySnap.documents.mapNotNull { doc ->
-                doc.toObject(PaymentRecord::class.java)?.copy(id = doc.id)
+            val isVerifiedByAdmin = methodSnap.getBoolean("verifiedByAdmin") == true
+            val vStatus = PayoutVerificationStatus.fromWire(methodSnap.getString("verificationStatus"), isVerifiedByAdmin)
+            require(isVerifiedByAdmin && vStatus == PayoutVerificationStatus.VERIFIED) {
+                "This Bank/UPI account must be verified by Super Admin before you can request a withdrawal."
             }
+
+            // Recompute authoritative withdrawable balance fresh from Firestore to prevent stale-UI overdrafts
             val wdSnap = db.collection("withdrawals")
                 .whereEqualTo("advocateId", uid)
                 .get()
@@ -4467,45 +4483,84 @@ class HireAdvocateRepository(
                 doc.toObject(EscrowDispute::class.java)?.copy(id = doc.id)
             }.groupBy { it.paymentId }
 
-            val nowMs = System.currentTimeMillis()
-            val freshClearedInr = freshPayments.sumOf { pay ->
-                val st = PaymentStatus.fromWire(pay.status)
-                val wasFunded = pay.escrowFundedAt != null || pay.releasedAt != null || !pay.gatewayTransactionId.isNullOrBlank()
-                val isEligible = st == PaymentStatus.RELEASED ||
-                    st == PaymentStatus.PAID ||
-                    st == PaymentStatus.PARTIALLY_REFUNDED ||
-                    (st == PaymentStatus.RESOLVED && wasFunded)
-                val net = pay.netReleasedInr
-                val linkedDisputes = freshDisputes[pay.id].orEmpty()
-                val frozenByDispute = linkedDisputes.any { d ->
-                    !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+            val freshAvailableInr = if (safeSource == "DISPUTE_REFUND") {
+                val clientPaySnap = db.collection("payments")
+                    .whereEqualTo("clientId", uid)
+                    .get()
+                    .await()
+                val freshClientPayments = clientPaySnap.documents.mapNotNull { doc ->
+                    doc.toObject(PaymentRecord::class.java)?.copy(id = doc.id)
                 }
-                val coolingOffMax = linkedDisputes.maxOfOrNull { it.coolingOffUntilMillis } ?: 0L
-                if (!isEligible || net <= 0L || frozenByDispute) {
-                    0L
-                } else {
-                    val releasedMs = (pay.releasedAt ?: pay.updatedAt ?: pay.createdAt)?.toDate()?.time ?: nowMs
-                    val unlockAtMs = maxOf(releasedMs + PAYOUT_CLEARING_MILLIS, coolingOffMax)
-                    val cleared = ((pay.clearingReleasedEarly == true) && nowMs >= coolingOffMax) || (nowMs >= unlockAtMs)
-                    if (cleared) net else 0L
+                val eligibleRefundsInr = freshClientPayments.sumOf { pay ->
+                    val refAmt = pay.effectiveRefundedInr
+                    val linkedDisputes = freshDisputes[pay.id].orEmpty()
+                    val frozenByDispute = linkedDisputes.any { d ->
+                        !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+                    }
+                    if (refAmt > 0L && !frozenByDispute) refAmt else 0L
                 }
+                val reservedRefundsInr = freshWithdrawals
+                    .filter {
+                        it.resolvedWithdrawalSource == "DISPUTE_REFUND" &&
+                            WithdrawalStatus.fromWire(it.status) in listOf(
+                                WithdrawalStatus.REQUESTED,
+                                WithdrawalStatus.PROCESSING,
+                                WithdrawalStatus.SETTLED
+                            )
+                    }
+                    .sumOf { it.amountInr }
+                (eligibleRefundsInr - reservedRefundsInr).coerceAtLeast(0L)
+            } else {
+                val paySnap = db.collection("payments")
+                    .whereEqualTo("advocateId", uid)
+                    .get()
+                    .await()
+                val freshPayments = paySnap.documents.mapNotNull { doc ->
+                    doc.toObject(PaymentRecord::class.java)?.copy(id = doc.id)
+                }
+                val nowMs = System.currentTimeMillis()
+                val freshClearedInr = freshPayments.sumOf { pay ->
+                    val st = PaymentStatus.fromWire(pay.status)
+                    val wasFunded = pay.escrowFundedAt != null || pay.releasedAt != null || !pay.gatewayTransactionId.isNullOrBlank()
+                    val isEligible = st == PaymentStatus.RELEASED ||
+                        st == PaymentStatus.PAID ||
+                        st == PaymentStatus.PARTIALLY_REFUNDED ||
+                        (st == PaymentStatus.RESOLVED && wasFunded)
+                    val net = pay.netReleasedInr
+                    val linkedDisputes = freshDisputes[pay.id].orEmpty()
+                    val frozenByDispute = linkedDisputes.any { d ->
+                        !DisputeStage.fromWire(d.stage).isClosed || d.chargebackHold
+                    }
+                    val coolingOffMax = linkedDisputes.maxOfOrNull { it.coolingOffUntilMillis } ?: 0L
+                    if (!isEligible || net <= 0L || frozenByDispute) {
+                        0L
+                    } else {
+                        val releasedMs = (pay.releasedAt ?: pay.updatedAt ?: pay.createdAt)?.toDate()?.time ?: nowMs
+                        val unlockAtMs = maxOf(releasedMs + PAYOUT_CLEARING_MILLIS, coolingOffMax)
+                        val cleared = ((pay.clearingReleasedEarly == true) && nowMs >= coolingOffMax) || (nowMs >= unlockAtMs)
+                        if (cleared) net else 0L
+                    }
+                }
+                val freshReservedInr = freshWithdrawals
+                    .filter {
+                        it.resolvedWithdrawalSource == "FEE_EARNINGS" &&
+                            WithdrawalStatus.fromWire(it.status) in listOf(
+                                WithdrawalStatus.REQUESTED,
+                                WithdrawalStatus.PROCESSING,
+                                WithdrawalStatus.SETTLED
+                            )
+                    }
+                    .sumOf { it.amountInr }
+                (freshClearedInr - freshReservedInr).coerceAtLeast(0L)
             }
-            val freshReservedInr = freshWithdrawals
-                .filter {
-                    WithdrawalStatus.fromWire(it.status) in listOf(
-                        WithdrawalStatus.REQUESTED,
-                        WithdrawalStatus.PROCESSING,
-                        WithdrawalStatus.SETTLED
-                    )
-                }
-                .sumOf { it.amountInr }
-            val freshAvailableInr = (freshClearedInr - freshReservedInr).coerceAtLeast(0L)
             val authoritativeAvailable = minOf(availableBalanceInr.coerceAtLeast(0L), freshAvailableInr)
             require(amountInr <= authoritativeAvailable) {
                 "Requested amount (₹$amountInr) exceeds your verified Available to Withdraw balance (₹$authoritativeAvailable)."
             }
 
-            val cleanAdvName = advocateName.trim().ifBlank { "Advocate" }.take(120)
+            val roleLabel = safeRole.lowercase().replaceFirstChar { it.uppercase() }
+            val sourceLabel = if (safeSource == "DISPUTE_REFUND") "Dispute Refund" else "Fee Earnings"
+            val cleanOwnerName = advocateName.trim().ifBlank { roleLabel }.take(120)
             val destLabel = method.destinationLabel.take(180)
             val initialHash = SecurityEngine.computeWithdrawalLedgerHash(
                 withdrawalId = withdrawalId,
@@ -4521,7 +4576,9 @@ class HireAdvocateRepository(
             val payload = sanitizeMap(
                 mapOf(
                     "advocateId" to uid,
-                    "advocateName" to cleanAdvName,
+                    "advocateName" to cleanOwnerName,
+                    "ownerRole" to safeRole,
+                    "withdrawalSource" to safeSource,
                     "payoutMethodId" to method.id,
                     "methodType" to method.methodType,
                     "destinationLabel" to destLabel,
@@ -4543,31 +4600,32 @@ class HireAdvocateRepository(
 
             db.collection("withdrawals").document(withdrawalId).set(payload).await()
             recordAuditLog(
-                actorRole = "ADVOCATE",
+                actorRole = safeRole,
                 action = "PAYOUT_WITHDRAWAL_REQUESTED",
                 category = "PAYMENT",
                 severity = "INFO",
                 targetId = withdrawalId,
-                details = "$cleanAdvName requested ₹$amountInr payout (₹0 fee, BCI safe) to $destLabel. Seal ${SecurityEngine.shortHash(initialHash)}"
+                details = "[$safeRole | $sourceLabel] $cleanOwnerName requested ₹$amountInr payout (₹0 fee) to verified $destLabel. Seal ${SecurityEngine.shortHash(initialHash)}"
             )
             sendNotification(
                 recipientId = ADMIN_NOTIFICATION_RECIPIENT,
                 recipientRole = "ADMIN",
                 category = NotificationCategory.PAYMENT,
-                title = "Advocate Withdrawal Request: ₹$amountInr",
-                body = "$cleanAdvName requested payout of ₹$amountInr to $destLabel. Review & settle with UTR in Admin Payouts Console.",
-                senderNameOverride = cleanAdvName,
+                title = "$roleLabel $sourceLabel Withdrawal: ₹$amountInr",
+                body = "$cleanOwnerName ($roleLabel) requested ₹$amountInr ($sourceLabel) to verified $destLabel. Settle with UTR in Admin Payouts.",
+                senderNameOverride = cleanOwnerName,
                 paymentId = withdrawalId
             )
             queueTransactionalEmail(
                 eventType = EmailEventType.WITHDRAWAL_REQUESTED,
                 recipientUid = uid,
-                recipientName = cleanAdvName,
-                recipientRole = "ADVOCATE",
-                headline = "Withdrawal Request Received: Rs. $amountInr",
+                recipientName = cleanOwnerName,
+                recipientRole = safeRole,
+                headline = "$sourceLabel Withdrawal Requested: Rs. $amountInr",
                 introLine = "Your bank/UPI withdrawal request has been logged for Super Admin settlement with Rs. 0 platform withdrawal fee.",
                 details = listOf(
                     "Withdrawal ID" to withdrawalId,
+                    "Role / Source" to "$roleLabel • $sourceLabel",
                     "Amount Requested" to "Rs. $amountInr",
                     "Payout Fee" to "Rs. 0 (100% Net Payout)",
                     "Destination" to destLabel,
@@ -4589,8 +4647,9 @@ class HireAdvocateRepository(
         val path = "withdrawals/${withdrawal.id}"
         return try {
             val uid = requireUserId()
+            val ownerRole = withdrawal.resolvedOwnerRole
             require(uid == withdrawal.advocateId) {
-                "Only the requesting Advocate can cancel this withdrawal."
+                "Only the requesting account owner can cancel this withdrawal."
             }
             require(WithdrawalStatus.fromWire(withdrawal.status) == WithdrawalStatus.REQUESTED) {
                 "Only requests in REQUESTED state can be cancelled."
@@ -4616,17 +4675,17 @@ class HireAdvocateRepository(
                 )
             ).await()
             recordAuditLog(
-                actorRole = "ADVOCATE",
+                actorRole = ownerRole,
                 action = "PAYOUT_WITHDRAWAL_CANCELLED",
                 category = "PAYMENT",
                 targetId = withdrawal.id,
-                details = "Advocate cancelled withdrawal request of ₹${withdrawal.amountInr}. Balance restored to Available Wallet."
+                details = "$ownerRole cancelled withdrawal request of ₹${withdrawal.amountInr}. Balance restored to Available Wallet."
             )
             sendNotification(
                 recipientId = ADMIN_NOTIFICATION_RECIPIENT,
                 recipientRole = "ADMIN",
                 category = NotificationCategory.PAYMENT,
-                title = "Withdrawal Cancelled by Advocate",
+                title = "Withdrawal Cancelled ($ownerRole)",
                 body = "${withdrawal.advocateName} cancelled their ₹${withdrawal.amountInr} payout request (${withdrawal.id.take(10)}).",
                 senderNameOverride = withdrawal.advocateName,
                 paymentId = withdrawal.id
@@ -4657,6 +4716,8 @@ class HireAdvocateRepository(
             val cleanUtr = utrNumber?.trim()?.take(80)?.takeIf { it.isNotBlank() }
             val cleanNote = adminNote?.trim()?.take(600)?.takeIf { it.isNotBlank() }
             val cleanReject = rejectionReason?.trim()?.take(600)?.takeIf { it.isNotBlank() }
+            val ownerRole = withdrawal.resolvedOwnerRole
+            val sourceLabel = if (withdrawal.isRefundWithdrawal) "Dispute Refund" else "Fee Earnings"
 
             if (nextStatus == WithdrawalStatus.SETTLED) {
                 require(cleanUtr != null && cleanUtr.length >= 4 && Regex("^[A-Za-z0-9/_-]{4,40}$").matches(cleanUtr)) {
@@ -4665,7 +4726,7 @@ class HireAdvocateRepository(
             }
             if (nextStatus == WithdrawalStatus.REJECTED) {
                 require(cleanReject != null && cleanReject.length >= 5) {
-                    "Please enter a clear rejection reason (min 5 chars) so the Advocate knows why."
+                    "Please enter a clear rejection reason (min 5 chars) so the recipient knows why."
                 }
             }
 
@@ -4703,7 +4764,7 @@ class HireAdvocateRepository(
                 category = "PAYMENT",
                 severity = if (nextStatus == WithdrawalStatus.REJECTED) "WARNING" else "HIGH",
                 targetId = withdrawal.id,
-                details = "Super Admin marked payout ₹${withdrawal.amountInr} for ${withdrawal.advocateName} as ${nextStatus.label}" +
+                details = "Super Admin marked $ownerRole $sourceLabel payout ₹${withdrawal.amountInr} for ${withdrawal.advocateName} as ${nextStatus.label}" +
                     (cleanUtr?.let { " | UTR: $it" } ?: "") +
                     (cleanReject?.let { " | Reason: $it" } ?: "") +
                     ". Seal ${SecurityEngine.shortHash(nextHash)}"
@@ -4711,13 +4772,13 @@ class HireAdvocateRepository(
 
             val (notifTitle, notifBody) = when (nextStatus) {
                 WithdrawalStatus.PROCESSING ->
-                    "Payout In Processing: ₹${withdrawal.amountInr}" to
+                    "$sourceLabel Payout Processing: ₹${withdrawal.amountInr}" to
                         "Your withdrawal of ₹${withdrawal.amountInr} to ${withdrawal.destinationLabel} is now being processed by Super Admin."
                 WithdrawalStatus.SETTLED ->
-                    "Payout Settled: ₹${withdrawal.amountInr} (UTR: $cleanUtr)" to
+                    "$sourceLabel Payout Settled: ₹${withdrawal.amountInr} (UTR: $cleanUtr)" to
                         "₹${withdrawal.amountInr} (₹0 fee) has been transferred to ${withdrawal.destinationLabel}. UTR Ref: $cleanUtr."
                 WithdrawalStatus.REJECTED ->
-                    "Payout Rejected — ₹${withdrawal.amountInr} Restored" to
+                    "$sourceLabel Payout Rejected — ₹${withdrawal.amountInr} Restored" to
                         "Your withdrawal of ₹${withdrawal.amountInr} was rejected ($cleanReject). Full balance is restored to your Available Wallet."
                 else ->
                     "Payout Update: ${nextStatus.label}" to
@@ -4725,7 +4786,7 @@ class HireAdvocateRepository(
             }
             sendNotification(
                 recipientId = withdrawal.advocateId,
-                recipientRole = "ADVOCATE",
+                recipientRole = ownerRole,
                 category = NotificationCategory.PAYMENT,
                 title = notifTitle,
                 body = notifBody,
@@ -4742,15 +4803,16 @@ class HireAdvocateRepository(
                     eventType = payoutEvent,
                     recipientUid = withdrawal.advocateId,
                     recipientName = withdrawal.advocateName,
-                    recipientRole = "ADVOCATE",
+                    recipientRole = ownerRole,
                     headline = if (nextStatus == WithdrawalStatus.SETTLED) {
-                        "Withdrawal Settled: Rs. ${withdrawal.amountInr} (UTR: ${cleanUtr ?: "-"})"
+                        "$sourceLabel Withdrawal Settled: Rs. ${withdrawal.amountInr} (UTR: ${cleanUtr ?: "-"})"
                     } else {
-                        "Withdrawal Rejected / Failed: Rs. ${withdrawal.amountInr}"
+                        "$sourceLabel Withdrawal Rejected / Failed: Rs. ${withdrawal.amountInr}"
                     },
                     introLine = notifBody,
                     details = buildList {
                         add("Withdrawal ID" to withdrawal.id)
+                        add("Role / Source" to "$ownerRole • $sourceLabel")
                         add("Amount" to "Rs. ${withdrawal.amountInr} (Fee: Rs. 0)")
                         add("Destination" to withdrawal.destinationLabel)
                         add("Status" to nextStatus.label)
@@ -7114,9 +7176,10 @@ class HireAdvocateRepository(
 
             // Sync Escrow Payment ledger directly as Super Admin when not frozen by Chargeback Hold
             if (payment != null && !chargebackHold) {
+                val safeRefund = finalRefund.coerceIn(0L, payment.effectiveTotalInr)
                 val targetPayStatus = when {
-                    finalRefund <= 0L -> PaymentStatus.RELEASED
-                    finalRefund >= dispute.disputedTotalInr -> PaymentStatus.REFUNDED
+                    safeRefund <= 0L -> PaymentStatus.RELEASED
+                    safeRefund >= payment.effectiveTotalInr -> PaymentStatus.REFUNDED
                     else -> PaymentStatus.PARTIALLY_REFUNDED
                 }
                 val payPrevHash = payment.ledgerHash ?: "GENESIS"
@@ -7125,21 +7188,34 @@ class HireAdvocateRepository(
                     enquiryId = payment.enquiryId,
                     milestoneId = payment.milestoneId,
                     totalAmountInr = payment.effectiveTotalInr,
-                    refundedAmountInr = finalRefund,
+                    refundedAmountInr = safeRefund,
                     status = targetPayStatus.wireValue,
                     actorUid = uid,
                     previousHash = payPrevHash
                 )
                 val payUpdates = LinkedHashMap<String, Any>()
                 payUpdates["status"] = targetPayStatus.wireValue
-                payUpdates["refundedAmountInr"] = finalRefund
+                payUpdates["refundedAmountInr"] = safeRefund
                 payUpdates["refundReason"] = "Stage 4 Escrow Order ${dispute.caseNumber}: ${cleanOrder.take(400)}"
                 creditNote?.let { payUpdates["creditNoteNumber"] = it }
-                if (targetPayStatus == PaymentStatus.RELEASED) {
-                    payUpdates["releasedAt"] = FieldValue.serverTimestamp()
-                } else {
-                    payUpdates["direction"] = "ADVOCATE_TO_CLIENT"
-                    payUpdates["refundedAt"] = FieldValue.serverTimestamp()
+                when (targetPayStatus) {
+                    PaymentStatus.RELEASED -> {
+                        if (payment.releasedAt == null) {
+                            payUpdates["releasedAt"] = FieldValue.serverTimestamp()
+                        }
+                    }
+                    PaymentStatus.PARTIALLY_REFUNDED -> {
+                        payUpdates["direction"] = "SPLIT_SETTLEMENT"
+                        payUpdates["refundedAt"] = FieldValue.serverTimestamp()
+                        // CRITICAL: Stamp releasedAt on split orders so the Advocate 3-day clearing hold starts cleanly & never resets on future edits
+                        if (payment.releasedAt == null) {
+                            payUpdates["releasedAt"] = FieldValue.serverTimestamp()
+                        }
+                    }
+                    else -> {
+                        payUpdates["direction"] = "ADVOCATE_TO_CLIENT"
+                        payUpdates["refundedAt"] = FieldValue.serverTimestamp()
+                    }
                 }
                 payUpdates["previousLedgerHash"] = payPrevHash
                 payUpdates["ledgerHash"] = payNextHash
