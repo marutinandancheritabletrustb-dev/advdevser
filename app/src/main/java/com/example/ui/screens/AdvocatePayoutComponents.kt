@@ -25,13 +25,16 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +71,9 @@ import com.example.data.PAYOUT_CLEARING_DAYS
 import com.example.data.PAYOUT_MIN_AMOUNT_INR
 import com.example.data.PayoutMethod
 import com.example.data.PayoutMethodType
+import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
+import com.example.data.UserRole
 import com.example.data.WithdrawalStatus
 import com.example.ui.components.AppDesignTokens
 import com.example.ui.components.PremiumHeroCard
@@ -335,18 +340,121 @@ private fun WalletMiniBucket(
 }
 
 @Composable
+fun RolePaymentMethodsHeroCard(
+    role: UserRole,
+    payoutMethods: List<PayoutMethod>,
+    onClickAdd: () -> Unit
+) {
+    val semantic = MaterialTheme.appColors
+    val verifiedCount = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
+    val pendingCount = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.PENDING }
+    val defaultMethod = payoutMethods.firstOrNull { it.defaultMethod } ?: payoutMethods.firstOrNull()
+    val title = when (role) {
+        UserRole.CLIENT -> "Payment & Refund Vault"
+        UserRole.AGENT -> "Agency Bank & UPI Vault"
+        else -> "Bank & UPI Vault"
+    }
+    val subtitle = when (role) {
+        UserRole.CLIENT -> "Saved UPI / Bank for Escrow Funding & Instant Refunds"
+        UserRole.AGENT -> "Verified Bank / UPI for Agency Settlements & Refunds"
+        else -> "Masked storage • SHA-256 tamper-evident seal"
+    }
+
+    PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(title, style = MaterialTheme.typography.titleMedium, color = semantic.onHero, fontWeight = FontWeight.Bold)
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = semantic.onHeroMuted)
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WalletMiniBucket(
+                    label = "Linked",
+                    value = "${payoutMethods.size}",
+                    accent = semantic.onHero,
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMiniBucket(
+                    label = "Verified",
+                    value = "$verifiedCount",
+                    accent = Color(0xFF9AF0C2),
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMiniBucket(
+                    label = "Pending",
+                    value = "$pendingCount",
+                    accent = semantic.goldBright,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (defaultMethod != null) {
+                Surface(
+                    color = semantic.onHero.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Star, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Default: ${defaultMethod.destinationLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = semantic.onHero,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = onClickAdd,
+                shape = AppDesignTokens.InputShape,
+                colors = ButtonDefaults.buttonColors(containerColor = semantic.escrow, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("role_vault_add_bank_upi_btn")
+            ) {
+                Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add Bank Account (IFSC) or UPI ID", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 fun PayoutMethodCard(
     method: PayoutMethod,
     onSetDefault: () -> Unit,
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val semantic = MaterialTheme.appColors
     val isUpi = PayoutMethodType.fromWire(method.methodType) == PayoutMethodType.UPI
+    val vStatus = method.resolvedVerificationStatus
+    val sealOk = remember(method) { method.hasValidSecuritySeal() }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
     PremiumSurfaceCard(
-        accentBorder = if (method.defaultMethod) semantic.escrow else null,
+        accentBorder = when {
+            !sealOk -> semantic.error
+            vStatus == PayoutVerificationStatus.REJECTED -> semantic.error.copy(alpha = 0.7f)
+            method.defaultMethod -> semantic.escrow
+            else -> null
+        },
         contentPadding = PaddingValues(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -390,34 +498,141 @@ fun PayoutMethodCard(
                 )
             }
 
+            // Verification status & SHA-256 vault integrity pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (vStatus) {
+                    PayoutVerificationStatus.VERIFIED -> PremiumStatusPill(
+                        label = "Admin Verified",
+                        foreground = semantic.escrow,
+                        background = semantic.escrowBg,
+                        icon = Icons.Filled.Verified
+                    )
+                    PayoutVerificationStatus.PENDING -> PremiumStatusPill(
+                        label = "Pending Review",
+                        foreground = semantic.warning,
+                        background = semantic.warningBg,
+                        icon = Icons.Filled.HourglassBottom
+                    )
+                    PayoutVerificationStatus.REJECTED -> PremiumStatusPill(
+                        label = "Rejected",
+                        foreground = semantic.error,
+                        background = semantic.errorBg,
+                        icon = Icons.Filled.Warning
+                    )
+                }
+                Surface(
+                    color = if (sealOk) semantic.tealBg else semantic.errorBg,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = if (sealOk) "SHA-256 ✓" else "SEAL ALERT",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = if (sealOk) semantic.teal else semantic.error,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            if (vStatus == PayoutVerificationStatus.REJECTED && !method.rejectionReason.isNullOrBlank()) {
+                Surface(
+                    color = semantic.errorBg,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Reason: ${method.rejectionReason}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("resubmit_payout_${method.id}")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = semantic.error)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit & Resubmit", color = semantic.error, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (method.verifiedByAdmin) "Admin Verified" else "Format Verified • Private Vault",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (method.verifiedByAdmin) semantic.escrow else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!method.defaultMethod) {
+                    TextButton(
+                        onClick = onSetDefault,
+                        modifier = Modifier.testTag("set_default_payout_${method.id}")
+                    ) {
+                        Text("Set Default")
+                    }
+                } else {
+                    Text(
+                        text = "Primary Vault Method",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.escrow
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!method.defaultMethod) {
-                        TextButton(
-                            onClick = onSetDefault,
-                            modifier = Modifier.testTag("set_default_payout_${method.id}")
-                        ) {
-                            Text("Set Default")
-                        }
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_payout_${method.id}")
+                    ) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = "Edit bank or UPI method",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                     IconButton(
-                        onClick = onDelete,
+                        onClick = { showDeleteConfirm = true },
                         modifier = Modifier.testTag("delete_payout_${method.id}")
                     ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove payout method", tint = semantic.error)
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = "Remove bank or UPI method",
+                            tint = semantic.error
+                        )
                     }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            icon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = semantic.error) },
+            title = { Text("Remove Bank / UPI Method?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to remove ${method.destinationLabel} from your secure vault? You cannot delete an account tied to an active withdrawal."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.error, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_payout_${method.id}")
+                ) {
+                    Text("Remove Securely")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -590,27 +805,40 @@ private fun PayoutStepPill(label: String, active: Boolean, modifier: Modifier = 
 fun AddPayoutMethodDialog(
     defaultHolderName: String,
     isFirstMethod: Boolean,
+    editingMethod: PayoutMethod? = null,
+    roleTitle: String = "Add Bank Account or UPI ID",
+    purposeNote: String = "Stored securely in your private vault (only last 4 digits + SHA-256 fingerprint). Admin verifies before live payouts/refunds.",
     onAddBank: (holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit,
     onAddUpi: (holder: String, upiId: String, setDefault: Boolean) -> Unit,
+    onUpdateBank: (existing: PayoutMethod, holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateUpi: (existing: PayoutMethod, holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val semantic = MaterialTheme.appColors
-    var selectedType by remember { mutableStateOf(PayoutMethodType.BANK_ACCOUNT) }
-    var holderName by remember { mutableStateOf(defaultHolderName) }
-    var bankName by remember { mutableStateOf("") }
-    var accountNumber by remember { mutableStateOf("") }
-    var confirmAccountNumber by remember { mutableStateOf("") }
-    var ifscCode by remember { mutableStateOf("") }
-    var accountType by remember { mutableStateOf("SAVINGS") }
-    var upiId by remember { mutableStateOf("") }
-    var setAsDefault by remember { mutableStateOf(isFirstMethod) }
+    val isEditing = editingMethod != null
+    var selectedType by remember(editingMethod?.id) {
+        mutableStateOf(
+            if (editingMethod != null) PayoutMethodType.fromWire(editingMethod.methodType)
+            else PayoutMethodType.BANK_ACCOUNT
+        )
+    }
+    var holderName by remember(editingMethod?.id) {
+        mutableStateOf(editingMethod?.accountHolderName?.ifBlank { defaultHolderName } ?: defaultHolderName)
+    }
+    var bankName by remember(editingMethod?.id) { mutableStateOf(editingMethod?.bankName.orEmpty()) }
+    var accountNumber by remember(editingMethod?.id) { mutableStateOf("") }
+    var confirmAccountNumber by remember(editingMethod?.id) { mutableStateOf("") }
+    var ifscCode by remember(editingMethod?.id) { mutableStateOf(editingMethod?.ifscCode.orEmpty()) }
+    var accountType by remember(editingMethod?.id) { mutableStateOf(editingMethod?.accountType ?: "SAVINGS") }
+    var upiId by remember(editingMethod?.id) { mutableStateOf(editingMethod?.upiId.orEmpty()) }
+    var setAsDefault by remember(editingMethod?.id) { mutableStateOf(editingMethod?.defaultMethod ?: isFirstMethod) }
 
     val cleanIfsc = ifscCode.trim().uppercase()
     val ifscValid = Regex("^[A-Z]{4}0[A-Z0-9]{6}$").matches(cleanIfsc)
     val cleanAcc = accountNumber.filter { it.isDigit() }
     val accValid = cleanAcc.length in 9..18 && cleanAcc == confirmAccountNumber.filter { it.isDigit() }
     val cleanUpi = upiId.trim()
-    val upiValid = Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$").matches(cleanUpi) &&
+    val upiValid = Regex("^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$").matches(cleanUpi) &&
         !cleanUpi.contains("..") &&
         !cleanUpi.endsWith(".") &&
         !cleanUpi.endsWith("-")
@@ -622,25 +850,46 @@ fun AddPayoutMethodDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Bank Account or UPI ID", fontWeight = FontWeight.Bold) },
+        icon = { Icon(Icons.Filled.Lock, contentDescription = null, tint = semantic.gold) },
+        title = {
+            Text(
+                if (isEditing) "Edit & Re-Verify Account" else roleTitle,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = selectedType == PayoutMethodType.BANK_ACCOUNT,
-                        onClick = { selectedType = PayoutMethodType.BANK_ACCOUNT },
-                        label = { Text("Bank (IFSC)") },
-                        modifier = Modifier.testTag("payout_type_bank_chip")
-                    )
-                    FilterChip(
-                        selected = selectedType == PayoutMethodType.UPI,
-                        onClick = { selectedType = PayoutMethodType.UPI },
-                        label = { Text("UPI ID") },
-                        modifier = Modifier.testTag("payout_type_upi_chip")
-                    )
+                if (isEditing) {
+                    Surface(
+                        color = semantic.warningBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Security Rule: Saving changes resets Admin verification to Pending until re-reviewed.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.warning,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedType == PayoutMethodType.BANK_ACCOUNT,
+                            onClick = { selectedType = PayoutMethodType.BANK_ACCOUNT },
+                            label = { Text("Bank (IFSC)") },
+                            modifier = Modifier.testTag("payout_type_bank_chip")
+                        )
+                        FilterChip(
+                            selected = selectedType == PayoutMethodType.UPI,
+                            onClick = { selectedType = PayoutMethodType.UPI },
+                            label = { Text("UPI ID") },
+                            modifier = Modifier.testTag("payout_type_upi_chip")
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -666,7 +915,15 @@ fun AddPayoutMethodDialog(
                     OutlinedTextField(
                         value = accountNumber,
                         onValueChange = { accountNumber = it.filter { ch -> ch.isDigit() }.take(18) },
-                        label = { Text("Account Number (9–18 digits) *") },
+                        label = {
+                            Text(
+                                if (isEditing && !editingMethod?.accountNumberLast4.isNullOrBlank()) {
+                                    "Re-enter Account Number (prev •••• ${editingMethod?.accountNumberLast4}) *"
+                                } else {
+                                    "Account Number (9–18 digits) *"
+                                }
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         shape = AppDesignTokens.InputShape,
@@ -721,7 +978,7 @@ fun AddPayoutMethodDialog(
                     OutlinedTextField(
                         value = upiId,
                         onValueChange = { upiId = it.trim() },
-                        label = { Text("UPI ID (e.g., advmeera@okicici) *") },
+                        label = { Text("UPI ID (e.g., yourname@okicici) *") },
                         isError = upiId.isNotEmpty() && !upiValid,
                         supportingText = {
                             if (upiId.isNotEmpty() && !upiValid) {
@@ -737,11 +994,11 @@ fun AddPayoutMethodDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = setAsDefault, onCheckedChange = { setAsDefault = it })
-                    Text("Set as default withdrawal destination", style = MaterialTheme.typography.bodySmall)
+                    Text("Set as default Bank/UPI method", style = MaterialTheme.typography.bodySmall)
                 }
 
                 Text(
-                    text = "Privacy: Stored securely in your private vault (only last 4 digits shown). Never visible to Clients or other Advocates.",
+                    text = purposeNote,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -750,17 +1007,25 @@ fun AddPayoutMethodDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (selectedType == PayoutMethodType.BANK_ACCOUNT) {
-                        onAddBank(holderName, bankName, cleanAcc, cleanIfsc, accountType, setAsDefault)
+                    if (editingMethod != null) {
+                        if (selectedType == PayoutMethodType.BANK_ACCOUNT) {
+                            onUpdateBank(editingMethod, holderName, bankName, cleanAcc, cleanIfsc, accountType, setAsDefault)
+                        } else {
+                            onUpdateUpi(editingMethod, holderName, upiId, setAsDefault)
+                        }
                     } else {
-                        onAddUpi(holderName, upiId, setAsDefault)
+                        if (selectedType == PayoutMethodType.BANK_ACCOUNT) {
+                            onAddBank(holderName, bankName, cleanAcc, cleanIfsc, accountType, setAsDefault)
+                        } else {
+                            onAddUpi(holderName, upiId, setAsDefault)
+                        }
                     }
                     onDismiss()
                 },
                 enabled = formValid,
                 modifier = Modifier.testTag("save_payout_method_confirm_button")
             ) {
-                Text("Save Account")
+                Text(if (isEditing) "Update & Re-Verify" else "Save Securely")
             }
         },
         dismissButton = {

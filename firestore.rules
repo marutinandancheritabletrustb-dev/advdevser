@@ -1324,10 +1324,20 @@ service cloud.firestore {
     // 10. Private Advocate Payout Methods (Bank IFSC & UPI ID Vault)
     function isValidPayoutMethod(d) {
       return isStr(d.advocateId, 1, 128) &&
+             (d.get('ownerRole', null) == null || d.ownerRole in ['CLIENT', 'ADVOCATE', 'AGENT']) &&
+             isOptStr(d, 'ownerName', 120) &&
              d.methodType in ['BANK_ACCOUNT', 'UPI'] &&
              isStr(d.accountHolderName, 2, 120) &&
              d.defaultMethod is bool &&
              d.verifiedByAdmin is bool &&
+             (d.get('verificationStatus', null) == null || d.verificationStatus in ['PENDING', 'VERIFIED', 'REJECTED']) &&
+             isOptStr(d, 'rejectionReason', 400) &&
+             isOptTs(d, 'verifiedAt') &&
+             isOptStr(d, 'verifiedByUid', 128) &&
+             isOptStr(d, 'verifiedByName', 120) &&
+             (d.get('accountFingerprint', null) == null || d.accountFingerprint.matches('^[a-fA-F0-9]{64}$')) &&
+             (d.get('securitySeal', null) == null || d.securitySeal.matches('^[a-fA-F0-9]{64}$')) &&
+             isOptStr(d, 'lastActorUid', 128) &&
              isOptStr(d, 'bankName', 100) &&
              isOptStr(d, 'accountNumberMasked', 32) &&
              isOptStr(d, 'accountNumberLast4', 8) &&
@@ -1354,25 +1364,45 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(methodId) &&
                        isValidPayoutMethod(incoming()) &&
-                       ((incoming().advocateId == request.auth.uid && incoming().verifiedByAdmin == false) || isAdmin()) &&
+                       (
+                         (incoming().advocateId == request.auth.uid &&
+                          incoming().verifiedByAdmin == false &&
+                          incoming().get('verificationStatus', 'PENDING') in [null, 'PENDING'] &&
+                          incoming().get('verifiedAt', null) == null &&
+                          incoming().get('verifiedByUid', null) == null &&
+                          incoming().get('verifiedByName', null) == null &&
+                          incoming().get('rejectionReason', null) == null &&
+                          incoming().get('lastActorUid', request.auth.uid) == request.auth.uid) ||
+                         isAdmin()
+                       ) &&
                        incoming().keys().hasAll(['advocateId', 'methodType', 'accountHolderName', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['advocateId', 'methodType', 'accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['advocateId', 'ownerRole', 'ownerName', 'methodType', 'accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'verificationStatus', 'rejectionReason', 'verifiedAt', 'verifiedByUid', 'verifiedByName', 'accountFingerprint', 'securitySeal', 'lastActorUid', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(methodId) &&
                        isValidPayoutMethod(incoming()) &&
                        incoming().advocateId == existing().advocateId &&
                        incoming().methodType == existing().methodType &&
+                       incoming().get('ownerRole', null) == existing().get('ownerRole', null) &&
                        incoming().createdAt == existing().createdAt &&
                        (
                          (existing().advocateId == request.auth.uid &&
                           incoming().verifiedByAdmin == existing().verifiedByAdmin &&
+                          incoming().get('verificationStatus', null) == existing().get('verificationStatus', null) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['defaultMethod', 'updatedAt'])) ||
                          (existing().advocateId == request.auth.uid &&
                           incoming().verifiedByAdmin == false &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'updatedAt'])) ||
+                          incoming().get('verificationStatus', 'PENDING') in [null, 'PENDING'] &&
+                          incoming().get('verifiedAt', null) == null &&
+                          incoming().get('verifiedByUid', null) == null &&
+                          incoming().get('verifiedByName', null) == null &&
+                          incoming().get('rejectionReason', null) == null &&
+                          incoming().get('lastActorUid', request.auth.uid) == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'accountHolderName', 'bankName', 'accountNumberMasked', 'accountNumberLast4', 'ifscCode', 'accountType', 'upiId', 'defaultMethod', 'verifiedByAdmin', 'verificationStatus', 'rejectionReason', 'verifiedAt', 'verifiedByUid', 'verifiedByName', 'accountFingerprint', 'securitySeal', 'lastActorUid', 'updatedAt'])) ||
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByAdmin', 'updatedAt']))
+                          ((incoming().verifiedByAdmin == true && incoming().get('verificationStatus', 'VERIFIED') == 'VERIFIED') ||
+                           (incoming().verifiedByAdmin == false && incoming().get('verificationStatus', 'PENDING') in [null, 'PENDING', 'REJECTED'])) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['verifiedByAdmin', 'verificationStatus', 'rejectionReason', 'verifiedAt', 'verifiedByUid', 'verifiedByName', 'securitySeal', 'lastActorUid', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() && isValidId(methodId) && (existing().advocateId == request.auth.uid || isAdmin());

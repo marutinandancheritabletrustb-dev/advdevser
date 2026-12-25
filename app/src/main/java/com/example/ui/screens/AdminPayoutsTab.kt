@@ -80,6 +80,8 @@ import com.example.core.AdminPayoutsHelper
 import com.example.core.ProDocumentPrintEngine
 import com.example.data.PAYOUT_CLEARING_MILLIS
 import com.example.data.PaymentRecord
+import com.example.data.PayoutMethod
+import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.WithdrawalStatus
 import com.example.ui.components.AppDesignTokens
@@ -95,10 +97,16 @@ import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.delay
 
+private enum class AdminPayoutsDeskMode {
+    WITHDRAWALS,
+    BANK_UPI_VERIFY
+}
+
 @Composable
 internal fun AdminPayoutsTab(
     withdrawalsState: UiState<List<PayoutWithdrawal>>,
     paymentsState: UiState<List<PaymentRecord>>,
+    payoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
     adminDisplayName: String = "Super Admin",
     onAdminUpdateWithdrawal: (
         withdrawal: PayoutWithdrawal,
@@ -108,10 +116,20 @@ internal fun AdminPayoutsTab(
         rejectionReason: String?
     ) -> Unit,
     onAdminFastForwardClearing: (PaymentRecord) -> Unit,
+    onAdminReviewPayoutMethod: (PayoutMethod, PayoutVerificationStatus, String?) -> Unit = { _, _, _ -> },
+    onAdminDeletePayoutMethod: (PayoutMethod) -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val semantic = MaterialTheme.appColors
+
+    var deskMode by remember { mutableStateOf(AdminPayoutsDeskMode.WITHDRAWALS) }
+    var methodRoleFilter by remember { mutableStateOf(AdminMethodRoleFilter.ALL) }
+    var methodStatusFilter by remember { mutableStateOf(AdminMethodStatusFilter.PENDING) }
+    var methodSearchQuery by remember { mutableStateOf("") }
+    var rejectMethodTarget by remember { mutableStateOf<PayoutMethod?>(null) }
+    var revokeMethodTarget by remember { mutableStateOf<PayoutMethod?>(null) }
+    var deleteMethodTarget by remember { mutableStateOf<PayoutMethod?>(null) }
 
     var selectedFilter by remember { mutableStateOf(AdminPayoutFilter.PENDING) }
     var methodFilter by remember { mutableStateOf(AdminPayoutMethodFilter.ALL) }
@@ -127,6 +145,13 @@ internal fun AdminPayoutsTab(
 
     val allWithdrawals = (withdrawalsState as? UiState.Success)?.data.orEmpty()
     val allPayments = (paymentsState as? UiState.Success)?.data.orEmpty()
+    val allPayoutMethods = (payoutMethodsState as? UiState.Success)?.data.orEmpty()
+    val pendingMethodCount = remember(allPayoutMethods) {
+        allPayoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.PENDING }
+    }
+    val duplicateFingerprints = remember(allPayoutMethods) {
+        computeDuplicateFingerprints(allPayoutMethods)
+    }
 
     // Live clock tick every 60s so 72-hour clearing countdowns stay accurate
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -382,6 +407,64 @@ internal fun AdminPayoutsTab(
                     }
                 }
             }
+
+            // 1B. Sub-mode Toggle: Withdrawal Desk | Bank & UPI Verification
+            item(key = "payouts_desk_mode_toggle") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = deskMode == AdminPayoutsDeskMode.WITHDRAWALS,
+                        onClick = { deskMode = AdminPayoutsDeskMode.WITHDRAWALS },
+                        label = {
+                            Text(
+                                "Withdrawal Desk (${summary.requestedCount + summary.processingCount})",
+                                fontWeight = if (deskMode == AdminPayoutsDeskMode.WITHDRAWALS) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_payouts_mode_withdrawals")
+                    )
+                    FilterChip(
+                        selected = deskMode == AdminPayoutsDeskMode.BANK_UPI_VERIFY,
+                        onClick = { deskMode = AdminPayoutsDeskMode.BANK_UPI_VERIFY },
+                        label = {
+                            Text(
+                                "Bank & UPI Verification ($pendingMethodCount pending)",
+                                fontWeight = if (deskMode == AdminPayoutsDeskMode.BANK_UPI_VERIFY) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_payouts_mode_bank_upi")
+                    )
+                }
+            }
+
+            if (deskMode == AdminPayoutsDeskMode.BANK_UPI_VERIFY) {
+                adminBankUpiVerificationItems(
+                    payoutMethodsState = payoutMethodsState,
+                    allMethods = allPayoutMethods,
+                    duplicateFingerprints = duplicateFingerprints,
+                    roleFilter = methodRoleFilter,
+                    onRoleFilterChange = { methodRoleFilter = it },
+                    statusFilter = methodStatusFilter,
+                    onStatusFilterChange = { methodStatusFilter = it },
+                    searchQuery = methodSearchQuery,
+                    onSearchQueryChange = { methodSearchQuery = it },
+                    onCopy = ::copyToClipboard,
+                    onVerify = { method ->
+                        onAdminReviewPayoutMethod(method, PayoutVerificationStatus.VERIFIED, null)
+                    },
+                    onRequestReject = { method -> rejectMethodTarget = method },
+                    onRequestRevoke = { method -> revokeMethodTarget = method },
+                    onRequestDelete = { method -> deleteMethodTarget = method }
+                )
+            } else {
 
             // 2. Sandbox 72-Hour Clearing Helper
             item(key = "payouts_clearing_helper") {
@@ -657,6 +740,7 @@ internal fun AdminPayoutsTab(
                     }
                 }
             }
+            }
         }
     }
 
@@ -694,6 +778,41 @@ internal fun AdminPayoutsTab(
         AdminIntegrityDetailsDialog(
             withdrawal = wd,
             onDismiss = { integrityTarget = null }
+        )
+    }
+
+    rejectMethodTarget?.let { method ->
+        AdminRejectPayoutMethodDialog(
+            method = method,
+            isRevoke = false,
+            onConfirm = { reason ->
+                onAdminReviewPayoutMethod(method, PayoutVerificationStatus.REJECTED, reason)
+                rejectMethodTarget = null
+            },
+            onDismiss = { rejectMethodTarget = null }
+        )
+    }
+
+    revokeMethodTarget?.let { method ->
+        AdminRejectPayoutMethodDialog(
+            method = method,
+            isRevoke = true,
+            onConfirm = { reason ->
+                onAdminReviewPayoutMethod(method, PayoutVerificationStatus.PENDING, reason.ifBlank { null })
+                revokeMethodTarget = null
+            },
+            onDismiss = { revokeMethodTarget = null }
+        )
+    }
+
+    deleteMethodTarget?.let { method ->
+        AdminDeletePayoutMethodDialog(
+            method = method,
+            onConfirm = {
+                onAdminDeletePayoutMethod(method)
+                deleteMethodTarget = null
+            },
+            onDismiss = { deleteMethodTarget = null }
         )
     }
 }

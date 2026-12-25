@@ -619,6 +619,7 @@ private fun AuthenticatedHireAdvocateShell(
     val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
     val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
     val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
+    val adminPayoutMethodsState by vm.adminPayoutMethodsState.collectAsStateWithLifecycle()
     val adminDisputesState by vm.adminDisputesState.collectAsStateWithLifecycle()
     val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
     val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
@@ -907,11 +908,18 @@ private fun AuthenticatedHireAdvocateShell(
                         onOpenAdminNotifications = { showAdminNotifications = true },
                         onOpenUserManual = { showAdminUserManual = true },
                         withdrawalsState = adminWithdrawalsState,
+                        adminPayoutMethodsState = adminPayoutMethodsState,
                         onAdminUpdateWithdrawal = { wd, nextSt, utr, note, rejReason ->
                             vm.adminUpdateWithdrawal(wd, nextSt, utr, note, rejReason)
                         },
                         onAdminFastForwardClearing = { pay ->
                             vm.adminFastForwardPaymentClearing(pay)
+                        },
+                        onAdminReviewPayoutMethod = { method, decision, reason ->
+                            vm.adminReviewPayoutMethod(method, decision, reason)
+                        },
+                        onAdminDeletePayoutMethod = { method ->
+                            vm.adminDeletePayoutMethod(method)
                         },
                         onAdminSetUserSuspended = { u, suspend -> vm.adminSetUserSuspended(u, suspend) },
                         onAdminInsertUser = { name, email, phone, role, status, city, district, state ->
@@ -1496,6 +1504,12 @@ private fun AuthenticatedHireAdvocateShell(
                                     },
                                     onAddUpiPayoutMethod = { holder, upi, def ->
                                         vm.addUpiPayoutMethod(holder, upi, def)
+                                    },
+                                    onUpdateBankPayoutMethod = { existing, holder, bank, acc, ifsc, type, def ->
+                                        vm.updateBankPayoutMethod(existing, holder, bank, acc, ifsc, type, def)
+                                    },
+                                    onUpdateUpiPayoutMethod = { existing, holder, upi, def ->
+                                        vm.updateUpiPayoutMethod(existing, holder, upi, def)
                                     },
                                     onSetDefaultPayoutMethod = { vm.setDefaultPayoutMethod(it) },
                                     onDeletePayoutMethod = { vm.deletePayoutMethod(it) },

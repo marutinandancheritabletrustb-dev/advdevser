@@ -566,6 +566,11 @@ class HireAdvocateViewModel(
             if (admin) repository.observeAllWithdrawalsForAdmin() else flowOf(emptyList())
         }.toSafeUiState("all withdrawals")
 
+    val adminPayoutMethodsState: StateFlow<UiState<List<PayoutMethod>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAllPayoutMethodsForAdmin() else flowOf(emptyList())
+        }.toSafeUiState("all bank & upi methods")
+
     val adminDisputesState: StateFlow<UiState<List<EscrowDispute>>> =
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAllDisputesForAdmin() else flowOf(emptyList())
@@ -2094,6 +2099,19 @@ class HireAdvocateViewModel(
 
     // ==================== ADVOCATE PAYOUTS & WITHDRAWALS ====================
 
+    private fun currentOwnerRoleWire(): String {
+        val role = (userProfileState.value as? UiState.Success)?.data?.role?.uppercase().orEmpty()
+        return if (role in setOf("CLIENT", "ADVOCATE", "AGENT")) role else "ADVOCATE"
+    }
+
+    private fun currentOwnerDisplayName(): String {
+        return (myAdvocateProfileState.value as? UiState.Success)?.data?.fullName
+            ?.takeIf { it.isNotBlank() }
+            ?: (userProfileState.value as? UiState.Success)?.data?.displayName
+            ?.takeIf { it.isNotBlank() }
+            ?: currentUserDisplayName
+    }
+
     fun addBankPayoutMethod(
         accountHolderName: String,
         bankName: String,
@@ -2109,9 +2127,11 @@ class HireAdvocateViewModel(
                 accountNumber = accountNumber,
                 ifscCode = ifscCode,
                 accountType = accountType,
-                setAsDefault = setAsDefault
+                setAsDefault = setAsDefault,
+                ownerRole = currentOwnerRoleWire(),
+                ownerName = currentOwnerDisplayName()
             ).onSuccess {
-                showMessage("Bank account linked securely (masked).")
+                showMessage("Bank account saved securely (masked + SHA-256 sealed). Pending Admin verification.")
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not save bank account")
             }
@@ -2127,11 +2147,59 @@ class HireAdvocateViewModel(
             repository.saveUpiPayoutMethod(
                 accountHolderName = accountHolderName,
                 upiId = upiId,
-                setAsDefault = setAsDefault
+                setAsDefault = setAsDefault,
+                ownerRole = currentOwnerRoleWire(),
+                ownerName = currentOwnerDisplayName()
             ).onSuccess {
-                showMessage("UPI ID linked for payouts.")
+                showMessage("UPI ID saved securely (SHA-256 sealed). Pending Admin verification.")
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not save UPI ID")
+            }
+        }
+    }
+
+    fun updateBankPayoutMethod(
+        existing: PayoutMethod,
+        accountHolderName: String,
+        bankName: String,
+        accountNumber: String,
+        ifscCode: String,
+        accountType: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updateBankPayoutMethod(
+                existing = existing,
+                accountHolderName = accountHolderName,
+                bankName = bankName,
+                accountNumber = accountNumber,
+                ifscCode = ifscCode,
+                accountType = accountType,
+                setAsDefault = setAsDefault
+            ).onSuccess {
+                showMessage("Bank account updated. Verification reset to Pending for security.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not update bank account")
+            }
+        }
+    }
+
+    fun updateUpiPayoutMethod(
+        existing: PayoutMethod,
+        accountHolderName: String,
+        upiId: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updateUpiPayoutMethod(
+                existing = existing,
+                accountHolderName = accountHolderName,
+                upiId = upiId,
+                setAsDefault = setAsDefault
+            ).onSuccess {
+                showMessage("UPI ID updated. Verification reset to Pending for security.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not update UPI ID")
             }
         }
     }
@@ -2139,17 +2207,51 @@ class HireAdvocateViewModel(
     fun setDefaultPayoutMethod(methodId: String) {
         viewModelScope.launch {
             repository.setDefaultPayoutMethod(methodId)
-                .onSuccess { showMessage("Default payout method updated.") }
-                .onFailure { showMessage(it.localizedMessage ?: "Could not update default payout method") }
+                .onSuccess { showMessage("Default Bank/UPI method updated.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update default method") }
         }
     }
 
     fun deletePayoutMethod(methodId: String) {
         viewModelScope.launch {
             val activeWithdrawals = (myWithdrawalsState.value as? UiState.Success)?.data.orEmpty()
-            repository.deletePayoutMethod(methodId, activeWithdrawals)
-                .onSuccess { showMessage("Payout method removed.") }
-                .onFailure { showMessage(it.localizedMessage ?: "Could not remove payout method") }
+            repository.deletePayoutMethod(methodId, activeWithdrawals, actorRole = currentOwnerRoleWire())
+                .onSuccess { showMessage("Bank/UPI method removed from your vault.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove method") }
+        }
+    }
+
+    fun adminReviewPayoutMethod(
+        method: PayoutMethod,
+        decision: com.example.data.PayoutVerificationStatus,
+        rejectionReason: String? = null
+    ) {
+        viewModelScope.launch {
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName
+            repository.adminReviewPayoutMethod(
+                method = method,
+                decision = decision,
+                adminName = adminName,
+                rejectionReason = rejectionReason
+            ).onSuccess {
+                val msg = when (decision) {
+                    com.example.data.PayoutVerificationStatus.VERIFIED -> "Verified ${method.destinationLabel}."
+                    com.example.data.PayoutVerificationStatus.REJECTED -> "Rejected ${method.destinationLabel}."
+                    com.example.data.PayoutVerificationStatus.PENDING -> "Verification reset to Pending."
+                }
+                showMessage(msg)
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not update verification status")
+            }
+        }
+    }
+
+    fun adminDeletePayoutMethod(method: PayoutMethod) {
+        viewModelScope.launch {
+            repository.adminDeletePayoutMethod(method)
+                .onSuccess { showMessage("Removed ${method.destinationLabel}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not remove account") }
         }
     }
 

@@ -126,6 +126,8 @@ import com.example.data.LedgerIntegrityAuditResult
 import com.example.data.LegalEnquiry
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
+import com.example.data.PayoutMethod
+import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.PlatformComplianceConfig
 import com.example.data.PreRegisteredUserRecord
@@ -200,6 +202,7 @@ fun SuperAdminConsoleScreen(
     onOpenAdminNotifications: () -> Unit = {},
     onOpenUserManual: () -> Unit = {},
     withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
+    adminPayoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
     onAdminUpdateWithdrawal: (
         withdrawal: PayoutWithdrawal,
         nextStatus: WithdrawalStatus,
@@ -208,6 +211,8 @@ fun SuperAdminConsoleScreen(
         rejectionReason: String?
     ) -> Unit = { _, _, _, _, _ -> },
     onAdminFastForwardClearing: (PaymentRecord) -> Unit = {},
+    onAdminReviewPayoutMethod: (PayoutMethod, PayoutVerificationStatus, String?) -> Unit = { _, _, _ -> },
+    onAdminDeletePayoutMethod: (PayoutMethod) -> Unit = {},
     // Pro Data CRUD callbacks
     onAdminSetUserSuspended: (UserProfile, Boolean) -> Unit = { u, _ -> onToggleUserStatus(u) },
     onAdminInsertUser: (name: String, email: String, phone: String?, role: String, status: String, city: String?, district: String?, state: String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
@@ -805,9 +810,12 @@ fun SuperAdminConsoleScreen(
                         AdminSection.PAYOUTS -> AdminPayoutsTab(
                             withdrawalsState = withdrawalsState,
                             paymentsState = paymentsState,
+                            payoutMethodsState = adminPayoutMethodsState,
                             adminDisplayName = adminDisplayName.ifBlank { adminEmail },
                             onAdminUpdateWithdrawal = onAdminUpdateWithdrawal,
                             onAdminFastForwardClearing = onAdminFastForwardClearing,
+                            onAdminReviewPayoutMethod = onAdminReviewPayoutMethod,
+                            onAdminDeletePayoutMethod = onAdminDeletePayoutMethod,
                             onShowMessage = onShowMessage
                         )
 

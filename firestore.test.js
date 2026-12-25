@@ -4130,3 +4130,247 @@ test("Deep Payment Security Audit: blocks GST math tampering, forged Razorpay pr
   );
 });
 
+// ==================== 23. CROSS-ROLE BANK & UPI VAULT + ADMIN VERIFICATION ====================
+
+test("Cross-role Bank/UPI vault supports Client, Agent, Advocate CRUD, blocks self-verification & ownerRole tampering, resets verification on edit, and enforces Admin parity", async () => {
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const agentDb = testEnv.authenticatedContext("agent_vault_uid").firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const now = pastDate(5000);
+  const fpA = "1".repeat(64);
+  const fpB = "2".repeat(64);
+  const seal1 = "a".repeat(64);
+  const seal2 = "b".repeat(64);
+  const seal3 = "c".repeat(64);
+  const seal4 = "d".repeat(64);
+
+  // 1. Client creates UPI method (PENDING, sealed) -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("payout_methods").doc("pm_cli_upi_1").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "aarav.patel@okicici",
+      defaultMethod: true,
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      accountFingerprint: fpA,
+      securitySeal: seal1,
+      lastActorUid: CLIENT_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Agent creates Bank method (masked + IFSC + PENDING + sealed) -> SUCCEEDS
+  await assertSucceeds(
+    agentDb.collection("payout_methods").doc("pm_agt_bank_1").set({
+      advocateId: "agent_vault_uid",
+      ownerRole: "AGENT",
+      ownerName: "Kiran Legal Agency",
+      methodType: "BANK_ACCOUNT",
+      accountHolderName: "Kiran Legal Agency",
+      bankName: "HDFC Bank",
+      accountNumberMasked: "XXXX-XXXX-4321",
+      accountNumberLast4: "4321",
+      ifscCode: "HDFC0001234",
+      accountType: "CURRENT",
+      defaultMethod: true,
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      accountFingerprint: fpB,
+      securitySeal: seal2,
+      lastActorUid: "agent_vault_uid",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3. Advocate creates UPI method -> SUCCEEDS
+  await assertSucceeds(
+    advDb.collection("payout_methods").doc("pm_adv_upi_1").set({
+      advocateId: ADVOCATE_UID,
+      ownerRole: "ADVOCATE",
+      ownerName: "Adv. Meera Desai",
+      methodType: "UPI",
+      accountHolderName: "Meera Desai",
+      upiId: "meera.adv@oksbi",
+      defaultMethod: true,
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      accountFingerprint: "3".repeat(64),
+      securitySeal: seal3,
+      lastActorUid: ADVOCATE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 4. Self-verification on create (verifiedByAdmin=true OR verificationStatus="VERIFIED") -> BLOCKED
+  await assertFails(
+    clientDb.collection("payout_methods").doc("pm_cli_fake_ver").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "fake@okicici",
+      defaultMethod: false,
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      accountFingerprint: fpA,
+      securitySeal: seal1,
+      lastActorUid: CLIENT_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    clientDb.collection("payout_methods").doc("pm_cli_fake_ver2").set({
+      advocateId: CLIENT_UID,
+      ownerRole: "CLIENT",
+      ownerName: "Aarav Patel",
+      methodType: "UPI",
+      accountHolderName: "Aarav Patel",
+      upiId: "fake2@okicici",
+      defaultMethod: false,
+      verifiedByAdmin: false,
+      verificationStatus: "VERIFIED",
+      accountFingerprint: fpA,
+      securitySeal: seal1,
+      lastActorUid: CLIENT_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 5. Cross-user read / update / delete -> BLOCKED
+  await assertFails(otherDb.collection("payout_methods").doc("pm_cli_upi_1").get());
+  await assertFails(
+    otherDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      defaultMethod: false,
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(otherDb.collection("payout_methods").doc("pm_cli_upi_1").delete());
+
+  // 6. Admin parity check: VERIFIED with verifiedByAdmin=false -> BLOCKED
+  await assertFails(
+    adminDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      verifiedByAdmin: false,
+      verificationStatus: "VERIFIED",
+      verifiedAt: pastDate(3500),
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      securitySeal: seal4,
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // 7. Admin Verify Client UPI (exact 9 keys, parity valid) -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      rejectionReason: null,
+      verifiedAt: pastDate(3400),
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      securitySeal: seal4,
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(3400),
+    })
+  );
+
+  // 8. Admin Reject Agent Bank with reason -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_agt_bank_1").update({
+      verifiedByAdmin: false,
+      verificationStatus: "REJECTED",
+      rejectionReason: "IFSC does not match holder bank.",
+      verifiedAt: null,
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      securitySeal: seal4,
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(3300),
+    })
+  );
+
+  // 9. Owner mutating ownerRole -> BLOCKED
+  await assertFails(
+    clientDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      ownerRole: "ADVOCATE",
+      updatedAt: pastDate(3200),
+    })
+  );
+
+  // 10. Owner toggling defaultMethod keeps VERIFIED status -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      defaultMethod: false,
+      updatedAt: pastDate(3100),
+    })
+  );
+
+  // 11. Owner editing UPI details WITHOUT clearing verification -> BLOCKED
+  await assertFails(
+    clientDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      upiId: "aarav.new@okaxis",
+      defaultMethod: true,
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 12. Owner editing UPI details WITH full verification reset -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("payout_methods").doc("pm_cli_upi_1").update({
+      ownerName: "Aarav Patel",
+      accountHolderName: "Aarav Patel",
+      upiId: "aarav.new@okaxis",
+      defaultMethod: true,
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      verifiedAt: null,
+      verifiedByUid: null,
+      verifiedByName: null,
+      rejectionReason: null,
+      accountFingerprint: "4".repeat(64),
+      securitySeal: "e".repeat(64),
+      lastActorUid: CLIENT_UID,
+      updatedAt: pastDate(2900),
+    })
+  );
+
+  // 13. Admin Revoke to PENDING -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_adv_upi_1").update({
+      verifiedByAdmin: false,
+      verificationStatus: "PENDING",
+      rejectionReason: "Periodic KYC refresh required.",
+      verifiedAt: null,
+      verifiedByUid: null,
+      verifiedByName: null,
+      securitySeal: seal4,
+      lastActorUid: ADMIN_UID,
+      updatedAt: pastDate(2800),
+    })
+  );
+
+  // 14. Owner delete & Admin delete -> SUCCEED
+  await assertSucceeds(clientDb.collection("payout_methods").doc("pm_cli_upi_1").delete());
+  await assertSucceeds(adminDb.collection("payout_methods").doc("pm_agt_bank_1").delete());
+});
+
+

@@ -3739,6 +3739,35 @@ class HireAdvocateRepository(
         )
     }
 
+    fun observeAllPayoutMethodsForAdmin(): Flow<List<PayoutMethod>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("payout_methods")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(PayoutMethod::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedWith(
+                        compareBy<PayoutMethod> {
+                            when (it.resolvedVerificationStatus) {
+                                PayoutVerificationStatus.PENDING -> 0
+                                PayoutVerificationStatus.REJECTED -> 1
+                                PayoutVerificationStatus.VERIFIED -> 2
+                            }
+                        }.thenByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "payout_methods")
+        )
+    }
+
     private suspend fun clearOtherDefaultPayoutMethods(uid: String, keepMethodId: String) {
         runCatching {
             val snap = db.collection("payout_methods")
@@ -3769,12 +3798,230 @@ class HireAdvocateRepository(
         accountNumber: String,
         ifscCode: String,
         accountType: String,
-        setAsDefault: Boolean
+        setAsDefault: Boolean,
+        ownerRole: String = "ADVOCATE",
+        ownerName: String = ""
     ): Result<String> {
         val methodId = "pm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "payout_methods/$methodId"
         return try {
             val uid = requireUserId()
+            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+            val cleanOwnerName = ownerName.trim().take(120).ifBlank { accountHolderName.trim().take(120) }
+            val cleanHolder = accountHolderName.trim()
+            val cleanBank = bankName.trim()
+            val cleanAcc = accountNumber.filter { it.isDigit() }
+            val cleanIfsc = ifscCode.trim().uppercase()
+            val cleanType = if (accountType.equals("CURRENT", ignoreCase = true)) "CURRENT" else "SAVINGS"
+
+            require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
+            require(cleanBank.length in 2..100) { "Bank name is required." }
+            require(cleanAcc.length in 9..18) { "Bank account number must be 9 to 18 digits." }
+            require(Regex("^[A-Z]{4}0[A-Z0-9]{6}$").matches(cleanIfsc)) {
+                "Enter a valid 11-character Indian IFSC code (e.g., HDFC0001234)."
+            }
+
+            val fingerprint = SecurityEngine.computePayoutMethodFingerprint(
+                methodType = PayoutMethodType.BANK_ACCOUNT.wireValue,
+                ifscCode = cleanIfsc,
+                rawAccountNumber = cleanAcc
+            )
+            // Prevent duplicate bank account registration on the same user profile
+            val existingMine = db.collection("payout_methods")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val duplicate = existingMine.documents.any { it.getString("accountFingerprint") == fingerprint }
+            require(!duplicate) { "This Bank Account ($cleanIfsc) is already linked to your vault." }
+
+            val last4 = cleanAcc.takeLast(4)
+            val masked = "XXXX${"X".repeat((cleanAcc.length - 8).coerceAtLeast(0))}$last4"
+            val seal = SecurityEngine.computePayoutMethodSeal(
+                methodId = methodId,
+                ownerUid = uid,
+                ownerRole = safeRole,
+                methodType = PayoutMethodType.BANK_ACCOUNT.wireValue,
+                accountHolderName = cleanHolder,
+                bankName = cleanBank,
+                accountNumberMasked = masked,
+                accountNumberLast4 = last4,
+                ifscCode = cleanIfsc,
+                accountType = cleanType,
+                upiId = null,
+                accountFingerprint = fingerprint,
+                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
+                verifiedByAdmin = false,
+                actorUid = uid
+            )
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to uid,
+                    "ownerRole" to safeRole,
+                    "ownerName" to cleanOwnerName,
+                    "methodType" to PayoutMethodType.BANK_ACCOUNT.wireValue,
+                    "accountHolderName" to cleanHolder,
+                    "bankName" to cleanBank,
+                    "accountNumberMasked" to masked,
+                    "accountNumberLast4" to last4,
+                    "ifscCode" to cleanIfsc,
+                    "accountType" to cleanType,
+                    "defaultMethod" to setAsDefault,
+                    "verifiedByAdmin" to false,
+                    "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
+                    "accountFingerprint" to fingerprint,
+                    "securitySeal" to seal,
+                    "lastActorUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payout_methods").document(methodId).set(payload).await()
+            if (setAsDefault) {
+                clearOtherDefaultPayoutMethods(uid, methodId)
+            }
+            recordAuditLog(
+                actorRole = safeRole,
+                action = "PAYOUT_BANK_ADDED",
+                category = "PAYMENT",
+                targetId = methodId,
+                details = "[$safeRole] Added bank account $cleanBank •••• $last4 ($cleanIfsc) — pending Admin verification."
+            )
+            runCatching {
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.VERIFICATION,
+                    title = "New $safeRole Bank Account to Verify",
+                    body = "$cleanOwnerName added $cleanBank •••• $last4 ($cleanIfsc). Review in Payouts → Bank & UPI Verification.",
+                    senderNameOverride = cleanOwnerName
+                )
+            }
+            Result.success(methodId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUpiPayoutMethod(
+        accountHolderName: String,
+        upiId: String,
+        setAsDefault: Boolean,
+        ownerRole: String = "ADVOCATE",
+        ownerName: String = ""
+    ): Result<String> {
+        val methodId = "pm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "payout_methods/$methodId"
+        return try {
+            val uid = requireUserId()
+            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+            val cleanOwnerName = ownerName.trim().take(120).ifBlank { accountHolderName.trim().take(120) }
+            val cleanHolder = accountHolderName.trim()
+            val cleanUpi = upiId.trim().lowercase()
+
+            require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
+            require(
+                Regex("^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$").matches(cleanUpi) &&
+                    !cleanUpi.contains("..") &&
+                    !cleanUpi.endsWith(".") &&
+                    !cleanUpi.endsWith("-")
+            ) {
+                "Enter a valid UPI ID (e.g., name@okicici or advname@ybl)."
+            }
+
+            val fingerprint = SecurityEngine.computePayoutMethodFingerprint(
+                methodType = PayoutMethodType.UPI.wireValue,
+                upiId = cleanUpi
+            )
+            val existingMine = db.collection("payout_methods")
+                .whereEqualTo("advocateId", uid)
+                .get()
+                .await()
+            val duplicate = existingMine.documents.any { it.getString("accountFingerprint") == fingerprint }
+            require(!duplicate) { "This UPI ID ($cleanUpi) is already linked to your vault." }
+
+            val seal = SecurityEngine.computePayoutMethodSeal(
+                methodId = methodId,
+                ownerUid = uid,
+                ownerRole = safeRole,
+                methodType = PayoutMethodType.UPI.wireValue,
+                accountHolderName = cleanHolder,
+                bankName = null,
+                accountNumberMasked = null,
+                accountNumberLast4 = null,
+                ifscCode = null,
+                accountType = null,
+                upiId = cleanUpi,
+                accountFingerprint = fingerprint,
+                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
+                verifiedByAdmin = false,
+                actorUid = uid
+            )
+
+            val payload = sanitizeMap(
+                mapOf(
+                    "advocateId" to uid,
+                    "ownerRole" to safeRole,
+                    "ownerName" to cleanOwnerName,
+                    "methodType" to PayoutMethodType.UPI.wireValue,
+                    "accountHolderName" to cleanHolder,
+                    "upiId" to cleanUpi,
+                    "defaultMethod" to setAsDefault,
+                    "verifiedByAdmin" to false,
+                    "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
+                    "accountFingerprint" to fingerprint,
+                    "securitySeal" to seal,
+                    "lastActorUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            db.collection("payout_methods").document(methodId).set(payload).await()
+            if (setAsDefault) {
+                clearOtherDefaultPayoutMethods(uid, methodId)
+            }
+            recordAuditLog(
+                actorRole = safeRole,
+                action = "PAYOUT_UPI_ADDED",
+                category = "PAYMENT",
+                targetId = methodId,
+                details = "[$safeRole] Added UPI ID $cleanUpi — pending Admin verification."
+            )
+            runCatching {
+                sendNotification(
+                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                    recipientRole = "ADMIN",
+                    category = NotificationCategory.VERIFICATION,
+                    title = "New $safeRole UPI ID to Verify",
+                    body = "$cleanOwnerName added UPI ID $cleanUpi. Review in Payouts → Bank & UPI Verification.",
+                    senderNameOverride = cleanOwnerName
+                )
+            }
+            Result.success(methodId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBankPayoutMethod(
+        existing: PayoutMethod,
+        accountHolderName: String,
+        bankName: String,
+        accountNumber: String,
+        ifscCode: String,
+        accountType: String,
+        setAsDefault: Boolean
+    ): Result<Unit> {
+        val path = "payout_methods/${existing.id}"
+        return try {
+            val uid = requireUserId()
+            require(existing.advocateId == uid) { "You can only edit your own bank account." }
             val cleanHolder = accountHolderName.trim()
             val cleanBank = bankName.trim()
             val cleanAcc = accountNumber.filter { it.isDigit() }
@@ -3790,58 +4037,84 @@ class HireAdvocateRepository(
 
             val last4 = cleanAcc.takeLast(4)
             val masked = "XXXX${"X".repeat((cleanAcc.length - 8).coerceAtLeast(0))}$last4"
-
-            val payload = sanitizeMap(
-                mapOf(
-                    "advocateId" to uid,
-                    "methodType" to PayoutMethodType.BANK_ACCOUNT.wireValue,
-                    "accountHolderName" to cleanHolder,
-                    "bankName" to cleanBank,
-                    "accountNumberMasked" to masked,
-                    "accountNumberLast4" to last4,
-                    "ifscCode" to cleanIfsc,
-                    "accountType" to cleanType,
-                    "defaultMethod" to setAsDefault,
-                    "verifiedByAdmin" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val fingerprint = SecurityEngine.computePayoutMethodFingerprint(
+                methodType = PayoutMethodType.BANK_ACCOUNT.wireValue,
+                ifscCode = cleanIfsc,
+                rawAccountNumber = cleanAcc
             )
-            db.collection("payout_methods").document(methodId).set(payload).await()
+            val safeRole = existing.resolvedOwnerRole
+            val seal = SecurityEngine.computePayoutMethodSeal(
+                methodId = existing.id,
+                ownerUid = uid,
+                ownerRole = safeRole,
+                methodType = PayoutMethodType.BANK_ACCOUNT.wireValue,
+                accountHolderName = cleanHolder,
+                bankName = cleanBank,
+                accountNumberMasked = masked,
+                accountNumberLast4 = last4,
+                ifscCode = cleanIfsc,
+                accountType = cleanType,
+                upiId = null,
+                accountFingerprint = fingerprint,
+                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
+                verifiedByAdmin = false,
+                actorUid = uid
+            )
+            val updates = mapOf<String, Any>(
+                "accountHolderName" to cleanHolder,
+                "bankName" to cleanBank,
+                "accountNumberMasked" to masked,
+                "accountNumberLast4" to last4,
+                "ifscCode" to cleanIfsc,
+                "accountType" to cleanType,
+                "defaultMethod" to setAsDefault,
+                "verifiedByAdmin" to false,
+                "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
+                "rejectionReason" to FieldValue.delete(),
+                "verifiedAt" to FieldValue.delete(),
+                "verifiedByUid" to FieldValue.delete(),
+                "verifiedByName" to FieldValue.delete(),
+                "accountFingerprint" to fingerprint,
+                "securitySeal" to seal,
+                "lastActorUid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("payout_methods").document(existing.id).update(updates).await()
             if (setAsDefault) {
-                clearOtherDefaultPayoutMethods(uid, methodId)
+                clearOtherDefaultPayoutMethods(uid, existing.id)
             }
             recordAuditLog(
-                actorRole = "ADVOCATE",
-                action = "PAYOUT_BANK_ADDED",
+                actorRole = safeRole,
+                action = "PAYOUT_BANK_UPDATED_REVERIFY",
                 category = "PAYMENT",
-                targetId = methodId,
-                details = "Added bank payout account $cleanBank •••• $last4 ($cleanIfsc)."
+                targetId = existing.id,
+                details = "[$safeRole] Edited bank account $cleanBank •••• $last4 ($cleanIfsc). Verification reset to PENDING."
             )
-            Result.success(methodId)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
 
-    suspend fun saveUpiPayoutMethod(
+    suspend fun updateUpiPayoutMethod(
+        existing: PayoutMethod,
         accountHolderName: String,
         upiId: String,
         setAsDefault: Boolean
-    ): Result<String> {
-        val methodId = "pm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val path = "payout_methods/$methodId"
+    ): Result<Unit> {
+        val path = "payout_methods/${existing.id}"
         return try {
             val uid = requireUserId()
+            require(existing.advocateId == uid) { "You can only edit your own UPI ID." }
             val cleanHolder = accountHolderName.trim()
             val cleanUpi = upiId.trim().lowercase()
 
             require(cleanHolder.length in 2..120) { "Account holder name must be 2 to 120 characters." }
             require(
-                Regex("^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$").matches(cleanUpi) &&
+                Regex("^[A-Za-z0-9._-]{2,64}@[A-Za-z]{2,32}$").matches(cleanUpi) &&
                     !cleanUpi.contains("..") &&
                     !cleanUpi.endsWith(".") &&
                     !cleanUpi.endsWith("-")
@@ -3849,34 +4122,59 @@ class HireAdvocateRepository(
                 "Enter a valid UPI ID (e.g., name@okicici or advname@ybl)."
             }
 
-            val payload = sanitizeMap(
-                mapOf(
-                    "advocateId" to uid,
-                    "methodType" to PayoutMethodType.UPI.wireValue,
-                    "accountHolderName" to cleanHolder,
-                    "upiId" to cleanUpi,
-                    "defaultMethod" to setAsDefault,
-                    "verifiedByAdmin" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val fingerprint = SecurityEngine.computePayoutMethodFingerprint(
+                methodType = PayoutMethodType.UPI.wireValue,
+                upiId = cleanUpi
             )
-            db.collection("payout_methods").document(methodId).set(payload).await()
+            val safeRole = existing.resolvedOwnerRole
+            val seal = SecurityEngine.computePayoutMethodSeal(
+                methodId = existing.id,
+                ownerUid = uid,
+                ownerRole = safeRole,
+                methodType = PayoutMethodType.UPI.wireValue,
+                accountHolderName = cleanHolder,
+                bankName = null,
+                accountNumberMasked = null,
+                accountNumberLast4 = null,
+                ifscCode = null,
+                accountType = null,
+                upiId = cleanUpi,
+                accountFingerprint = fingerprint,
+                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
+                verifiedByAdmin = false,
+                actorUid = uid
+            )
+            val updates = mapOf<String, Any>(
+                "accountHolderName" to cleanHolder,
+                "upiId" to cleanUpi,
+                "defaultMethod" to setAsDefault,
+                "verifiedByAdmin" to false,
+                "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
+                "rejectionReason" to FieldValue.delete(),
+                "verifiedAt" to FieldValue.delete(),
+                "verifiedByUid" to FieldValue.delete(),
+                "verifiedByName" to FieldValue.delete(),
+                "accountFingerprint" to fingerprint,
+                "securitySeal" to seal,
+                "lastActorUid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("payout_methods").document(existing.id).update(updates).await()
             if (setAsDefault) {
-                clearOtherDefaultPayoutMethods(uid, methodId)
+                clearOtherDefaultPayoutMethods(uid, existing.id)
             }
             recordAuditLog(
-                actorRole = "ADVOCATE",
-                action = "PAYOUT_UPI_ADDED",
+                actorRole = safeRole,
+                action = "PAYOUT_UPI_UPDATED_REVERIFY",
                 category = "PAYMENT",
-                targetId = methodId,
-                details = "Added UPI payout ID $cleanUpi."
+                targetId = existing.id,
+                details = "[$safeRole] Edited UPI ID $cleanUpi. Verification reset to PENDING."
             )
-            Result.success(methodId)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -3901,10 +4199,15 @@ class HireAdvocateRepository(
         }
     }
 
-    suspend fun deletePayoutMethod(methodId: String, activeWithdrawals: List<PayoutWithdrawal>): Result<Unit> {
+    suspend fun deletePayoutMethod(
+        methodId: String,
+        activeWithdrawals: List<PayoutWithdrawal>,
+        actorRole: String = "ADVOCATE"
+    ): Result<Unit> {
         val path = "payout_methods/$methodId"
         return try {
             requireUserId()
+            val safeRole = actorRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "ADVOCATE"
             val hasActive = activeWithdrawals.any {
                 it.payoutMethodId == methodId &&
                     WithdrawalStatus.fromWire(it.status) in listOf(WithdrawalStatus.REQUESTED, WithdrawalStatus.PROCESSING)
@@ -3914,11 +4217,125 @@ class HireAdvocateRepository(
             }
             db.collection("payout_methods").document(methodId).delete().await()
             recordAuditLog(
-                actorRole = "ADVOCATE",
+                actorRole = safeRole,
                 action = "PAYOUT_METHOD_DELETED",
                 category = "PAYMENT",
                 targetId = methodId,
-                details = "Removed saved payout method $methodId."
+                details = "[$safeRole] Removed saved Bank/UPI method $methodId."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReviewPayoutMethod(
+        method: PayoutMethod,
+        decision: PayoutVerificationStatus,
+        adminName: String,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val path = "payout_methods/${method.id}"
+        return try {
+            val adminUid = requireUserId()
+            val verifiedBool = decision == PayoutVerificationStatus.VERIFIED
+            val cleanReason = rejectionReason?.trim()?.take(400).orEmpty()
+            if (decision == PayoutVerificationStatus.REJECTED) {
+                require(cleanReason.length >= 4) { "Please provide a clear rejection reason (min 4 characters)." }
+            }
+            val safeAdminName = adminName.trim().take(120).ifBlank { "Super Admin" }
+            val seal = SecurityEngine.computePayoutMethodSeal(
+                methodId = method.id,
+                ownerUid = method.advocateId,
+                ownerRole = method.resolvedOwnerRole,
+                methodType = method.methodType,
+                accountHolderName = method.accountHolderName,
+                bankName = method.bankName,
+                accountNumberMasked = method.accountNumberMasked,
+                accountNumberLast4 = method.accountNumberLast4,
+                ifscCode = method.ifscCode,
+                accountType = method.accountType,
+                upiId = method.upiId,
+                accountFingerprint = method.accountFingerprint,
+                verificationStatus = decision.wireValue,
+                verifiedByAdmin = verifiedBool,
+                actorUid = adminUid
+            )
+            val updates = mutableMapOf<String, Any>(
+                "verifiedByAdmin" to verifiedBool,
+                "verificationStatus" to decision.wireValue,
+                "securitySeal" to seal,
+                "lastActorUid" to adminUid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (verifiedBool) {
+                updates["verifiedAt"] = FieldValue.serverTimestamp()
+                updates["verifiedByUid"] = adminUid
+                updates["verifiedByName"] = safeAdminName
+                updates["rejectionReason"] = FieldValue.delete()
+            } else {
+                updates["verifiedAt"] = FieldValue.delete()
+                updates["verifiedByUid"] = FieldValue.delete()
+                updates["verifiedByName"] = FieldValue.delete()
+                if (cleanReason.isNotBlank()) {
+                    updates["rejectionReason"] = cleanReason
+                } else {
+                    updates["rejectionReason"] = FieldValue.delete()
+                }
+            }
+            db.collection("payout_methods").document(method.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "PAYOUT_METHOD_${decision.wireValue}",
+                category = "PAYMENT",
+                targetId = method.id,
+                severity = if (decision == PayoutVerificationStatus.REJECTED) "HIGH" else "INFO",
+                details = "Admin set ${method.resolvedOwnerRole} account ${method.destinationLabel} -> ${decision.label}${if (cleanReason.isNotBlank()) " ($cleanReason)" else ""}."
+            )
+            val notifTitle = when (decision) {
+                PayoutVerificationStatus.VERIFIED -> "Bank / UPI Account Verified"
+                PayoutVerificationStatus.REJECTED -> "Bank / UPI Verification Rejected"
+                PayoutVerificationStatus.PENDING -> "Bank / UPI Verification Revoked"
+            }
+            val notifBody = when (decision) {
+                PayoutVerificationStatus.VERIFIED -> "Your ${method.destinationLabel} has been verified by Super Admin and is ready for secure use."
+                PayoutVerificationStatus.REJECTED -> "Your ${method.destinationLabel} could not be verified: $cleanReason. Please edit and resubmit."
+                PayoutVerificationStatus.PENDING -> "Verification for ${method.destinationLabel} was reset to Pending${if (cleanReason.isNotBlank()) ": $cleanReason" else "."}"
+            }
+            runCatching {
+                sendNotification(
+                    recipientId = method.advocateId,
+                    recipientRole = method.resolvedOwnerRole,
+                    category = NotificationCategory.VERIFICATION,
+                    title = notifTitle,
+                    body = notifBody,
+                    senderNameOverride = safeAdminName
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePayoutMethod(method: PayoutMethod): Result<Unit> {
+        val path = "payout_methods/${method.id}"
+        return try {
+            requireUserId()
+            db.collection("payout_methods").document(method.id).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "PAYOUT_METHOD_ADMIN_DELETED",
+                category = "PAYMENT",
+                targetId = method.id,
+                severity = "HIGH",
+                details = "Admin removed ${method.resolvedOwnerRole} method ${method.destinationLabel} (owner=${method.advocateId})."
             )
             Result.success(Unit)
         } catch (e: CancellationException) {

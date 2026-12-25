@@ -147,6 +147,67 @@ object SecurityEngine {
         return sha256Hex(canonical)
     }
 
+    /**
+     * One-way SHA-256 fingerprint of a normalized Bank Account (IFSC + digits) or UPI ID.
+     * Detects duplicate fraud registrations across accounts without ever storing raw account numbers.
+     */
+    fun computePayoutMethodFingerprint(
+        methodType: String,
+        ifscCode: String? = null,
+        rawAccountNumber: String? = null,
+        upiId: String? = null
+    ): String {
+        val normType = methodType.trim().uppercase()
+        val canonical = if (normType == "UPI") {
+            "UPI|${upiId.orEmpty().trim().lowercase()}"
+        } else {
+            val cleanIfsc = ifscCode.orEmpty().trim().uppercase()
+            val cleanDigits = rawAccountNumber.orEmpty().filter { it.isDigit() }
+            "BANK|$cleanIfsc|$cleanDigits"
+        }
+        return sha256Hex(canonical)
+    }
+
+    /**
+     * Tamper-evident SHA-256 seal covering ownership, masked details, and verification status.
+     */
+    fun computePayoutMethodSeal(
+        methodId: String,
+        ownerUid: String,
+        ownerRole: String,
+        methodType: String,
+        accountHolderName: String,
+        bankName: String?,
+        accountNumberMasked: String?,
+        accountNumberLast4: String?,
+        ifscCode: String?,
+        accountType: String?,
+        upiId: String?,
+        accountFingerprint: String?,
+        verificationStatus: String,
+        verifiedByAdmin: Boolean,
+        actorUid: String?
+    ): String {
+        val canonical = listOf(
+            methodId.trim(),
+            ownerUid.trim(),
+            ownerRole.trim().uppercase().ifBlank { "ADVOCATE" },
+            methodType.trim().uppercase(),
+            accountHolderName.trim().lowercase(),
+            bankName.orEmpty().trim().lowercase(),
+            accountNumberMasked.orEmpty().trim().uppercase(),
+            accountNumberLast4.orEmpty().trim(),
+            ifscCode.orEmpty().trim().uppercase(),
+            accountType.orEmpty().trim().uppercase(),
+            upiId.orEmpty().trim().lowercase(),
+            accountFingerprint.orEmpty().trim().lowercase(),
+            verificationStatus.trim().uppercase().ifBlank { "PENDING" },
+            verifiedByAdmin.toString(),
+            actorUid.orEmpty().trim()
+        ).joinToString("|")
+        return sha256Hex(canonical)
+    }
+
     fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         val sb = StringBuilder(digest.size * 2)

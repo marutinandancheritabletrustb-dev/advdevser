@@ -607,11 +607,25 @@ enum class WithdrawalStatus(val wireValue: String, val label: String) {
     }
 }
 
+enum class PayoutVerificationStatus(val wireValue: String, val label: String) {
+    PENDING("PENDING", "Pending Verification"),
+    VERIFIED("VERIFIED", "Admin Verified"),
+    REJECTED("REJECTED", "Rejected");
+
+    companion object {
+        fun fromWire(raw: String?, fallbackVerified: Boolean = false): PayoutVerificationStatus =
+            entries.firstOrNull { it.wireValue == raw?.uppercase() }
+                ?: if (fallbackVerified) VERIFIED else PENDING
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class PayoutMethod(
     @DocumentId val id: String = "",
     val advocateId: String = "",
+    val ownerRole: String? = null,
+    val ownerName: String? = null,
     val methodType: String = "BANK_ACCOUNT",
     val accountHolderName: String = "",
     val bankName: String? = null,
@@ -622,9 +636,23 @@ data class PayoutMethod(
     val upiId: String? = null,
     val defaultMethod: Boolean = false,
     val verifiedByAdmin: Boolean = false,
+    val verificationStatus: String? = null,
+    val rejectionReason: String? = null,
+    val verifiedAt: Timestamp? = null,
+    val verifiedByUid: String? = null,
+    val verifiedByName: String? = null,
+    val accountFingerprint: String? = null,
+    val securitySeal: String? = null,
+    val lastActorUid: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val resolvedOwnerRole: String
+        get() = ownerRole?.uppercase()?.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+
+    val resolvedVerificationStatus: PayoutVerificationStatus
+        get() = PayoutVerificationStatus.fromWire(verificationStatus, verifiedByAdmin)
+
     val destinationLabel: String
         get() = if (PayoutMethodType.fromWire(methodType) == PayoutMethodType.UPI) {
             upiId?.ifBlank { "UPI Account" } ?: "UPI Account"
@@ -638,6 +666,29 @@ data class PayoutMethod(
                 if (ifsc.isNotBlank()) append(" ($ifsc)")
             }
         }
+
+    fun hasValidSecuritySeal(): Boolean {
+        val seal = securitySeal ?: return true // Legacy pre-seal record
+        if (seal.isBlank()) return false
+        val expected = SecurityEngine.computePayoutMethodSeal(
+            methodId = id,
+            ownerUid = advocateId,
+            ownerRole = resolvedOwnerRole,
+            methodType = methodType,
+            accountHolderName = accountHolderName,
+            bankName = bankName,
+            accountNumberMasked = accountNumberMasked,
+            accountNumberLast4 = accountNumberLast4,
+            ifscCode = ifscCode,
+            accountType = accountType,
+            upiId = upiId,
+            accountFingerprint = accountFingerprint,
+            verificationStatus = resolvedVerificationStatus.wireValue,
+            verifiedByAdmin = verifiedByAdmin,
+            actorUid = lastActorUid
+        )
+        return seal.equals(expected, ignoreCase = true)
+    }
 }
 
 @Keep

@@ -39,8 +39,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.ReportProblem
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +83,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.PaymentGatewayRegistry
@@ -95,6 +99,8 @@ import com.example.data.PaymentGatewayProvider
 import com.example.data.PaymentRecord
 import com.example.data.PaymentStatus
 import com.example.data.PayoutMethod
+import com.example.data.PayoutMethodType
+import com.example.data.PayoutVerificationStatus
 import com.example.data.PayoutWithdrawal
 import com.example.data.SandboxCheckoutScenario
 import com.example.data.SandboxPaymentMethod
@@ -156,6 +162,8 @@ fun EscrowPaymentHubScreen(
     defaultAccountHolderName: String = "",
     onAddBankPayoutMethod: (holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onAddUpiPayoutMethod: (holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _ -> },
+    onUpdateBankPayoutMethod: (existing: PayoutMethod, holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateUpiPayoutMethod: (existing: PayoutMethod, holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _, _ -> },
     onSetDefaultPayoutMethod: (String) -> Unit = {},
     onDeletePayoutMethod: (String) -> Unit = {},
     onRequestWithdrawal: (PayoutMethod, Long) -> Unit = { _, _ -> },
@@ -169,6 +177,7 @@ fun EscrowPaymentHubScreen(
     var advocateTab by remember { mutableStateOf(AdvocateHubTab.LEDGER) }
     var showCreateInvoiceDialog by remember { mutableStateOf(false) }
     var showAddPayoutMethodDialog by remember { mutableStateOf(false) }
+    var editingPayoutMethod by remember { mutableStateOf<PayoutMethod?>(null) }
     var showRequestWithdrawalDialog by remember { mutableStateOf(false) }
     var withdrawalReceiptTarget by remember { mutableStateOf<PayoutWithdrawal?>(null) }
     var fundTarget by remember { mutableStateOf<PaymentRecord?>(null) }
@@ -301,7 +310,7 @@ fun EscrowPaymentHubScreen(
                 }
             }
 
-            // Advocate Freelancing Payout Wallet Card & 3-Tab Switcher
+            // Advocate Freelancing Payout Wallet Card (Advocate-only)
             if (currentRole == UserRole.ADVOCATE) {
                 item {
                     AdvocateWalletHeroCard(
@@ -310,6 +319,7 @@ fun EscrowPaymentHubScreen(
                         onClickWithdraw = {
                             if (payoutMethods.isEmpty()) {
                                 advocateTab = AdvocateHubTab.BANK_UPI
+                                editingPayoutMethod = null
                                 showAddPayoutMethodDialog = true
                             } else {
                                 showRequestWithdrawalDialog = true
@@ -320,7 +330,15 @@ fun EscrowPaymentHubScreen(
                         }
                     )
                 }
+            }
 
+            // Role-aware Hub Tab Switcher (Advocate: 3 tabs | Client & Agent: Escrow Ledger + Bank & UPI Vault)
+            if (currentRole == UserRole.ADVOCATE || currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
+                val visibleTabs = if (currentRole == UserRole.ADVOCATE) {
+                    AdvocateHubTab.entries
+                } else {
+                    listOf(AdvocateHubTab.LEDGER, AdvocateHubTab.BANK_UPI)
+                }
                 item {
                     Row(
                         modifier = Modifier
@@ -328,7 +346,7 @@ fun EscrowPaymentHubScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AdvocateHubTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val badgeLabel = when (tab) {
                                 AdvocateHubTab.LEDGER -> "${tab.label} (${allPayments.size})"
                                 AdvocateHubTab.WITHDRAWALS -> "${tab.label} (${withdrawals.size})"
@@ -338,14 +356,16 @@ fun EscrowPaymentHubScreen(
                                 selected = advocateTab == tab,
                                 onClick = { advocateTab = tab },
                                 label = { Text(badgeLabel, fontWeight = if (advocateTab == tab) FontWeight.Bold else FontWeight.Medium) },
-                                modifier = Modifier.testTag("advocate_hub_tab_${tab.name.lowercase()}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("advocate_hub_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
                 }
             }
 
-            if (currentRole != UserRole.ADVOCATE || advocateTab == AdvocateHubTab.LEDGER) {
+            if (advocateTab == AdvocateHubTab.LEDGER || (currentRole != UserRole.ADVOCATE && currentRole != UserRole.CLIENT && currentRole != UserRole.AGENT)) {
                 // Executive Sovereign Navy Escrow Vault Summary Card
                 item {
                     PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {
@@ -496,6 +516,74 @@ fun EscrowPaymentHubScreen(
                     }
                 }
 
+                // Quick-access Bank & UPI Vault prompt for Client & Agent inside Escrow Ledger
+                if (currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
+                    item {
+                        val verifiedMethods = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
+                        PremiumSurfaceCard(
+                            elevated = false,
+                            accentBorder = if (payoutMethods.isEmpty()) semantic.warning.copy(alpha = 0.55f) else semantic.escrow.copy(alpha = 0.45f),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (payoutMethods.isEmpty()) semantic.warningBg else semantic.escrowBg,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AccountBalance,
+                                                contentDescription = null,
+                                                tint = if (payoutMethods.isEmpty()) semantic.warning else semantic.escrow,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = if (payoutMethods.isEmpty()) {
+                                                "Link Bank Account or UPI ID"
+                                            } else {
+                                                "Saved Bank & UPI Vault (${payoutMethods.size} • $verifiedMethods Verified)"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (payoutMethods.isEmpty()) {
+                                                "Required for fast Escrow checkout & receiving refunds securely"
+                                            } else {
+                                                "Masked storage • SHA-256 sealed • Ready for Escrow & refunds"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { advocateTab = AdvocateHubTab.BANK_UPI },
+                                    shape = AppDesignTokens.InputShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("escrow_ledger_manage_bank_upi_btn")
+                                ) {
+                                    Text(if (payoutMethods.isEmpty()) "Add" else "Manage", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Search Bar inside Escrow Ledger
                 item {
                     OutlinedTextField(
@@ -589,13 +677,14 @@ fun EscrowPaymentHubScreen(
                         }
                     }
                 }
-            } else if (advocateTab == AdvocateHubTab.WITHDRAWALS) {
+            } else if (advocateTab == AdvocateHubTab.WITHDRAWALS && currentRole == UserRole.ADVOCATE) {
                 // Advocate Withdrawals Tab
                 item {
                     Button(
                         onClick = {
                             if (payoutMethods.isEmpty()) {
                                 advocateTab = AdvocateHubTab.BANK_UPI
+                                editingPayoutMethod = null
                                 showAddPayoutMethodDialog = true
                             } else {
                                 showRequestWithdrawalDialog = true
@@ -650,19 +739,58 @@ fun EscrowPaymentHubScreen(
                     }
                 }
             } else {
-                // Advocate Bank Account (IFSC) & UPI Payout Methods Tab
+                // Role-Aware Bank Account (IFSC) & UPI Vault Tab (Advocate, Client & Agent)
+                if (currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
+                    item {
+                        RolePaymentMethodsHeroCard(
+                            role = currentRole,
+                            payoutMethods = payoutMethods,
+                            onClickAdd = {
+                                editingPayoutMethod = null
+                                showAddPayoutMethodDialog = true
+                            }
+                        )
+                    }
+                } else {
+                    item {
+                        Button(
+                            onClick = {
+                                editingPayoutMethod = null
+                                showAddPayoutMethodDialog = true
+                            },
+                            shape = AppDesignTokens.InputShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(AppDesignTokens.ButtonHeight)
+                                .testTag("bank_upi_tab_add_btn")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Bank Account (IFSC) or UPI ID", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Security Protection Summary Banner
                 item {
-                    Button(
-                        onClick = { showAddPayoutMethodDialog = true },
+                    Surface(
                         shape = AppDesignTokens.InputShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(AppDesignTokens.ButtonHeight)
-                            .testTag("bank_upi_tab_add_btn")
+                        color = semantic.tealBg,
+                        border = BorderStroke(1.dp, semantic.teal.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Add Bank Account (IFSC) or UPI ID", fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.teal)
+                            Text(
+                                text = "Vault Security: Full account numbers are NEVER stored (masked last-4 + SHA-256 fingerprint only). Every Add/Edit/Delete is PIN-gated, sealed with SHA-256, and resets Admin verification to Pending.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.teal
+                            )
+                        }
                     }
                 }
 
@@ -675,12 +803,22 @@ fun EscrowPaymentHubScreen(
                     }
                     is UiState.Success -> {
                         if (payoutMethods.isEmpty()) {
+                            val emptyTitle = when (currentRole) {
+                                UserRole.CLIENT -> "No Payment / Refund Accounts Linked"
+                                UserRole.AGENT -> "No Agency Bank / UPI Accounts Linked"
+                                else -> "No Payout Accounts Linked"
+                            }
+                            val emptySubtitle = when (currentRole) {
+                                UserRole.CLIENT -> "Add your UPI ID or Indian Bank Account (IFSC) to select quickly during Escrow funding and receive Advocate refunds securely. Verified by Super Admin."
+                                UserRole.AGENT -> "Add your Agency Bank Account (IFSC) or UPI ID for Escrow payments, client settlements, and verified refunds. Verified by Super Admin."
+                                else -> "Add your Indian Bank Account (NEFT/IMPS with 11-char IFSC) or UPI ID (GPay / PhonePe / BHIM). Account numbers are masked and strictly private to you & Super Admin."
+                            }
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.AccountBalance,
                                     illustrationRes = R.drawable.img_empty_chambers_1797421712140,
-                                    title = "No Payout Accounts Linked",
-                                    subtitle = "Add your Indian Bank Account (NEFT/IMPS with 11-char IFSC) or UPI ID (GPay / PhonePe / BHIM). Account numbers are masked and strictly private to you & Super Admin."
+                                    title = emptyTitle,
+                                    subtitle = emptySubtitle
                                 )
                             }
                         } else {
@@ -688,7 +826,23 @@ fun EscrowPaymentHubScreen(
                                 PayoutMethodCard(
                                     method = method,
                                     onSetDefault = { onSetDefaultPayoutMethod(method.id) },
-                                    onDelete = { onDeletePayoutMethod(method.id) }
+                                    onEdit = {
+                                        onRequirePaymentPin(
+                                            "Authorize Account Edit",
+                                            "Verify your PIN to edit ${method.destinationLabel}. Verification will reset to Pending until re-reviewed by Admin."
+                                        ) {
+                                            editingPayoutMethod = method
+                                            showAddPayoutMethodDialog = true
+                                        }
+                                    },
+                                    onDelete = {
+                                        onRequirePaymentPin(
+                                            "Authorize Account Removal",
+                                            "Verify your PIN to permanently remove ${method.destinationLabel} from your vault."
+                                        ) {
+                                            onDeletePayoutMethod(method.id)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -716,6 +870,11 @@ fun EscrowPaymentHubScreen(
             activeGatewayProvider = activeGatewayProvider,
             razorpayWorkerUrl = razorpayWorkerUrl,
             razorpayBusy = razorpayBusy,
+            savedMethods = payoutMethods,
+            onClickManageMethods = {
+                fundTarget = null
+                advocateTab = AdvocateHubTab.BANK_UPI
+            },
             onDismiss = { fundTarget = null },
             onPayWithRazorpay = {
                 fundTarget = null
@@ -773,18 +932,56 @@ fun EscrowPaymentHubScreen(
     }
 
     if (showAddPayoutMethodDialog) {
+        val roleTitle = when (currentRole) {
+            UserRole.CLIENT -> "Add Payment / Refund Account"
+            UserRole.AGENT -> "Add Agency Bank / UPI Account"
+            else -> "Add Payout Bank / UPI Account"
+        }
+        val purposeNote = when (currentRole) {
+            UserRole.CLIENT -> "Used for fast Escrow funding and receiving refunds. Only last 4 digits + SHA-256 fingerprint are stored; Super Admin verifies your account."
+            UserRole.AGENT -> "Used for agency Escrow funding, settlements, and refunds. Only last 4 digits + SHA-256 fingerprint are stored; Super Admin verifies your account."
+            else -> "Used for withdrawing cleared Escrow earnings (₹0 fee). Only last 4 digits + SHA-256 fingerprint are stored; Super Admin verifies your account."
+        }
         AddPayoutMethodDialog(
             defaultHolderName = defaultAccountHolderName,
             isFirstMethod = payoutMethods.isEmpty(),
+            editingMethod = editingPayoutMethod,
+            roleTitle = roleTitle,
+            purposeNote = purposeNote,
             onAddBank = { holder, bankName, accNum, ifsc, accType, setDef ->
-                onAddBankPayoutMethod(holder, bankName, accNum, ifsc, accType, setDef)
                 showAddPayoutMethodDialog = false
+                editingPayoutMethod = null
+                onRequirePaymentPin(
+                    "Authorize New Bank Account",
+                    "Confirm your PIN to save $bankName (•••• ${accNum.takeLast(4)}) securely."
+                ) {
+                    onAddBankPayoutMethod(holder, bankName, accNum, ifsc, accType, setDef)
+                }
             },
             onAddUpi = { holder, upiId, setDef ->
-                onAddUpiPayoutMethod(holder, upiId, setDef)
                 showAddPayoutMethodDialog = false
+                editingPayoutMethod = null
+                onRequirePaymentPin(
+                    "Authorize New UPI ID",
+                    "Confirm your PIN to save $upiId securely."
+                ) {
+                    onAddUpiPayoutMethod(holder, upiId, setDef)
+                }
             },
-            onDismiss = { showAddPayoutMethodDialog = false }
+            onUpdateBank = { existing, holder, bankName, accNum, ifsc, accType, setDef ->
+                showAddPayoutMethodDialog = false
+                editingPayoutMethod = null
+                onUpdateBankPayoutMethod(existing, holder, bankName, accNum, ifsc, accType, setDef)
+            },
+            onUpdateUpi = { existing, holder, upiId, setDef ->
+                showAddPayoutMethodDialog = false
+                editingPayoutMethod = null
+                onUpdateUpiPayoutMethod(existing, holder, upiId, setDef)
+            },
+            onDismiss = {
+                showAddPayoutMethodDialog = false
+                editingPayoutMethod = null
+            }
         )
     }
 
@@ -1387,6 +1584,8 @@ private fun FundPendingEscrowDialog(
     activeGatewayProvider: PaymentGatewayProvider,
     razorpayWorkerUrl: String = "",
     razorpayBusy: Boolean = false,
+    savedMethods: List<PayoutMethod> = emptyList(),
+    onClickManageMethods: () -> Unit = {},
     onDismiss: () -> Unit,
     onPayWithRazorpay: () -> Unit = {},
     onProceed: (
@@ -1397,9 +1596,22 @@ private fun FundPendingEscrowDialog(
     ) -> Unit
 ) {
     val semantic = MaterialTheme.appColors
-    var selected by remember { mutableStateOf(SandboxPaymentMethod.SANDBOX_UPI) }
+    val defaultSaved = remember(savedMethods) {
+        savedMethods.firstOrNull { it.defaultMethod } ?: savedMethods.firstOrNull()
+    }
+    var selectedSavedMethodId by remember(savedMethods) { mutableStateOf(defaultSaved?.id) }
+    var selected by remember(defaultSaved?.id) {
+        mutableStateOf(
+            when (defaultSaved?.let { PayoutMethodType.fromWire(it.methodType) }) {
+                PayoutMethodType.BANK_ACCOUNT -> SandboxPaymentMethod.SANDBOX_NETBANKING
+                else -> SandboxPaymentMethod.SANDBOX_UPI
+            }
+        )
+    }
     var scenario by remember { mutableStateOf(SandboxCheckoutScenario.INSTANT_SUCCESS) }
-    var payerHint by remember { mutableStateOf("client@okaxis") }
+    var payerHint by remember(defaultSaved?.id) {
+        mutableStateOf(defaultSaved?.destinationLabel?.take(32) ?: "client@okaxis")
+    }
     val idempotencyKey = remember(payment.id) { PaymentGatewayRegistry.newIdempotencyKey() }
 
     val rails = listOf(
@@ -1496,11 +1708,105 @@ private fun FundPendingEscrowDialog(
                     }
                 }
 
+                // Saved Bank & UPI Vault Selector
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Saved Bank & UPI Vault", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = onClickManageMethods,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("checkout_manage_bank_upi_btn")
+                    ) {
+                        Text(if (savedMethods.isEmpty()) "+ Add" else "Manage")
+                    }
+                }
+                if (savedMethods.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = semantic.warningBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No Bank Account or UPI ID saved yet. Add one in your Vault for faster Escrow payments & verified refunds, or enter a test handle below.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.warning,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else {
+                    savedMethods.forEach { pm ->
+                        val isUpiPm = PayoutMethodType.fromWire(pm.methodType) == PayoutMethodType.UPI
+                        val vStatus = pm.resolvedVerificationStatus
+                        val isPicked = selectedSavedMethodId == pm.id
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isPicked) semantic.escrowBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, if (isPicked) semantic.escrow else semantic.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    selectedSavedMethodId = pm.id
+                                    selected = if (isUpiPm) SandboxPaymentMethod.SANDBOX_UPI else SandboxPaymentMethod.SANDBOX_NETBANKING
+                                    payerHint = pm.destinationLabel.take(32)
+                                }
+                                .testTag("checkout_saved_method_${pm.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                RadioButton(
+                                    selected = isPicked,
+                                    onClick = {
+                                        selectedSavedMethodId = pm.id
+                                        selected = if (isUpiPm) SandboxPaymentMethod.SANDBOX_UPI else SandboxPaymentMethod.SANDBOX_NETBANKING
+                                        payerHint = pm.destinationLabel.take(32)
+                                    }
+                                )
+                                Icon(
+                                    imageVector = if (isUpiPm) Icons.Filled.QrCode2 else Icons.Filled.AccountBalance,
+                                    contentDescription = null,
+                                    tint = if (isUpiPm) semantic.teal else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pm.destinationLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val statusLabel = when (vStatus) {
+                                        PayoutVerificationStatus.VERIFIED -> "Admin Verified"
+                                        PayoutVerificationStatus.PENDING -> "Pending Verification"
+                                        PayoutVerificationStatus.REJECTED -> "Rejected"
+                                    }
+                                    Text(
+                                        text = "${pm.accountHolderName} • $statusLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (vStatus) {
+                                            PayoutVerificationStatus.VERIFIED -> semantic.escrow
+                                            PayoutVerificationStatus.REJECTED -> semantic.error
+                                            else -> semantic.warning
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text("1. Select Test Payment Rail", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 rails.forEach { rail ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
                             selected = rail
+                            selectedSavedMethodId = null
                             payerHint = when (rail) {
                                 SandboxPaymentMethod.SANDBOX_UPI -> "client@okaxis"
                                 SandboxPaymentMethod.SANDBOX_CARD -> "VISA •••• 4242"
@@ -1510,7 +1816,13 @@ private fun FundPendingEscrowDialog(
                         },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(selected = selected == rail, onClick = { selected = rail })
+                        RadioButton(
+                            selected = selected == rail,
+                            onClick = {
+                                selected = rail
+                                selectedSavedMethodId = null
+                            }
+                        )
                         Column {
                             Text(rail.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                             Text(rail.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1521,7 +1833,7 @@ private fun FundPendingEscrowDialog(
                 OutlinedTextField(
                     value = payerHint,
                     onValueChange = { payerHint = it.take(32) },
-                    label = { Text("Test Payer Handle / Card Last-4") },
+                    label = { Text("Selected / Test Payer Handle (Masked)") },
                     singleLine = true,
                     shape = AppDesignTokens.InputShape,
                     colors = AppDesignTokens.outlinedTextFieldColors(),
