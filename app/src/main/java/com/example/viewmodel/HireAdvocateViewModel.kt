@@ -24,6 +24,11 @@ import com.razorpay.Checkout
 import com.razorpay.PaymentData
 import org.json.JSONObject
 import com.example.data.AdminDatabaseTable
+import com.example.data.AdminWalletDirection
+import com.example.data.AdminWalletEntry
+import com.example.data.AdminWalletEntryType
+import com.example.data.AdminWalletFeeCategory
+import com.example.data.AdminWalletStatus
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AdvocateWalletSummary
@@ -570,6 +575,11 @@ class HireAdvocateViewModel(
         _isAdmin.flatMapLatest { admin ->
             if (admin) repository.observeAllPayoutMethodsForAdmin() else flowOf(emptyList())
         }.toSafeUiState("all bank & upi methods")
+
+    val adminWalletEntriesState: StateFlow<UiState<List<AdminWalletEntry>>> =
+        _isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAdminWalletTransactions() else flowOf(emptyList())
+        }.toSafeUiState("admin wallet ledger")
 
     val adminDisputesState: StateFlow<UiState<List<EscrowDispute>>> =
         _isAdmin.flatMapLatest { admin ->
@@ -2252,6 +2262,178 @@ class HireAdvocateViewModel(
             repository.adminDeletePayoutMethod(method)
                 .onSuccess { showMessage("Removed ${method.destinationLabel}.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not remove account") }
+        }
+    }
+
+    // ==================== ADMIN PERSONAL WALLET & TREASURY ACTIONS ====================
+
+    fun adminAddTreasuryBank(
+        accountHolderName: String,
+        bankName: String,
+        accountNumber: String,
+        ifscCode: String,
+        accountType: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "Super Admin" }
+            repository.saveBankPayoutMethod(
+                accountHolderName = accountHolderName,
+                bankName = bankName,
+                accountNumber = accountNumber,
+                ifscCode = ifscCode,
+                accountType = accountType,
+                setAsDefault = setAsDefault,
+                ownerRole = "ADMIN",
+                ownerName = adminName
+            ).onSuccess {
+                showMessage("Admin treasury bank account saved & verified (SHA-256 sealed).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not add Admin bank account")
+            }
+        }
+    }
+
+    fun adminAddTreasuryUpi(
+        accountHolderName: String,
+        upiId: String,
+        setAsDefault: Boolean
+    ) {
+        viewModelScope.launch {
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "Super Admin" }
+            repository.saveUpiPayoutMethod(
+                accountHolderName = accountHolderName,
+                upiId = upiId,
+                setAsDefault = setAsDefault,
+                ownerRole = "ADMIN",
+                ownerName = adminName
+            ).onSuccess {
+                showMessage("Admin treasury UPI saved & verified (SHA-256 sealed).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not add Admin UPI ID")
+            }
+        }
+    }
+
+    fun adminAddWalletMoney(
+        amountInr: Long,
+        bankMethod: PayoutMethod?,
+        referenceUtr: String?,
+        note: String?,
+        availableBalanceInr: Long
+    ) {
+        viewModelScope.launch {
+            val entries = (adminWalletEntriesState.value as? UiState.Success)?.data.orEmpty()
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "Super Admin" }
+            repository.addAdminWalletTransaction(
+                entryType = AdminWalletEntryType.DEPOSIT,
+                direction = AdminWalletDirection.CREDIT,
+                amountInr = amountInr,
+                feeCategory = AdminWalletFeeCategory.TREASURY_DEPOSIT,
+                bankAccountId = bankMethod?.id,
+                bankAccountLabel = bankMethod?.destinationLabel,
+                referenceUtr = referenceUtr,
+                note = note,
+                status = AdminWalletStatus.COMPLETED,
+                actorName = adminName,
+                currentAvailableBalanceInr = availableBalanceInr,
+                previousLedgerHash = entries.firstOrNull()?.ledgerHash
+            ).onSuccess {
+                showMessage("₹$amountInr added to Admin Wallet (SHA-256 sealed).")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not add funds")
+            }
+        }
+    }
+
+    fun adminWithdrawWalletMoney(
+        amountInr: Long,
+        bankMethod: PayoutMethod,
+        referenceUtr: String?,
+        markCompletedImmediately: Boolean,
+        note: String?,
+        availableBalanceInr: Long
+    ) {
+        viewModelScope.launch {
+            val entries = (adminWalletEntriesState.value as? UiState.Success)?.data.orEmpty()
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "Super Admin" }
+            repository.addAdminWalletTransaction(
+                entryType = AdminWalletEntryType.WITHDRAWAL,
+                direction = AdminWalletDirection.DEBIT,
+                amountInr = amountInr,
+                feeCategory = AdminWalletFeeCategory.TREASURY_WITHDRAWAL,
+                bankAccountId = bankMethod.id,
+                bankAccountLabel = bankMethod.destinationLabel,
+                referenceUtr = referenceUtr,
+                note = note,
+                status = if (markCompletedImmediately) AdminWalletStatus.COMPLETED else AdminWalletStatus.PENDING,
+                actorName = adminName,
+                currentAvailableBalanceInr = availableBalanceInr,
+                previousLedgerHash = entries.firstOrNull()?.ledgerHash
+            ).onSuccess {
+                showMessage(
+                    if (markCompletedImmediately) "Withdrew ₹$amountInr to ${bankMethod.destinationLabel}."
+                    else "Withdrawal of ₹$amountInr queued as Pending."
+                )
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not withdraw funds")
+            }
+        }
+    }
+
+    fun adminSettlePlatformFees(
+        amountInr: Long,
+        feeCategory: AdminWalletFeeCategory,
+        note: String?,
+        availableBalanceInr: Long
+    ) {
+        viewModelScope.launch {
+            val entries = (adminWalletEntriesState.value as? UiState.Success)?.data.orEmpty()
+            val adminName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "Super Admin" }
+            repository.addAdminWalletTransaction(
+                entryType = AdminWalletEntryType.FEE_SETTLEMENT,
+                direction = AdminWalletDirection.CREDIT,
+                amountInr = amountInr,
+                feeCategory = feeCategory,
+                bankAccountId = null,
+                bankAccountLabel = "Platform Revenue Pool",
+                referenceUtr = null,
+                note = note?.ifBlank { "Settled ${feeCategory.label} into Admin Wallet" },
+                status = AdminWalletStatus.COMPLETED,
+                actorName = adminName,
+                currentAvailableBalanceInr = availableBalanceInr,
+                previousLedgerHash = entries.firstOrNull()?.ledgerHash
+            ).onSuccess {
+                showMessage("Settled ₹$amountInr platform fees into Admin Wallet.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not settle platform fees")
+            }
+        }
+    }
+
+    fun adminUpdateWalletEntryStatus(
+        entry: AdminWalletEntry,
+        newStatus: AdminWalletStatus,
+        referenceUtr: String?,
+        note: String?
+    ) {
+        viewModelScope.launch {
+            repository.updateAdminWalletTransactionStatus(entry, newStatus, referenceUtr, note)
+                .onSuccess { showMessage("Updated entry status to ${newStatus.label}.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not update entry") }
+        }
+    }
+
+    fun adminDeleteWalletEntry(entry: AdminWalletEntry) {
+        viewModelScope.launch {
+            repository.deleteAdminWalletTransaction(entry)
+                .onSuccess { showMessage("Wallet entry deleted.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not delete entry") }
         }
     }
 

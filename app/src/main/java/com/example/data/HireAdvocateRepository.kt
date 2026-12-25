@@ -3806,7 +3806,8 @@ class HireAdvocateRepository(
         val path = "payout_methods/$methodId"
         return try {
             val uid = requireUserId()
-            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "ADVOCATE"
+            val isAdminTreasury = safeRole == "ADMIN"
             val cleanOwnerName = ownerName.trim().take(120).ifBlank { accountHolderName.trim().take(120) }
             val cleanHolder = accountHolderName.trim()
             val cleanBank = bankName.trim()
@@ -3836,6 +3837,7 @@ class HireAdvocateRepository(
 
             val last4 = cleanAcc.takeLast(4)
             val masked = "XXXX${"X".repeat((cleanAcc.length - 8).coerceAtLeast(0))}$last4"
+            val initialStatus = if (isAdminTreasury) PayoutVerificationStatus.VERIFIED.wireValue else PayoutVerificationStatus.PENDING.wireValue
             val seal = SecurityEngine.computePayoutMethodSeal(
                 methodId = methodId,
                 ownerUid = uid,
@@ -3849,32 +3851,37 @@ class HireAdvocateRepository(
                 accountType = cleanType,
                 upiId = null,
                 accountFingerprint = fingerprint,
-                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
-                verifiedByAdmin = false,
+                verificationStatus = initialStatus,
+                verifiedByAdmin = isAdminTreasury,
                 actorUid = uid
             )
 
             val payload = sanitizeMap(
-                mapOf(
-                    "advocateId" to uid,
-                    "ownerRole" to safeRole,
-                    "ownerName" to cleanOwnerName,
-                    "methodType" to PayoutMethodType.BANK_ACCOUNT.wireValue,
-                    "accountHolderName" to cleanHolder,
-                    "bankName" to cleanBank,
-                    "accountNumberMasked" to masked,
-                    "accountNumberLast4" to last4,
-                    "ifscCode" to cleanIfsc,
-                    "accountType" to cleanType,
-                    "defaultMethod" to setAsDefault,
-                    "verifiedByAdmin" to false,
-                    "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
-                    "accountFingerprint" to fingerprint,
-                    "securitySeal" to seal,
-                    "lastActorUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                buildMap {
+                    put("advocateId", uid)
+                    put("ownerRole", safeRole)
+                    put("ownerName", cleanOwnerName)
+                    put("methodType", PayoutMethodType.BANK_ACCOUNT.wireValue)
+                    put("accountHolderName", cleanHolder)
+                    put("bankName", cleanBank)
+                    put("accountNumberMasked", masked)
+                    put("accountNumberLast4", last4)
+                    put("ifscCode", cleanIfsc)
+                    put("accountType", cleanType)
+                    put("defaultMethod", setAsDefault)
+                    put("verifiedByAdmin", isAdminTreasury)
+                    put("verificationStatus", initialStatus)
+                    if (isAdminTreasury) {
+                        put("verifiedAt", FieldValue.serverTimestamp())
+                        put("verifiedByUid", uid)
+                        put("verifiedByName", cleanOwnerName)
+                    }
+                    put("accountFingerprint", fingerprint)
+                    put("securitySeal", seal)
+                    put("lastActorUid", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
             )
             db.collection("payout_methods").document(methodId).set(payload).await()
             if (setAsDefault) {
@@ -3882,20 +3889,22 @@ class HireAdvocateRepository(
             }
             recordAuditLog(
                 actorRole = safeRole,
-                action = "PAYOUT_BANK_ADDED",
+                action = if (isAdminTreasury) "ADMIN_TREASURY_BANK_ADDED" else "PAYOUT_BANK_ADDED",
                 category = "PAYMENT",
                 targetId = methodId,
-                details = "[$safeRole] Added bank account $cleanBank •••• $last4 ($cleanIfsc) — pending Admin verification."
+                details = "[$safeRole] Added bank account $cleanBank •••• $last4 ($cleanIfsc) — status=$initialStatus."
             )
-            runCatching {
-                sendNotification(
-                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
-                    recipientRole = "ADMIN",
-                    category = NotificationCategory.VERIFICATION,
-                    title = "New $safeRole Bank Account to Verify",
-                    body = "$cleanOwnerName added $cleanBank •••• $last4 ($cleanIfsc). Review in Payouts → Bank & UPI Verification.",
-                    senderNameOverride = cleanOwnerName
-                )
+            if (!isAdminTreasury) {
+                runCatching {
+                    sendNotification(
+                        recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                        recipientRole = "ADMIN",
+                        category = NotificationCategory.VERIFICATION,
+                        title = "New $safeRole Bank Account to Verify",
+                        body = "$cleanOwnerName added $cleanBank •••• $last4 ($cleanIfsc). Review in Payouts → Bank & UPI Verification.",
+                        senderNameOverride = cleanOwnerName
+                    )
+                }
             }
             Result.success(methodId)
         } catch (e: CancellationException) {
@@ -3917,7 +3926,8 @@ class HireAdvocateRepository(
         val path = "payout_methods/$methodId"
         return try {
             val uid = requireUserId()
-            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+            val safeRole = ownerRole.uppercase().takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "ADVOCATE"
+            val isAdminTreasury = safeRole == "ADMIN"
             val cleanOwnerName = ownerName.trim().take(120).ifBlank { accountHolderName.trim().take(120) }
             val cleanHolder = accountHolderName.trim()
             val cleanUpi = upiId.trim().lowercase()
@@ -3943,6 +3953,7 @@ class HireAdvocateRepository(
             val duplicate = existingMine.documents.any { it.getString("accountFingerprint") == fingerprint }
             require(!duplicate) { "This UPI ID ($cleanUpi) is already linked to your vault." }
 
+            val initialStatus = if (isAdminTreasury) PayoutVerificationStatus.VERIFIED.wireValue else PayoutVerificationStatus.PENDING.wireValue
             val seal = SecurityEngine.computePayoutMethodSeal(
                 methodId = methodId,
                 ownerUid = uid,
@@ -3956,28 +3967,33 @@ class HireAdvocateRepository(
                 accountType = null,
                 upiId = cleanUpi,
                 accountFingerprint = fingerprint,
-                verificationStatus = PayoutVerificationStatus.PENDING.wireValue,
-                verifiedByAdmin = false,
+                verificationStatus = initialStatus,
+                verifiedByAdmin = isAdminTreasury,
                 actorUid = uid
             )
 
             val payload = sanitizeMap(
-                mapOf(
-                    "advocateId" to uid,
-                    "ownerRole" to safeRole,
-                    "ownerName" to cleanOwnerName,
-                    "methodType" to PayoutMethodType.UPI.wireValue,
-                    "accountHolderName" to cleanHolder,
-                    "upiId" to cleanUpi,
-                    "defaultMethod" to setAsDefault,
-                    "verifiedByAdmin" to false,
-                    "verificationStatus" to PayoutVerificationStatus.PENDING.wireValue,
-                    "accountFingerprint" to fingerprint,
-                    "securitySeal" to seal,
-                    "lastActorUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                buildMap {
+                    put("advocateId", uid)
+                    put("ownerRole", safeRole)
+                    put("ownerName", cleanOwnerName)
+                    put("methodType", PayoutMethodType.UPI.wireValue)
+                    put("accountHolderName", cleanHolder)
+                    put("upiId", cleanUpi)
+                    put("defaultMethod", setAsDefault)
+                    put("verifiedByAdmin", isAdminTreasury)
+                    put("verificationStatus", initialStatus)
+                    if (isAdminTreasury) {
+                        put("verifiedAt", FieldValue.serverTimestamp())
+                        put("verifiedByUid", uid)
+                        put("verifiedByName", cleanOwnerName)
+                    }
+                    put("accountFingerprint", fingerprint)
+                    put("securitySeal", seal)
+                    put("lastActorUid", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
             )
             db.collection("payout_methods").document(methodId).set(payload).await()
             if (setAsDefault) {
@@ -3985,20 +4001,22 @@ class HireAdvocateRepository(
             }
             recordAuditLog(
                 actorRole = safeRole,
-                action = "PAYOUT_UPI_ADDED",
+                action = if (isAdminTreasury) "ADMIN_TREASURY_UPI_ADDED" else "PAYOUT_UPI_ADDED",
                 category = "PAYMENT",
                 targetId = methodId,
-                details = "[$safeRole] Added UPI ID $cleanUpi — pending Admin verification."
+                details = "[$safeRole] Added UPI ID $cleanUpi — status=$initialStatus."
             )
-            runCatching {
-                sendNotification(
-                    recipientId = ADMIN_NOTIFICATION_RECIPIENT,
-                    recipientRole = "ADMIN",
-                    category = NotificationCategory.VERIFICATION,
-                    title = "New $safeRole UPI ID to Verify",
-                    body = "$cleanOwnerName added UPI ID $cleanUpi. Review in Payouts → Bank & UPI Verification.",
-                    senderNameOverride = cleanOwnerName
-                )
+            if (!isAdminTreasury) {
+                runCatching {
+                    sendNotification(
+                        recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                        recipientRole = "ADMIN",
+                        category = NotificationCategory.VERIFICATION,
+                        title = "New $safeRole UPI ID to Verify",
+                        body = "$cleanOwnerName added UPI ID $cleanUpi. Review in Payouts → Bank & UPI Verification.",
+                        senderNameOverride = cleanOwnerName
+                    )
+                }
             }
             Result.success(methodId)
         } catch (e: CancellationException) {
@@ -10311,6 +10329,170 @@ class HireAdvocateRepository(
         return try {
             requireUserId()
             db.collection("case_diary").document(diaryId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==================== ADMIN PERSONAL WALLET & TREASURY LEDGER ====================
+
+    fun observeAdminWalletTransactions(): Flow<List<AdminWalletEntry>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("admin_wallet_transactions")
+                .limit(StorageScaleHelper.ADMIN_LIST_LIMIT)
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(AdminWalletEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(id = doc.id)
+                        }.getOrNull()
+                    }.sortedByDescending { it.createdAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, "admin_wallet_transactions")
+        )
+    }
+
+    suspend fun addAdminWalletTransaction(
+        entryType: AdminWalletEntryType,
+        direction: AdminWalletDirection,
+        amountInr: Long,
+        feeCategory: AdminWalletFeeCategory?,
+        bankAccountId: String?,
+        bankAccountLabel: String?,
+        referenceUtr: String?,
+        note: String?,
+        status: AdminWalletStatus,
+        actorName: String,
+        currentAvailableBalanceInr: Long,
+        previousLedgerHash: String?
+    ): Result<String> {
+        val entryId = "aw_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "admin_wallet_transactions/$entryId"
+        return try {
+            val uid = requireUserId()
+            require(amountInr in 1L..100_000_000L) { "Amount must be between ₹1 and ₹10,00,00,000." }
+            if (direction == AdminWalletDirection.DEBIT && status != AdminWalletStatus.CANCELLED) {
+                require(amountInr <= currentAvailableBalanceInr) {
+                    "Insufficient wallet balance (Available: ₹$currentAvailableBalanceInr)."
+                }
+            }
+            val cleanUtr = referenceUtr?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            val cleanNote = note?.trim()?.take(500)?.takeIf { it.isNotBlank() }
+            val cleanBankId = bankAccountId?.trim()?.take(128)?.takeIf { it.isNotBlank() }
+            val cleanBankLabel = bankAccountLabel?.trim()?.take(180)?.takeIf { it.isNotBlank() }
+            val cleanActorName = actorName.trim().take(120).ifBlank { "Super Admin" }
+            val catWire = feeCategory?.wireValue
+            val prevHash = previousLedgerHash?.takeIf { Regex("^[a-fA-F0-9]{64}$").matches(it) }
+
+            val ledgerHash = SecurityEngine.computeAdminWalletLedgerHash(
+                entryId = entryId,
+                entryType = entryType.wireValue,
+                direction = direction.wireValue,
+                amountInr = amountInr,
+                feeCategory = catWire,
+                bankAccountId = cleanBankId,
+                referenceUtr = cleanUtr,
+                status = status.wireValue,
+                actorUid = uid,
+                previousHash = prevHash
+            )
+
+            val payload = sanitizeMap(
+                buildMap {
+                    put("entryType", entryType.wireValue)
+                    put("direction", direction.wireValue)
+                    put("amountInr", amountInr)
+                    if (catWire != null) put("feeCategory", catWire)
+                    if (cleanBankId != null) put("bankAccountId", cleanBankId)
+                    if (cleanBankLabel != null) put("bankAccountLabel", cleanBankLabel)
+                    if (cleanUtr != null) put("referenceUtr", cleanUtr)
+                    if (cleanNote != null) put("note", cleanNote)
+                    put("status", status.wireValue)
+                    put("actorUid", uid)
+                    put("actorName", cleanActorName)
+                    put("sandboxMode", true)
+                    put("ledgerHash", ledgerHash)
+                    if (prevHash != null) put("previousLedgerHash", prevHash)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+            )
+            db.collection("admin_wallet_transactions").document(entryId).set(payload).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_WALLET_${entryType.wireValue}",
+                category = "PAYMENT",
+                targetId = entryId,
+                details = "Admin Wallet ${direction.wireValue} ₹$amountInr (${entryType.label}, status=${status.wireValue}${cleanUtr?.let { ", utr=$it" }.orEmpty()})"
+            )
+            Result.success(entryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAdminWalletTransactionStatus(
+        entry: AdminWalletEntry,
+        newStatus: AdminWalletStatus,
+        referenceUtr: String?,
+        note: String?
+    ): Result<Unit> {
+        val path = "admin_wallet_transactions/${entry.id}"
+        return try {
+            requireUserId()
+            require(entry.resolvedStatus == AdminWalletStatus.PENDING || newStatus == entry.resolvedStatus) {
+                "Only pending wallet transactions can change status."
+            }
+            val cleanUtr = referenceUtr?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            val cleanNote = note?.trim()?.take(500)?.takeIf { it.isNotBlank() }
+            val updates = buildMap<String, Any> {
+                put("status", newStatus.wireValue)
+                if (cleanUtr != null) put("referenceUtr", cleanUtr)
+                if (cleanNote != null) put("note", cleanNote)
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("admin_wallet_transactions").document(entry.id).update(updates).await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_WALLET_STATUS_${newStatus.wireValue}",
+                category = "PAYMENT",
+                targetId = entry.id,
+                details = "Updated Admin Wallet entry ${entry.id} -> ${newStatus.wireValue}${cleanUtr?.let { " (UTR=$it)" }.orEmpty()}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAdminWalletTransaction(entry: AdminWalletEntry): Result<Unit> {
+        val path = "admin_wallet_transactions/${entry.id}"
+        return try {
+            requireUserId()
+            db.collection("admin_wallet_transactions").document(entry.id).delete().await()
+            recordAuditLog(
+                actorRole = "ADMIN",
+                action = "ADMIN_WALLET_ENTRY_DELETED",
+                category = "PAYMENT",
+                targetId = entry.id,
+                details = "Deleted Admin Wallet entry ${entry.id} (₹${entry.amountInr}, ${entry.entryType}, ${entry.status})"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

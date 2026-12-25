@@ -1324,7 +1324,7 @@ service cloud.firestore {
     // 10. Private Advocate Payout Methods (Bank IFSC & UPI ID Vault)
     function isValidPayoutMethod(d) {
       return isStr(d.advocateId, 1, 128) &&
-             (d.get('ownerRole', null) == null || d.ownerRole in ['CLIENT', 'ADVOCATE', 'AGENT']) &&
+             (d.get('ownerRole', null) == null || d.ownerRole in ['CLIENT', 'ADVOCATE', 'AGENT', 'ADMIN']) &&
              isOptStr(d, 'ownerName', 120) &&
              d.methodType in ['BANK_ACCOUNT', 'UPI'] &&
              isStr(d.accountHolderName, 2, 120) &&
@@ -1978,6 +1978,57 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['advocateId', 'linkedEnquiryId', 'sourceType', 'caseTitle', 'petitioner', 'respondent', 'clientContactName', 'clientContactPhone', 'cnrNumber', 'practiceArea', 'filingNumber', 'filingYear', 'registrationNumber', 'registrationYear', 'state', 'district', 'courtComplex', 'courtHall', 'judgeName', 'itemNumber', 'subordinateCourt', 'iaStatus', 'sciCategoryCode', 'pilMatter', 'policeStation', 'firNumber', 'firYear', 'actsAndSections', 'caseStatus', 'caseStage', 'firstHearingDate', 'nextHearingDate', 'nextHearingTime', 'decisionDate', 'nextPurpose', 'orderLinks', 'privateNotes', 'hearingHistory', 'createdAt', 'updatedAt']) &&
                        isValidCaseDiary(incoming());
       allow delete: if isSignedIn() && isValidId(diaryId) && existing().advocateId == request.auth.uid;
+    }
+
+    // ==================== ADMIN PERSONAL WALLET & TREASURY LEDGER ====================
+    function isValidAdminWalletEntry(d) {
+      return d.entryType in ['DEPOSIT', 'WITHDRAWAL', 'FEE_SETTLEMENT', 'ADJUSTMENT'] &&
+             d.direction in ['CREDIT', 'DEBIT'] &&
+             d.amountInr is int && d.amountInr >= 1 && d.amountInr <= 100000000 &&
+             (d.get('feeCategory', null) == null || d.feeCategory in ['ALL_PLATFORM_FEES', 'POSTING_FEE', 'BID_FEE', 'SEALED_BID_FEE', 'AWARD_COMMISSION', 'TREASURY_DEPOSIT', 'TREASURY_WITHDRAWAL', 'ADJUSTMENT']) &&
+             isOptStr(d, 'bankAccountId', 128) &&
+             isOptStr(d, 'bankAccountLabel', 180) &&
+             isOptStr(d, 'referenceUtr', 80) &&
+             isOptStr(d, 'note', 500) &&
+             d.status in ['COMPLETED', 'PENDING', 'CANCELLED'] &&
+             isStr(d.actorUid, 1, 128) &&
+             isOptStr(d, 'actorName', 120) &&
+             d.sandboxMode is bool &&
+             (d.ledgerHash is string && d.ledgerHash.matches('^[a-fA-F0-9]{64}$')) &&
+             (d.get('previousLedgerHash', null) == null || d.previousLedgerHash.matches('^[a-fA-F0-9]{64}$')) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /admin_wallet_transactions/{entryId} {
+      allow get: if isAdmin() && isValidId(entryId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidAdminWalletEntry(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().sandboxMode == true &&
+                       incoming().keys().hasAll(['entryType', 'direction', 'amountInr', 'status', 'actorUid', 'sandboxMode', 'ledgerHash', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['entryType', 'direction', 'amountInr', 'feeCategory', 'bankAccountId', 'bankAccountLabel', 'referenceUtr', 'note', 'status', 'actorUid', 'actorName', 'sandboxMode', 'ledgerHash', 'previousLedgerHash', 'createdAt', 'updatedAt']);
+
+      allow update: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidAdminWalletEntry(incoming()) &&
+                       incoming().entryType == existing().entryType &&
+                       incoming().direction == existing().direction &&
+                       incoming().amountInr == existing().amountInr &&
+                       incoming().actorUid == existing().actorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().sandboxMode == existing().sandboxMode &&
+                       incoming().ledgerHash == existing().ledgerHash &&
+                       (
+                         (existing().status == 'PENDING' && incoming().status in ['PENDING', 'COMPLETED', 'CANCELLED']) ||
+                         (existing().status == incoming().status)
+                       ) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'referenceUtr', 'note', 'bankAccountId', 'bankAccountLabel', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(entryId);
     }
   }
 }

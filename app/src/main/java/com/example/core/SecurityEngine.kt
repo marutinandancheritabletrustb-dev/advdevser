@@ -148,6 +148,37 @@ object SecurityEngine {
     }
 
     /**
+     * Tamper-evident SHA-256 hash chain for Admin Personal Wallet & Treasury Ledger entries.
+     */
+    fun computeAdminWalletLedgerHash(
+        entryId: String,
+        entryType: String,
+        direction: String,
+        amountInr: Long,
+        feeCategory: String?,
+        bankAccountId: String?,
+        referenceUtr: String?,
+        status: String,
+        actorUid: String,
+        previousHash: String?
+    ): String {
+        val canonical = listOf(
+            "HIRE_ADVOCATE_ADMIN_WALLET_V1",
+            entryId.trim(),
+            entryType.trim().uppercase(),
+            direction.trim().uppercase(),
+            amountInr.toString(),
+            feeCategory.orEmpty().trim().uppercase(),
+            bankAccountId.orEmpty().trim(),
+            referenceUtr.orEmpty().trim(),
+            status.trim().uppercase(),
+            actorUid.trim(),
+            previousHash?.trim().orEmpty().ifBlank { "GENESIS" }
+        ).joinToString("|")
+        return sha256Hex(canonical)
+    }
+
+    /**
      * One-way SHA-256 fingerprint of a normalized Bank Account (IFSC + digits) or UPI ID.
      * Detects duplicate fraud registrations across accounts without ever storing raw account numbers.
      */

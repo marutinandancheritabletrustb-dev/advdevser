@@ -319,7 +319,7 @@ fun AdvocateWalletHeroCard(
 }
 
 @Composable
-private fun WalletMiniBucket(
+internal fun WalletMiniBucket(
     label: String,
     value: String,
     accent: Color,
@@ -343,18 +343,20 @@ private fun WalletMiniBucket(
 fun RolePaymentMethodsHeroCard(
     role: UserRole,
     payoutMethods: List<PayoutMethod>,
-    onClickAdd: () -> Unit
+    onClickAdd: () -> Unit,
+    titleOverride: String? = null,
+    subtitleOverride: String? = null
 ) {
     val semantic = MaterialTheme.appColors
     val verifiedCount = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.VERIFIED }
     val pendingCount = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.PENDING }
     val defaultMethod = payoutMethods.firstOrNull { it.defaultMethod } ?: payoutMethods.firstOrNull()
-    val title = when (role) {
+    val title = titleOverride ?: when (role) {
         UserRole.CLIENT -> "Payment & Refund Vault"
         UserRole.AGENT -> "Agency Bank & UPI Vault"
         else -> "Bank & UPI Vault"
     }
-    val subtitle = when (role) {
+    val subtitle = subtitleOverride ?: when (role) {
         UserRole.CLIENT -> "Saved UPI / Bank for Escrow Funding & Instant Refunds"
         UserRole.AGENT -> "Verified Bank / UPI for Agency Settlements & Refunds"
         else -> "Masked storage • SHA-256 tamper-evident seal"

@@ -4373,4 +4373,150 @@ test("Cross-role Bank/UPI vault supports Client, Agent, Advocate CRUD, blocks se
   await assertSucceeds(adminDb.collection("payout_methods").doc("pm_agt_bank_1").delete());
 });
 
+test("24. Admin Personal Wallet ledger & ADMIN treasury Bank/UPI vault enforce strict zero-trust rules", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const clientDb = testEnv.authenticatedContext(CLIENT_UID).firestore();
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const agentDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  const hashA = "a".repeat(64);
+  const hashB = "b".repeat(64);
+
+  const validDeposit = {
+    entryType: "DEPOSIT",
+    direction: "CREDIT",
+    amountInr: 25000,
+    feeCategory: "TREASURY_DEPOSIT",
+    bankAccountId: "pm_admin_bank_1",
+    bankAccountLabel: "HDFC Bank •••• 9876 (HDFC0001234)",
+    referenceUtr: "UTR20261225001",
+    note: "Initial treasury capital",
+    status: "COMPLETED",
+    actorUid: ADMIN_UID,
+    actorName: "Super Admin",
+    sandboxMode: true,
+    ledgerHash: hashA,
+    createdAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  };
+
+  // 1. Admin creates DEPOSIT, FEE_SETTLEMENT & PENDING WITHDRAWAL -> SUCCEEDS
+  await assertSucceeds(adminDb.collection("admin_wallet_transactions").doc("aw_dep_1").set(validDeposit));
+  await assertSucceeds(
+    adminDb.collection("admin_wallet_transactions").doc("aw_fee_1").set({
+      ...validDeposit,
+      entryType: "FEE_SETTLEMENT",
+      direction: "CREDIT",
+      amountInr: 5000,
+      feeCategory: "ALL_PLATFORM_FEES",
+      ledgerHash: hashB,
+      previousLedgerHash: hashA,
+      createdAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").set({
+      ...validDeposit,
+      entryType: "WITHDRAWAL",
+      direction: "DEBIT",
+      amountInr: 10000,
+      feeCategory: "TREASURY_WITHDRAWAL",
+      status: "PENDING",
+      referenceUtr: null,
+      ledgerHash: "c".repeat(64),
+      previousLedgerHash: hashB,
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 2. Non-admin roles (Client, Advocate, Agent) are COMPLETELY DENIED get/list/create/update/delete
+  for (const db of [clientDb, advDb, agentDb]) {
+    await assertFails(db.collection("admin_wallet_transactions").doc("aw_dep_1").get());
+    await assertFails(db.collection("admin_wallet_transactions").get());
+    await assertFails(db.collection("admin_wallet_transactions").doc("aw_hack").set(validDeposit));
+    await assertFails(db.collection("admin_wallet_transactions").doc("aw_wd_1").update({ status: "COMPLETED", updatedAt: pastDate(1000) }));
+    await assertFails(db.collection("admin_wallet_transactions").doc("aw_dep_1").delete());
+  }
+
+  // 3. Invalid amount (0 / negative), sandboxMode:false, bad hash -> BLOCKED even for Admin
+  await assertFails(adminDb.collection("admin_wallet_transactions").doc("aw_bad_amt").set({ ...validDeposit, amountInr: 0 }));
+  await assertFails(adminDb.collection("admin_wallet_transactions").doc("aw_neg_amt").set({ ...validDeposit, amountInr: -500 }));
+  await assertFails(adminDb.collection("admin_wallet_transactions").doc("aw_live_flag").set({ ...validDeposit, sandboxMode: false }));
+  await assertFails(adminDb.collection("admin_wallet_transactions").doc("aw_bad_hash").set({ ...validDeposit, ledgerHash: "short" }));
+
+  // 4. Immutable fields cannot be tampered on update (amountInr / direction / ledgerHash)
+  await assertFails(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").update({
+      amountInr: 999999,
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").update({
+      direction: "CREDIT",
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").update({
+      ledgerHash: "d".repeat(64),
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // 5. Valid PENDING -> COMPLETED transition with UTR -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").update({
+      status: "COMPLETED",
+      referenceUtr: "UTR20261225999",
+      note: "Transferred to HDFC treasury bank",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 6. COMPLETED entry cannot transition back to PENDING -> BLOCKED
+  await assertFails(
+    adminDb.collection("admin_wallet_transactions").doc("aw_wd_1").update({
+      status: "PENDING",
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // 7. Admin treasury Bank Account (ownerRole: ADMIN) create & read & delete -> SUCCEEDS
+  await assertSucceeds(
+    adminDb.collection("payout_methods").doc("pm_admin_bank_1").set({
+      advocateId: ADMIN_UID,
+      ownerRole: "ADMIN",
+      ownerName: "Super Admin",
+      methodType: "BANK_ACCOUNT",
+      accountHolderName: "Hire Advocate Treasury",
+      bankName: "HDFC Bank",
+      accountNumberMasked: "XXXXXXXX9876",
+      accountNumberLast4: "9876",
+      ifscCode: "HDFC0001234",
+      accountType: "CURRENT",
+      defaultMethod: true,
+      verifiedByAdmin: true,
+      verificationStatus: "VERIFIED",
+      verifiedAt: pastDate(2000),
+      verifiedByUid: ADMIN_UID,
+      verifiedByName: "Super Admin",
+      accountFingerprint: "f".repeat(64),
+      securitySeal: "e".repeat(64),
+      lastActorUid: ADMIN_UID,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  // Client cannot read Admin treasury bank account
+  await assertFails(clientDb.collection("payout_methods").doc("pm_admin_bank_1").get());
+  await assertSucceeds(adminDb.collection("admin_wallet_transactions").doc("aw_fee_1").delete());
+  await assertSucceeds(adminDb.collection("payout_methods").doc("pm_admin_bank_1").delete());
+});
+
+
 

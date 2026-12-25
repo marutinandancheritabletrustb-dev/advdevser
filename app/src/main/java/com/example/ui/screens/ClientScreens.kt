@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Block
@@ -2315,6 +2316,7 @@ fun ProfileAndSettingsScreen(
     onOpenGrievanceCenter: () -> Unit = {},
     unreadNotificationsCount: Int = 0,
     onOpenNotifications: () -> Unit = {},
+    onOpenWallet: () -> Unit = {},
     onOpenUserManual: () -> Unit = {},
     onOpenAdminConsole: () -> Unit,
     onFilePlatformComplaint: (category: String, description: String) -> Unit,
@@ -2460,6 +2462,49 @@ fun ProfileAndSettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = semantic.goldBright)
                     }
+                }
+            }
+
+            // Dedicated Role Wallet, Bank/UPI & Reports Menu Card
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenWallet)
+                    .testTag("settings_open_my_wallet"),
+                color = semantic.cardSurface,
+                shape = AppDesignTokens.CardShape,
+                border = BorderStroke(1.2.dp, semantic.escrow.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = semantic.escrow
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "My Wallet & Financial Reports",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Escrow, Bank/UPI Vault & export PDF, Excel (.xls), CSV reports",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = semantic.escrow)
                 }
             }
 

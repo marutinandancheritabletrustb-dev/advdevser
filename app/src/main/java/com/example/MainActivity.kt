@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
@@ -109,11 +110,16 @@ import com.example.core.PreferencesManager
 import com.example.core.SecurityEngine
 import com.example.core.stringsForLanguage
 import com.example.data.AdvocateProfile
+import com.example.data.AdvocateReview
 import com.example.data.AppNotification
+import com.example.data.BackupScheduleConfig
+import com.example.data.DisputeEntry
 import com.example.data.HireAdvocateRepository
 import com.example.data.LegalEnquiry
 import com.example.data.NotificationCategory
 import com.example.data.PaymentGatewayProvider
+import com.example.data.PlatformComplianceConfig
+import com.example.data.UserProfile
 import com.example.data.UserRole
 import com.example.ui.components.BrandCrestBadge
 import com.example.ui.components.LocationPickerDialog
@@ -612,31 +618,9 @@ private fun AuthenticatedHireAdvocateShell(
         (userProfileState as? UiState.Success)?.data?.favoriteAdvocateIds?.toSet() ?: emptySet()
     }
 
-    // Admin streams (active only when isAdmin == true)
-    val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
-    val adminAdvocatesState by vm.adminAdvocatesState.collectAsStateWithLifecycle()
-    val selectedAdminAdvocateDocsState by vm.selectedAdminAdvocateDocsState.collectAsStateWithLifecycle()
-    val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
-    val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
-    val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
-    val adminPayoutMethodsState by vm.adminPayoutMethodsState.collectAsStateWithLifecycle()
-    val adminDisputesState by vm.adminDisputesState.collectAsStateWithLifecycle()
-    val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
-    val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
+    // Admin-only streams needed at shell scope (rest are collected inside SuperAdminConsoleHost to keep bytecode compact)
     val adminNotificationsState by vm.adminNotificationsState.collectAsStateWithLifecycle()
-    val adminDbUsersCount by vm.adminDbUsersCount.collectAsStateWithLifecycle()
-    val adminDbTableCounts by vm.adminDbTableCounts.collectAsStateWithLifecycle()
-    val adminDbCountsLoading by vm.adminDbCountsLoading.collectAsStateWithLifecycle()
-    val adminDbTruncating by vm.adminDbTruncating.collectAsStateWithLifecycle()
     val backupSchedule by vm.backupScheduleState.collectAsStateWithLifecycle()
-    val backupSnapshots by vm.backupSnapshotsState.collectAsStateWithLifecycle()
-    val backupBusy by vm.backupBusy.collectAsStateWithLifecycle()
-    val lastBackupExportJson by vm.lastBackupExportJson.collectAsStateWithLifecycle()
-    val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
-    val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
-    val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
-    val emailBusy by vm.emailBusy.collectAsStateWithLifecycle()
-    val emailDispatchFeedback by vm.emailDispatchFeedback.collectAsStateWithLifecycle()
     val selectedRequirementId by vm.selectedRequirementId.collectAsStateWithLifecycle()
     val advocateMarketSubTabHint by vm.advocateMarketSubTabHint.collectAsStateWithLifecycle()
     val openCaseRequirementsState by vm.openCaseRequirementsState.collectAsStateWithLifecycle()
@@ -645,19 +629,6 @@ private fun AuthenticatedHireAdvocateShell(
     val myCaseRequirementsState by vm.myCaseRequirementsState.collectAsStateWithLifecycle()
     val myCaseBidsState by vm.myCaseBidsState.collectAsStateWithLifecycle()
     val selectedRequirementBidsState by vm.selectedRequirementBidsState.collectAsStateWithLifecycle()
-    val adminAllRequirementsState by vm.adminAllRequirementsState.collectAsStateWithLifecycle()
-    val adminAllBidsState by vm.adminAllBidsState.collectAsStateWithLifecycle()
-    val myAdminProfileState by vm.myAdminProfileState.collectAsStateWithLifecycle()
-    val adminAuthSecurityState by vm.adminAuthSecurityState.collectAsStateWithLifecycle()
-    val adminTeamListState by vm.adminTeamListState.collectAsStateWithLifecycle()
-    val adminInvitesState by vm.adminInvitesState.collectAsStateWithLifecycle()
-    val preRegisteredUsersState by vm.preRegisteredUsersState.collectAsStateWithLifecycle()
-    val adminProfileBusy by vm.adminProfileBusy.collectAsStateWithLifecycle()
-    val adminSecurityFeedback by vm.adminSecurityFeedback.collectAsStateWithLifecycle()
-    val pendingReauthReason by vm.pendingReauthReason.collectAsStateWithLifecycle()
-    val pendingReauthError by vm.pendingReauthError.collectAsStateWithLifecycle()
-    val pendingEmailChangeTarget by vm.pendingEmailChangeTarget.collectAsStateWithLifecycle()
-    val sessionReloginRequiredMessage by vm.sessionReloginRequiredMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin, adminModeActive, backupSchedule.enabled, backupSchedule.nextScheduledAtMillis) {
         if (isAdmin && adminModeActive && backupSchedule.enabled) {
@@ -875,214 +846,30 @@ private fun AuthenticatedHireAdvocateShell(
                 }
 
                 else -> {
-                    val liveAdminDoc = (myAdminProfileState as? UiState.Success)?.data
-                    val liveUserProfile = (userProfileState as? UiState.Success)?.data
-                    SuperAdminConsoleScreen(
-                        adminEmail = adminAuthSecurityState.authEmail.ifBlank { liveAdminDoc?.email.orEmpty().ifBlank { vm.currentUserEmail } },
-                        currentAdminUid = vm.currentUserId,
-                        adminDisplayName = liveAdminDoc?.displayName?.takeIf { it.isNotBlank() }
-                            ?: liveUserProfile?.displayName?.takeIf { it.isNotBlank() }
-                            ?: vm.currentUserDisplayName,
-                        usersState = adminUsersState,
-                        advocatesState = adminAdvocatesState,
-                        enquiriesState = adminEnquiriesState,
-                        paymentsState = adminPaymentsState,
-                        complaintsState = adminComplaintsState,
-                        auditLogsState = adminAuditLogsState,
-                        reviews = allReviews,
+                    SuperAdminConsoleHost(
+                        vm = vm,
+                        context = context,
+                        credentialManager = credentialManager,
+                        preferences = preferences,
+                        allReviews = allReviews,
                         complianceConfig = complianceConfig,
-                        onToggleUserStatus = { vm.adminToggleUserStatus(it) },
-                        onVerifyAdvocate = { adv, st, note, listed -> vm.adminVerifyAdvocate(adv, st, note, listed) },
-                        onToggleAdvocateListing = { adv, listed -> vm.adminToggleAdvocateListing(adv, listed) },
-                        selectedAdminAdvocateDocsState = selectedAdminAdvocateDocsState,
-                        onSelectAdminAdvocateForDocs = { vm.selectAdminAdvocateForDocs(it) },
-                        onReviewAdvocateDoc = { adv, doc, st, note -> vm.adminReviewVerificationDoc(adv, doc, st, note) },
-                        onOnboardAdvocate = { profile, linkedUid -> vm.adminOnboardAdvocate(profile, linkedUid) },
-                        onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
-                        onUpdateComplaint = { id, st, note, actionTaken, officer ->
-                            vm.adminUpdateComplaint(id, st, note, actionTaken, officer)
-                        },
-                        onSaveCompliance = { vm.adminSaveCompliance(it) },
-                        onOpenLegalCenter = { showAdminLegalCenter = true },
                         adminUnreadCount = adminUnreadCount,
+                        liveUserProfile = (userProfileState as? UiState.Success)?.data,
+                        backupSchedule = backupSchedule,
+                        selectedDisputeEntries = (selectedDisputeEntriesState as? UiState.Success)?.data.orEmpty(),
+                        requestedAdminSection = requestedAdminSection,
+                        onConsumeRequestedSection = { requestedAdminSection = null },
+                        onOpenLegalCenter = { showAdminLegalCenter = true },
                         onOpenAdminNotifications = { showAdminNotifications = true },
                         onOpenUserManual = { showAdminUserManual = true },
-                        withdrawalsState = adminWithdrawalsState,
-                        adminPayoutMethodsState = adminPayoutMethodsState,
-                        onAdminUpdateWithdrawal = { wd, nextSt, utr, note, rejReason ->
-                            vm.adminUpdateWithdrawal(wd, nextSt, utr, note, rejReason)
-                        },
-                        onAdminFastForwardClearing = { pay ->
-                            vm.adminFastForwardPaymentClearing(pay)
-                        },
-                        onAdminReviewPayoutMethod = { method, decision, reason ->
-                            vm.adminReviewPayoutMethod(method, decision, reason)
-                        },
-                        onAdminDeletePayoutMethod = { method ->
-                            vm.adminDeletePayoutMethod(method)
-                        },
-                        onAdminSetUserSuspended = { u, suspend -> vm.adminSetUserSuspended(u, suspend) },
-                        onAdminInsertUser = { name, email, phone, role, status, city, district, state ->
-                            vm.adminInsertUser(name, email, phone, role, status, city, district, state)
-                        },
-                        onAdminUpdateUser = { u, name, phone, role, status, city, district, state ->
-                            vm.adminUpdateUser(u, name, phone, role, status, city, district, state)
-                        },
-                        onAdminDeleteUser = { vm.adminDeleteUser(it) },
-                        onAdminUpdateAdvocate = { advId, advProfile ->
-                            vm.adminUpdateAdvocateProfile(advId, advProfile)
-                        },
-                        onAdminDeleteAdvocate = { vm.adminDeleteAdvocate(it) },
-                        onAdminInsertEnquiry = { client, adv, subject, area, desc, state, district, court, fee ->
-                            vm.adminInsertEnquiry(client, adv, subject, area, desc, state, district, court, fee)
-                        },
-                        onAdminUpdateEnquiry = { enq, subject, area, desc, state, district, court, status, fee ->
-                            vm.adminUpdateEnquiry(enq, subject, area, desc, state, district, court, status, fee)
-                        },
-                        onAdminDeleteEnquiry = { vm.adminDeleteEnquiry(it) },
-                        onAdminInsertPayment = { enq, baseAmt, desc, gst18, status ->
-                            vm.adminInsertPayment(enq, baseAmt, desc, gst18, status)
-                        },
-                        onAdminUpdatePayment = { pay, desc, baseAmt, gst18, status, ref, note ->
-                            vm.adminUpdatePayment(pay, desc, baseAmt, gst18, status, ref, note)
-                        },
-                        onAdminDeletePayment = { vm.adminDeletePayment(it) },
-                        onAdminDeleteWithdrawal = { vm.adminDeleteWithdrawal(it) },
-                        onAdminDeleteComplaint = { vm.adminDeleteComplaint(it) },
-                        onAdminDeleteReview = { vm.adminDeleteReview(it) },
-                        adminDbUsersCount = adminDbUsersCount,
-                        adminDbTableCounts = adminDbTableCounts,
-                        adminDbCountsLoading = adminDbCountsLoading,
-                        adminDbTruncating = adminDbTruncating,
-                        onRefreshAdminTableCounts = { vm.refreshAdminTableCounts() },
-                        onTruncateSelectedTables = { vm.adminTruncateSelectedTables(context, it) },
-                        backupSchedule = backupSchedule,
-                        backupSnapshots = backupSnapshots,
-                        backupBusy = backupBusy,
-                        lastBackupExportJson = lastBackupExportJson,
-                        ledgerAuditResult = ledgerAuditResult,
-                        onRunLedgerIntegrityAudit = { vm.runFullLedgerIntegrityAudit() },
-                        onCreateBackup = { tables, label, type, saveLocal, passphrase, retention, onReady ->
-                            vm.adminCreateBackup(context, tables, label, type, saveLocal, passphrase, retention, onReady)
-                        },
-                        onSaveBackupSchedule = { vm.adminSaveBackupSchedule(it) },
-                        onVerifyBackupSnapshot = { snap, rawJson, pass ->
-                            vm.adminVerifyBackupSnapshot(snap, rawJson, pass)
-                        },
-                        onRestoreBackupJson = { json, pass, tables, snapId ->
-                            vm.adminRestoreFromBackupJson(json, pass, tables, snapId)
-                        },
-                        onDeleteBackupSnapshot = { vm.adminDeleteBackupSnapshot(it) },
-                        disputesState = adminDisputesState,
-                        selectedDisputeEntries = (selectedDisputeEntriesState as? UiState.Success)?.data.orEmpty(),
-                        onSelectDispute = { vm.selectDispute(it) },
-                        onAdminIssueDisputeDetermination = { disp, pay, refAmt, note, hold ->
-                            vm.adminIssueDisputeDetermination(disp, pay, refAmt, note, hold)
-                        },
-                        onAdminToggleDisputeChargebackHold = { disp, hold, note ->
-                            vm.adminToggleDisputeChargebackHold(disp, hold, note)
-                        },
-                        emailSettings = emailSettings,
-                        directEmailConfig = preferences.directEmailConfig,
-                        emailOutboxState = adminEmailOutboxState,
-                        emailBusy = emailBusy,
-                        emailDispatchFeedback = emailDispatchFeedback,
-                        onClearEmailFeedback = { vm.clearEmailDispatchFeedback() },
-                        onSaveEmailSettings = { vm.adminSaveEmailSettings(it) },
-                        onSaveDirectEmailConfig = { cfg, sec, clr -> vm.adminSaveDirectEmailConfig(cfg, sec, clr) },
-                        onTestDirectEmailConnection = { cfg, sec -> vm.adminTestDirectEmailConnection(cfg, sec) },
-                        onSendTestEmail = { to, name, ev, bypass -> vm.adminSendTestEmail(to, name, ev, bypass) },
-                        onComposeAndSendEmail = { to, name, rUid, role, subj, body, cat, ref, qOnly, onDone ->
-                            vm.adminComposeAndSendEmail(to, name, rUid, role, subj, body, cat, ref, qOnly, onDone)
-                        },
-                        onDispatchOutboxRecord = { rec, override -> vm.adminDispatchOutboxRecord(rec, override) },
-                        onDispatchPendingQueue = { vm.adminDispatchPendingQueue() },
-                        onUpdateEmailRecord = { rec, st, email, mode, err ->
-                            vm.adminUpdateEmailRecord(rec, st, email, mode, err)
-                        },
-                        onDeleteEmailRecord = { vm.adminDeleteEmailRecord(it) },
-                        caseRequirementsState = adminAllRequirementsState,
-                        caseBidsState = adminAllBidsState,
-                        onAdminModerateRequirement = { req, st, reason ->
-                            vm.adminModerateCaseRequirement(req, st, reason)
-                        },
-                        onAdminDeleteRequirement = { req ->
-                            vm.adminDeleteCaseRequirement(req)
-                        },
-                        myAdminProfileState = myAdminProfileState,
-                        currentUserProfile = liveUserProfile,
-                        adminAuthSecurityState = adminAuthSecurityState,
-                        adminTeamListState = adminTeamListState,
-                        adminInvitesState = adminInvitesState,
-                        preRegisteredUsersState = preRegisteredUsersState,
-                        adminProfileBusy = adminProfileBusy,
-                        adminSecurityFeedback = adminSecurityFeedback,
-                        pendingReauthReason = pendingReauthReason,
-                        pendingReauthError = pendingReauthError,
-                        pendingEmailChangeTarget = pendingEmailChangeTarget,
-                        sessionReloginRequiredMessage = sessionReloginRequiredMessage,
-                        onClearAdminSecurityFeedback = { vm.clearAdminSecurityFeedback() },
-                        onSaveAdminProfile = { displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage ->
-                            vm.saveAdminProfile(displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage)
-                        },
-                        onRefreshAdminAuthSecurity = { syncEmail -> vm.refreshAdminAuthSecurity(syncEmail) },
-                        onSendCurrentAdminEmailVerification = { vm.sendCurrentAdminEmailVerification() },
-                        onClearPendingEmailChange = { vm.clearPendingEmailChangeTarget() },
-                        onSignOutAndRelogin = performSignOut,
-                        onRequestAdminLoginEmailChange = { newEmail, currentPassword, onSuccess ->
-                            vm.requestAdminLoginEmailChange(newEmail, currentPassword, onSuccess)
-                        },
-                        onLinkAdminPasswordCredential = { newPassword, onSuccess ->
-                            vm.linkAdminPasswordCredential(newPassword, onSuccess)
-                        },
-                        onChangeAdminPassword = { currentPassword, newPassword, onSuccess ->
-                            vm.changeAdminPassword(currentPassword, newPassword, onSuccess)
-                        },
-                        onSendAdminPasswordReset = { targetEmail ->
-                            vm.sendAdminPasswordReset(targetEmail)
-                        },
-                        onClearPendingReauthError = { vm.clearPendingReauthError() },
-                        onReauthenticateAdminWithPassword = { pass ->
-                            vm.reauthenticateAdminWithPassword(pass)
-                        },
-                        onReauthenticateAdminWithGoogle = {
-                            vm.reauthenticateAdminWithGoogle(context, credentialManager)
-                        },
-                        onDismissAdminReauthPrompt = { vm.dismissAdminReauthPrompt() },
-                        onAdminCreateUserOrAdmin = { displayName, email, phone, role, accountStatus, designation, city, district, state, preferredLanguage, onboardingMode, tempPass, onSuccessNotice, onErrorNotice ->
-                            vm.adminCreateUserOrAdmin(
-                                context = context,
-                                displayName = displayName,
-                                email = email,
-                                phone = phone,
-                                role = role,
-                                accountStatus = accountStatus,
-                                designation = designation,
-                                city = city,
-                                district = district,
-                                state = state,
-                                preferredLanguage = preferredLanguage,
-                                onboardingMode = onboardingMode,
-                                temporaryPassword = tempPass,
-                                onSuccessNotice = onSuccessNotice,
-                                onErrorNotice = onErrorNotice
+                        onRequirePaymentPin = { label, onOk ->
+                            pendingPinAction = PendingPaymentPinAction(
+                                title = "Admin Wallet PIN Verification",
+                                subtitle = label,
+                                onAuthorized = onOk
                             )
                         },
-                        onAdminPromoteUserToAdmin = { targetUser ->
-                            vm.adminPromoteUserToAdmin(targetUser)
-                        },
-                        onAdminRevokeAdminAccess = { adminDoc, fallbackRole ->
-                            vm.adminRevokeAdminAccess(adminDoc, fallbackRole)
-                        },
-                        onAdminRevokeInvite = { inv ->
-                            vm.adminRevokeInvite(inv)
-                        },
-                        onAdminCancelPreRegistration = { pre ->
-                            vm.adminCancelPreRegistration(pre)
-                        },
-                        requestedSection = requestedAdminSection,
-                        onConsumeRequestedSection = { requestedAdminSection = null },
-                        onShowMessage = { vm.showMessage(it) },
+                        onSignOutAndRelogin = performSignOut,
                         onExitAdminConsole = {
                             showAdminLegalCenter = false
                             showAdminNotifications = false
@@ -1834,7 +1621,7 @@ private fun AuthenticatedHireAdvocateShell(
                                         Triple(MainTab.HOME, "Agent Hub", Icons.Filled.Badge),
                                         Triple(MainTab.DISCOVER, strings.navDiscover, Icons.Filled.Search),
                                         Triple(MainTab.MARKET, strings.navMarket, Icons.Filled.Storefront),
-                                        Triple(MainTab.MESSAGES, strings.navMessages, Icons.Filled.Forum),
+                                        Triple(MainTab.WORK, "Wallet", Icons.Filled.AccountBalanceWallet),
                                         Triple(MainTab.PROFILE, strings.navProfile, Icons.Filled.Person)
                                     )
                                 }
@@ -1876,6 +1663,16 @@ private fun AuthenticatedHireAdvocateShell(
                                                         }
                                                     },
                                                     actions = {
+                                                        IconButton(
+                                                            onClick = { subScreen = ActiveSubScreen.Payments },
+                                                            modifier = Modifier.testTag("topbar_wallet_button")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.AccountBalanceWallet,
+                                                                contentDescription = "Open My Wallet & Reports",
+                                                                tint = semantic.escrow
+                                                            )
+                                                        }
                                                         IconButton(
                                                             onClick = { subScreen = ActiveSubScreen.MessagesList },
                                                             modifier = Modifier.testTag("topbar_messages_button")
@@ -1987,7 +1784,7 @@ private fun AuthenticatedHireAdvocateShell(
                                                             NavigationBarItem(
                                                                 selected = activeTab == tab,
                                                                 onClick = {
-                                                                    if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
+                                                                    if ((role == UserRole.ADVOCATE || role == UserRole.AGENT) && tab == MainTab.WORK) {
                                                                         subScreen = ActiveSubScreen.Payments
                                                                     } else {
                                                                         activeTab = tab
@@ -2022,7 +1819,7 @@ private fun AuthenticatedHireAdvocateShell(
                                                         NavigationRailItem(
                                                             selected = activeTab == tab,
                                                             onClick = {
-                                                                if (role == UserRole.ADVOCATE && tab == MainTab.WORK) {
+                                                                if ((role == UserRole.ADVOCATE || role == UserRole.AGENT) && tab == MainTab.WORK) {
                                                                     subScreen = ActiveSubScreen.Payments
                                                                 } else {
                                                                     activeTab = tab
@@ -2125,7 +1922,8 @@ private fun AuthenticatedHireAdvocateShell(
                                     vm.openChatForEnquiry(enq.id)
                                     subScreen = ActiveSubScreen.Chat(enq)
                                 },
-                                onOpenWorkspace = openMatterWorkspace
+                                onOpenWorkspace = openMatterWorkspace,
+                                onOpenWallet = { subScreen = ActiveSubScreen.Payments }
                             )
                         }
 
@@ -2265,6 +2063,7 @@ private fun AuthenticatedHireAdvocateShell(
                             onOpenGrievanceCenter = { subScreen = ActiveSubScreen.GrievanceCenter },
                             unreadNotificationsCount = userUnreadCount,
                             onOpenNotifications = { subScreen = ActiveSubScreen.Notifications },
+                            onOpenWallet = { subScreen = ActiveSubScreen.Payments },
                             onOpenUserManual = { subScreen = ActiveSubScreen.UserManual },
                             onOpenAdminConsole = { vm.setAdminMode(true) },
                             onFilePlatformComplaint = { cat, desc ->
@@ -2337,4 +2136,301 @@ private fun AuthenticatedHireAdvocateShell(
                 .padding(12.dp)
         )
     }
+}
+
+@Composable
+private fun SuperAdminConsoleHost(
+    vm: HireAdvocateViewModel,
+    context: android.content.Context,
+    credentialManager: CredentialManager,
+    preferences: AppPreferences,
+    allReviews: List<AdvocateReview>,
+    complianceConfig: PlatformComplianceConfig,
+    adminUnreadCount: Int,
+    liveUserProfile: UserProfile?,
+    backupSchedule: BackupScheduleConfig,
+    selectedDisputeEntries: List<DisputeEntry>,
+    requestedAdminSection: AdminSection?,
+    onConsumeRequestedSection: () -> Unit,
+    onOpenLegalCenter: () -> Unit,
+    onOpenAdminNotifications: () -> Unit,
+    onOpenUserManual: () -> Unit,
+    onRequirePaymentPin: (String, () -> Unit) -> Unit,
+    onSignOutAndRelogin: () -> Unit,
+    onExitAdminConsole: () -> Unit
+) {
+    val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
+    val adminAdvocatesState by vm.adminAdvocatesState.collectAsStateWithLifecycle()
+    val selectedAdminAdvocateDocsState by vm.selectedAdminAdvocateDocsState.collectAsStateWithLifecycle()
+    val adminEnquiriesState by vm.adminEnquiriesState.collectAsStateWithLifecycle()
+    val adminPaymentsState by vm.adminPaymentsState.collectAsStateWithLifecycle()
+    val adminWithdrawalsState by vm.adminWithdrawalsState.collectAsStateWithLifecycle()
+    val adminPayoutMethodsState by vm.adminPayoutMethodsState.collectAsStateWithLifecycle()
+    val adminWalletEntriesState by vm.adminWalletEntriesState.collectAsStateWithLifecycle()
+    val adminDisputesState by vm.adminDisputesState.collectAsStateWithLifecycle()
+    val adminComplaintsState by vm.adminComplaintsState.collectAsStateWithLifecycle()
+    val adminAuditLogsState by vm.adminAuditLogsState.collectAsStateWithLifecycle()
+    val adminDbUsersCount by vm.adminDbUsersCount.collectAsStateWithLifecycle()
+    val adminDbTableCounts by vm.adminDbTableCounts.collectAsStateWithLifecycle()
+    val adminDbCountsLoading by vm.adminDbCountsLoading.collectAsStateWithLifecycle()
+    val adminDbTruncating by vm.adminDbTruncating.collectAsStateWithLifecycle()
+    val backupSnapshots by vm.backupSnapshotsState.collectAsStateWithLifecycle()
+    val backupBusy by vm.backupBusy.collectAsStateWithLifecycle()
+    val lastBackupExportJson by vm.lastBackupExportJson.collectAsStateWithLifecycle()
+    val ledgerAuditResult by vm.ledgerAuditResult.collectAsStateWithLifecycle()
+    val emailSettings by vm.emailSettingsState.collectAsStateWithLifecycle()
+    val adminEmailOutboxState by vm.adminEmailOutboxState.collectAsStateWithLifecycle()
+    val emailBusy by vm.emailBusy.collectAsStateWithLifecycle()
+    val emailDispatchFeedback by vm.emailDispatchFeedback.collectAsStateWithLifecycle()
+    val adminAllRequirementsState by vm.adminAllRequirementsState.collectAsStateWithLifecycle()
+    val adminAllBidsState by vm.adminAllBidsState.collectAsStateWithLifecycle()
+    val myAdminProfileState by vm.myAdminProfileState.collectAsStateWithLifecycle()
+    val adminAuthSecurityState by vm.adminAuthSecurityState.collectAsStateWithLifecycle()
+    val adminTeamListState by vm.adminTeamListState.collectAsStateWithLifecycle()
+    val adminInvitesState by vm.adminInvitesState.collectAsStateWithLifecycle()
+    val preRegisteredUsersState by vm.preRegisteredUsersState.collectAsStateWithLifecycle()
+    val adminProfileBusy by vm.adminProfileBusy.collectAsStateWithLifecycle()
+    val adminSecurityFeedback by vm.adminSecurityFeedback.collectAsStateWithLifecycle()
+    val pendingReauthReason by vm.pendingReauthReason.collectAsStateWithLifecycle()
+    val pendingReauthError by vm.pendingReauthError.collectAsStateWithLifecycle()
+    val pendingEmailChangeTarget by vm.pendingEmailChangeTarget.collectAsStateWithLifecycle()
+    val sessionReloginRequiredMessage by vm.sessionReloginRequiredMessage.collectAsStateWithLifecycle()
+
+    val liveAdminDoc = (myAdminProfileState as? UiState.Success)?.data
+    SuperAdminConsoleScreen(
+        adminEmail = adminAuthSecurityState.authEmail.ifBlank { liveAdminDoc?.email.orEmpty().ifBlank { vm.currentUserEmail } },
+        currentAdminUid = vm.currentUserId,
+        adminDisplayName = liveAdminDoc?.displayName?.takeIf { it.isNotBlank() }
+            ?: liveUserProfile?.displayName?.takeIf { it.isNotBlank() }
+            ?: vm.currentUserDisplayName,
+        usersState = adminUsersState,
+        advocatesState = adminAdvocatesState,
+        enquiriesState = adminEnquiriesState,
+        paymentsState = adminPaymentsState,
+        complaintsState = adminComplaintsState,
+        auditLogsState = adminAuditLogsState,
+        reviews = allReviews,
+        complianceConfig = complianceConfig,
+        onToggleUserStatus = { vm.adminToggleUserStatus(it) },
+        onVerifyAdvocate = { adv, st, note, listed -> vm.adminVerifyAdvocate(adv, st, note, listed) },
+        onToggleAdvocateListing = { adv, listed -> vm.adminToggleAdvocateListing(adv, listed) },
+        selectedAdminAdvocateDocsState = selectedAdminAdvocateDocsState,
+        onSelectAdminAdvocateForDocs = { vm.selectAdminAdvocateForDocs(it) },
+        onReviewAdvocateDoc = { adv, doc, st, note -> vm.adminReviewVerificationDoc(adv, doc, st, note) },
+        onOnboardAdvocate = { profile, linkedUid -> vm.adminOnboardAdvocate(profile, linkedUid) },
+        onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
+        onUpdateComplaint = { id, st, note, actionTaken, officer ->
+            vm.adminUpdateComplaint(id, st, note, actionTaken, officer)
+        },
+        onSaveCompliance = { vm.adminSaveCompliance(it) },
+        onOpenLegalCenter = onOpenLegalCenter,
+        adminUnreadCount = adminUnreadCount,
+        onOpenAdminNotifications = onOpenAdminNotifications,
+        onOpenUserManual = onOpenUserManual,
+        withdrawalsState = adminWithdrawalsState,
+        adminPayoutMethodsState = adminPayoutMethodsState,
+        adminWalletEntriesState = adminWalletEntriesState,
+        onRequirePaymentPin = onRequirePaymentPin,
+        onAdminAddWalletMoney = { amount, bank, utr, note, balance ->
+            vm.adminAddWalletMoney(amount, bank, utr, note, balance)
+        },
+        onAdminWithdrawWalletMoney = { amount, bank, utr, completeNow, note, balance ->
+            vm.adminWithdrawWalletMoney(amount, bank, utr, completeNow, note, balance)
+        },
+        onAdminSettlePlatformFees = { amount, category, note, balance ->
+            vm.adminSettlePlatformFees(amount, category, note, balance)
+        },
+        onAdminUpdateWalletEntryStatus = { entry, nextSt, utr, note ->
+            vm.adminUpdateWalletEntryStatus(entry, nextSt, utr, note)
+        },
+        onAdminDeleteWalletEntry = { entry -> vm.adminDeleteWalletEntry(entry) },
+        onAdminAddTreasuryBank = { h, b, acc, ifsc, type, def ->
+            vm.adminAddTreasuryBank(h, b, acc, ifsc, type, def)
+        },
+        onAdminAddTreasuryUpi = { h, upi, def ->
+            vm.adminAddTreasuryUpi(h, upi, def)
+        },
+        onAdminUpdateTreasuryBank = { existing, h, b, acc, ifsc, type, def ->
+            vm.updateBankPayoutMethod(existing, h, b, acc, ifsc, type, def)
+        },
+        onAdminUpdateTreasuryUpi = { existing, h, upi, def ->
+            vm.updateUpiPayoutMethod(existing, h, upi, def)
+        },
+        onAdminSetDefaultTreasuryMethod = { id -> vm.setDefaultPayoutMethod(id) },
+        onAdminUpdateWithdrawal = { wd, nextSt, utr, note, rejReason ->
+            vm.adminUpdateWithdrawal(wd, nextSt, utr, note, rejReason)
+        },
+        onAdminFastForwardClearing = { pay ->
+            vm.adminFastForwardPaymentClearing(pay)
+        },
+        onAdminReviewPayoutMethod = { method, decision, reason ->
+            vm.adminReviewPayoutMethod(method, decision, reason)
+        },
+        onAdminDeletePayoutMethod = { method ->
+            vm.adminDeletePayoutMethod(method)
+        },
+        onAdminSetUserSuspended = { u, suspend -> vm.adminSetUserSuspended(u, suspend) },
+        onAdminInsertUser = { name, email, phone, role, status, city, district, state ->
+            vm.adminInsertUser(name, email, phone, role, status, city, district, state)
+        },
+        onAdminUpdateUser = { u, name, phone, role, status, city, district, state ->
+            vm.adminUpdateUser(u, name, phone, role, status, city, district, state)
+        },
+        onAdminDeleteUser = { vm.adminDeleteUser(it) },
+        onAdminUpdateAdvocate = { advId, advProfile ->
+            vm.adminUpdateAdvocateProfile(advId, advProfile)
+        },
+        onAdminDeleteAdvocate = { vm.adminDeleteAdvocate(it) },
+        onAdminInsertEnquiry = { client, adv, subject, area, desc, state, district, court, fee ->
+            vm.adminInsertEnquiry(client, adv, subject, area, desc, state, district, court, fee)
+        },
+        onAdminUpdateEnquiry = { enq, subject, area, desc, state, district, court, status, fee ->
+            vm.adminUpdateEnquiry(enq, subject, area, desc, state, district, court, status, fee)
+        },
+        onAdminDeleteEnquiry = { vm.adminDeleteEnquiry(it) },
+        onAdminInsertPayment = { enq, baseAmt, desc, gst18, status ->
+            vm.adminInsertPayment(enq, baseAmt, desc, gst18, status)
+        },
+        onAdminUpdatePayment = { pay, desc, baseAmt, gst18, status, ref, note ->
+            vm.adminUpdatePayment(pay, desc, baseAmt, gst18, status, ref, note)
+        },
+        onAdminDeletePayment = { vm.adminDeletePayment(it) },
+        onAdminDeleteWithdrawal = { vm.adminDeleteWithdrawal(it) },
+        onAdminDeleteComplaint = { vm.adminDeleteComplaint(it) },
+        onAdminDeleteReview = { vm.adminDeleteReview(it) },
+        adminDbUsersCount = adminDbUsersCount,
+        adminDbTableCounts = adminDbTableCounts,
+        adminDbCountsLoading = adminDbCountsLoading,
+        adminDbTruncating = adminDbTruncating,
+        onRefreshAdminTableCounts = { vm.refreshAdminTableCounts() },
+        onTruncateSelectedTables = { vm.adminTruncateSelectedTables(context, it) },
+        backupSchedule = backupSchedule,
+        backupSnapshots = backupSnapshots,
+        backupBusy = backupBusy,
+        lastBackupExportJson = lastBackupExportJson,
+        ledgerAuditResult = ledgerAuditResult,
+        onRunLedgerIntegrityAudit = { vm.runFullLedgerIntegrityAudit() },
+        onCreateBackup = { tables, label, type, saveLocal, passphrase, retention, onReady ->
+            vm.adminCreateBackup(context, tables, label, type, saveLocal, passphrase, retention, onReady)
+        },
+        onSaveBackupSchedule = { vm.adminSaveBackupSchedule(it) },
+        onVerifyBackupSnapshot = { snap, rawJson, pass ->
+            vm.adminVerifyBackupSnapshot(snap, rawJson, pass)
+        },
+        onRestoreBackupJson = { json, pass, tables, snapId ->
+            vm.adminRestoreFromBackupJson(json, pass, tables, snapId)
+        },
+        onDeleteBackupSnapshot = { vm.adminDeleteBackupSnapshot(it) },
+        disputesState = adminDisputesState,
+        selectedDisputeEntries = selectedDisputeEntries,
+        onSelectDispute = { vm.selectDispute(it) },
+        onAdminIssueDisputeDetermination = { disp, pay, refAmt, note, hold ->
+            vm.adminIssueDisputeDetermination(disp, pay, refAmt, note, hold)
+        },
+        onAdminToggleDisputeChargebackHold = { disp, hold, note ->
+            vm.adminToggleDisputeChargebackHold(disp, hold, note)
+        },
+        emailSettings = emailSettings,
+        directEmailConfig = preferences.directEmailConfig,
+        emailOutboxState = adminEmailOutboxState,
+        emailBusy = emailBusy,
+        emailDispatchFeedback = emailDispatchFeedback,
+        onClearEmailFeedback = { vm.clearEmailDispatchFeedback() },
+        onSaveEmailSettings = { vm.adminSaveEmailSettings(it) },
+        onSaveDirectEmailConfig = { cfg, sec, clr -> vm.adminSaveDirectEmailConfig(cfg, sec, clr) },
+        onTestDirectEmailConnection = { cfg, sec -> vm.adminTestDirectEmailConnection(cfg, sec) },
+        onSendTestEmail = { to, name, ev, bypass -> vm.adminSendTestEmail(to, name, ev, bypass) },
+        onComposeAndSendEmail = { to, name, rUid, role, subj, body, cat, ref, qOnly, onDone ->
+            vm.adminComposeAndSendEmail(to, name, rUid, role, subj, body, cat, ref, qOnly, onDone)
+        },
+        onDispatchOutboxRecord = { rec, override -> vm.adminDispatchOutboxRecord(rec, override) },
+        onDispatchPendingQueue = { vm.adminDispatchPendingQueue() },
+        onUpdateEmailRecord = { rec, st, email, mode, err ->
+            vm.adminUpdateEmailRecord(rec, st, email, mode, err)
+        },
+        onDeleteEmailRecord = { vm.adminDeleteEmailRecord(it) },
+        caseRequirementsState = adminAllRequirementsState,
+        caseBidsState = adminAllBidsState,
+        onAdminModerateRequirement = { req, st, reason ->
+            vm.adminModerateCaseRequirement(req, st, reason)
+        },
+        onAdminDeleteRequirement = { req ->
+            vm.adminDeleteCaseRequirement(req)
+        },
+        myAdminProfileState = myAdminProfileState,
+        currentUserProfile = liveUserProfile,
+        adminAuthSecurityState = adminAuthSecurityState,
+        adminTeamListState = adminTeamListState,
+        adminInvitesState = adminInvitesState,
+        preRegisteredUsersState = preRegisteredUsersState,
+        adminProfileBusy = adminProfileBusy,
+        adminSecurityFeedback = adminSecurityFeedback,
+        pendingReauthReason = pendingReauthReason,
+        pendingReauthError = pendingReauthError,
+        pendingEmailChangeTarget = pendingEmailChangeTarget,
+        sessionReloginRequiredMessage = sessionReloginRequiredMessage,
+        onClearAdminSecurityFeedback = { vm.clearAdminSecurityFeedback() },
+        onSaveAdminProfile = { displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage ->
+            vm.saveAdminProfile(displayName, phone, designation, bio, alertEmail, city, district, state, photoUrl, preferredLanguage)
+        },
+        onRefreshAdminAuthSecurity = { syncEmail -> vm.refreshAdminAuthSecurity(syncEmail) },
+        onSendCurrentAdminEmailVerification = { vm.sendCurrentAdminEmailVerification() },
+        onClearPendingEmailChange = { vm.clearPendingEmailChangeTarget() },
+        onSignOutAndRelogin = onSignOutAndRelogin,
+        onRequestAdminLoginEmailChange = { newEmail, currentPassword, onSuccess ->
+            vm.requestAdminLoginEmailChange(newEmail, currentPassword, onSuccess)
+        },
+        onLinkAdminPasswordCredential = { newPassword, onSuccess ->
+            vm.linkAdminPasswordCredential(newPassword, onSuccess)
+        },
+        onChangeAdminPassword = { currentPassword, newPassword, onSuccess ->
+            vm.changeAdminPassword(currentPassword, newPassword, onSuccess)
+        },
+        onSendAdminPasswordReset = { targetEmail ->
+            vm.sendAdminPasswordReset(targetEmail)
+        },
+        onClearPendingReauthError = { vm.clearPendingReauthError() },
+        onReauthenticateAdminWithPassword = { pass ->
+            vm.reauthenticateAdminWithPassword(pass)
+        },
+        onReauthenticateAdminWithGoogle = {
+            vm.reauthenticateAdminWithGoogle(context, credentialManager)
+        },
+        onDismissAdminReauthPrompt = { vm.dismissAdminReauthPrompt() },
+        onAdminCreateUserOrAdmin = { displayName, email, phone, role, accountStatus, designation, city, district, state, preferredLanguage, onboardingMode, tempPass, onSuccessNotice, onErrorNotice ->
+            vm.adminCreateUserOrAdmin(
+                context = context,
+                displayName = displayName,
+                email = email,
+                phone = phone,
+                role = role,
+                accountStatus = accountStatus,
+                designation = designation,
+                city = city,
+                district = district,
+                state = state,
+                preferredLanguage = preferredLanguage,
+                onboardingMode = onboardingMode,
+                temporaryPassword = tempPass,
+                onSuccessNotice = onSuccessNotice,
+                onErrorNotice = onErrorNotice
+            )
+        },
+        onAdminPromoteUserToAdmin = { targetUser ->
+            vm.adminPromoteUserToAdmin(targetUser)
+        },
+        onAdminRevokeAdminAccess = { adminDoc, fallbackRole ->
+            vm.adminRevokeAdminAccess(adminDoc, fallbackRole)
+        },
+        onAdminRevokeInvite = { inv ->
+            vm.adminRevokeInvite(inv)
+        },
+        onAdminCancelPreRegistration = { pre ->
+            vm.adminCancelPreRegistration(pre)
+        },
+        requestedSection = requestedAdminSection,
+        onConsumeRequestedSection = onConsumeRequestedSection,
+        onShowMessage = { vm.showMessage(it) },
+        onExitAdminConsole = onExitAdminConsole
+    )
 }

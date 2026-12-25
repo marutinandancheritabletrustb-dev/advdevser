@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +61,8 @@ fun AgentDashboardScreen(
     complianceConfig: PlatformComplianceConfig,
     onDiscoverAdvocates: () -> Unit,
     onOpenChat: (LegalEnquiry) -> Unit,
-    onOpenWorkspace: (LegalEnquiry) -> Unit
+    onOpenWorkspace: (LegalEnquiry) -> Unit,
+    onOpenWallet: () -> Unit = {}
 ) {
     val semantic = MaterialTheme.appColors
     val enquiries = (enquiriesState as? UiState.Success)?.data ?: emptyList()
@@ -107,18 +110,33 @@ fun AgentDashboardScreen(
                     color = semantic.onHeroMuted
                 )
                 Spacer(modifier = Modifier.height(14.dp))
-                Button(
-                    onClick = onDiscoverAdvocates,
-                    shape = AppDesignTokens.InputShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = semantic.goldBright,
-                        contentColor = semantic.heroEnd
-                    ),
-                    modifier = Modifier.height(48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Find Advocate for Client", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onDiscoverAdvocates,
+                        shape = AppDesignTokens.InputShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = semantic.goldBright,
+                            contentColor = semantic.heroEnd
+                        ),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Find Advocate", maxLines = 1, fontWeight = FontWeight.Bold)
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = onOpenWallet,
+                        shape = AppDesignTokens.InputShape,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, semantic.goldBright),
+                        modifier = Modifier.height(48.dp).testTag("agent_hero_open_wallet_button")
+                    ) {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Wallet", color = semantic.goldBright, maxLines = 1, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

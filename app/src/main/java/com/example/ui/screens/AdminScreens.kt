@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -101,6 +102,9 @@ import com.example.data.AdminAuthSecurityState
 import com.example.data.AdminDatabaseTable
 import com.example.data.AdminInviteRecord
 import com.example.data.AdminRoleDoc
+import com.example.data.AdminWalletEntry
+import com.example.data.AdminWalletFeeCategory
+import com.example.data.AdminWalletStatus
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.AuditLog
@@ -156,6 +160,7 @@ import com.example.viewmodel.UiState
 
 enum class AdminSection(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.AdminPanelSettings),
+    MY_WALLET("My Wallet", Icons.Filled.AccountBalanceWallet),
     PROFILE("My Profile", Icons.Filled.AccountCircle),
     DATA_MANAGER("Data CRUD", Icons.Filled.Storage),
     BACKUP("Backup", Icons.Filled.CloudUpload),
@@ -203,6 +208,18 @@ fun SuperAdminConsoleScreen(
     onOpenUserManual: () -> Unit = {},
     withdrawalsState: UiState<List<PayoutWithdrawal>> = UiState.Success(emptyList()),
     adminPayoutMethodsState: UiState<List<PayoutMethod>> = UiState.Success(emptyList()),
+    adminWalletEntriesState: UiState<List<AdminWalletEntry>> = UiState.Success(emptyList()),
+    onRequirePaymentPin: (actionLabel: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
+    onAdminAddWalletMoney: (amountInr: Long, bank: PayoutMethod?, utr: String?, note: String?, availableBalanceInr: Long) -> Unit = { _, _, _, _, _ -> },
+    onAdminWithdrawWalletMoney: (amountInr: Long, bank: PayoutMethod, utr: String?, completeNow: Boolean, note: String?, availableBalanceInr: Long) -> Unit = { _, _, _, _, _, _ -> },
+    onAdminSettlePlatformFees: (amountInr: Long, category: AdminWalletFeeCategory, note: String?, availableBalanceInr: Long) -> Unit = { _, _, _, _ -> },
+    onAdminUpdateWalletEntryStatus: (entry: AdminWalletEntry, newStatus: AdminWalletStatus, utr: String?, note: String?) -> Unit = { _, _, _, _ -> },
+    onAdminDeleteWalletEntry: (entry: AdminWalletEntry) -> Unit = {},
+    onAdminAddTreasuryBank: (holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onAdminAddTreasuryUpi: (holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _ -> },
+    onAdminUpdateTreasuryBank: (existing: PayoutMethod, holder: String, bankName: String, accountNumber: String, ifsc: String, accountType: String, setDefault: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onAdminUpdateTreasuryUpi: (existing: PayoutMethod, holder: String, upiId: String, setDefault: Boolean) -> Unit = { _, _, _, _ -> },
+    onAdminSetDefaultTreasuryMethod: (methodId: String) -> Unit = {},
     onAdminUpdateWithdrawal: (
         withdrawal: PayoutWithdrawal,
         nextStatus: WithdrawalStatus,
@@ -618,11 +635,41 @@ fun SuperAdminConsoleScreen(
                             disputes = disputesList,
                             caseRequirements = caseReqsList,
                             caseBids = caseBidsList,
+                            walletEntries = (adminWalletEntriesState as? UiState.Success)?.data.orEmpty(),
+                            complianceConfig = complianceConfig,
                             onJumpTo = { selectedSection = it },
                             onOpenOnboard = {
                                 onboardTargetUser = null
                                 showOnboardForm = true
                             }
+                        )
+
+                        AdminSection.MY_WALLET -> AdminPersonalWalletScreen(
+                            adminEmail = adminEmail,
+                            adminDisplayName = adminDisplayName,
+                            walletEntriesState = adminWalletEntriesState,
+                            payoutMethodsState = adminPayoutMethodsState,
+                            requirementsState = caseRequirementsState,
+                            bidsState = caseBidsState,
+                            paymentsState = paymentsState,
+                            withdrawalsState = withdrawalsState,
+                            complianceConfig = complianceConfig,
+                            onRequirePaymentPin = onRequirePaymentPin,
+                            onAddMoney = onAdminAddWalletMoney,
+                            onWithdrawMoney = onAdminWithdrawWalletMoney,
+                            onSettleFees = onAdminSettlePlatformFees,
+                            onUpdateEntryStatus = onAdminUpdateWalletEntryStatus,
+                            onDeleteEntry = onAdminDeleteWalletEntry,
+                            onAddTreasuryBank = onAdminAddTreasuryBank,
+                            onAddTreasuryUpi = onAdminAddTreasuryUpi,
+                            onUpdateTreasuryBank = onAdminUpdateTreasuryBank,
+                            onUpdateTreasuryUpi = onAdminUpdateTreasuryUpi,
+                            onSetDefaultTreasuryMethod = onAdminSetDefaultTreasuryMethod,
+                            onVerifyTreasuryMethod = { method ->
+                                onAdminReviewPayoutMethod(method, PayoutVerificationStatus.VERIFIED, null)
+                            },
+                            onDeleteTreasuryMethod = onAdminDeletePayoutMethod,
+                            onShowMessage = onShowMessage
                         )
 
                         AdminSection.PROFILE -> AdminProfileTab(
@@ -941,6 +988,8 @@ private fun AdminOverviewTab(
     disputes: List<EscrowDispute> = emptyList(),
     caseRequirements: List<CaseRequirement> = emptyList(),
     caseBids: List<CaseBid> = emptyList(),
+    walletEntries: List<AdminWalletEntry> = emptyList(),
+    complianceConfig: PlatformComplianceConfig = PlatformComplianceConfig(),
     onJumpTo: (AdminSection) -> Unit,
     onOpenOnboard: () -> Unit
 ) {
@@ -1002,6 +1051,37 @@ private fun AdminOverviewTab(
         }
 
         // KPI Grid Rows
+        item {
+            val walletSummary = remember(caseRequirements, caseBids, payments, withdrawals, walletEntries, complianceConfig) {
+                com.example.core.WalletReportExporter.computeAdminIncomeSummary(
+                    requirements = caseRequirements,
+                    bids = caseBids,
+                    payments = payments,
+                    withdrawals = withdrawals,
+                    walletEntries = walletEntries,
+                    complianceConfig = complianceConfig
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard(
+                    title = "Admin Wallet",
+                    value = com.example.core.WalletReportExporter.formatInr(walletSummary.availableBalanceInr),
+                    subtitle = "Add / Withdraw • Bank/UPI",
+                    accentColor = semantic.escrow,
+                    onClick = { onJumpTo(AdminSection.MY_WALLET) },
+                    modifier = Modifier.weight(1f)
+                )
+                AdminKpiCard(
+                    title = "Platform Income",
+                    value = com.example.core.WalletReportExporter.formatInr(walletSummary.totalPlatformIncomeInr),
+                    subtitle = "${com.example.core.WalletReportExporter.formatInr(walletSummary.unsettledPlatformFeesInr)} unsettled",
+                    accentColor = semantic.gold,
+                    onClick = { onJumpTo(AdminSection.MY_WALLET) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminKpiCard(

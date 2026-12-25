@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.PaymentGatewayRegistry
 import com.example.core.ProDocumentPrintEngine
+import com.example.core.ReportRangeOption
 import com.example.core.SecurityEngine
 import com.example.data.AdvocateWalletSummary
 import com.example.data.DisputeStage
@@ -128,7 +129,8 @@ private enum class EscrowFilter(val label: String) {
 private enum class AdvocateHubTab(val label: String) {
     LEDGER("Escrow Ledger"),
     WITHDRAWALS("Withdrawals"),
-    BANK_UPI("Bank & UPI")
+    BANK_UPI("Bank & UPI"),
+    REPORTS("Reports")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,9 +174,11 @@ fun EscrowPaymentHubScreen(
     onOpenDisputeCenter: (disputeId: String?, paymentId: String?) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
+    val hubContext = LocalContext.current
     var selectedFilter by remember { mutableStateOf(EscrowFilter.ALL) }
-    var searchQuery by remember { mutableStateOf("") }
     var advocateTab by remember { mutableStateOf(AdvocateHubTab.LEDGER) }
+    var reportRange by remember { mutableStateOf(ReportRangeOption.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
     var showCreateInvoiceDialog by remember { mutableStateOf(false) }
     var showAddPayoutMethodDialog by remember { mutableStateOf(false) }
     var editingPayoutMethod by remember { mutableStateOf<PayoutMethod?>(null) }
@@ -234,8 +238,8 @@ fun EscrowPaymentHubScreen(
         contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
         topBar = {
             PremiumSubScreenTopBar(
-                title = "Pro Escrow & GST Vault",
-                subtitle = "Two-Way Client <-> Advocate Ledger",
+                title = "My Wallet & Escrow Vault",
+                subtitle = "Escrow • Bank/UPI • PDF, Excel & CSV Reports",
                 onBack = onBack,
                 backTestTag = "escrow_hub_back_button",
                 actions = {
@@ -332,12 +336,12 @@ fun EscrowPaymentHubScreen(
                 }
             }
 
-            // Role-aware Hub Tab Switcher (Advocate: 3 tabs | Client & Agent: Escrow Ledger + Bank & UPI Vault)
+            // Role-aware Hub Tab Switcher (Advocate: 4 tabs | Client & Agent: Ledger + Bank/UPI + Reports)
             if (currentRole == UserRole.ADVOCATE || currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
                 val visibleTabs = if (currentRole == UserRole.ADVOCATE) {
                     AdvocateHubTab.entries
                 } else {
-                    listOf(AdvocateHubTab.LEDGER, AdvocateHubTab.BANK_UPI)
+                    listOf(AdvocateHubTab.LEDGER, AdvocateHubTab.BANK_UPI, AdvocateHubTab.REPORTS)
                 }
                 item {
                     Row(
@@ -351,6 +355,7 @@ fun EscrowPaymentHubScreen(
                                 AdvocateHubTab.LEDGER -> "${tab.label} (${allPayments.size})"
                                 AdvocateHubTab.WITHDRAWALS -> "${tab.label} (${withdrawals.size})"
                                 AdvocateHubTab.BANK_UPI -> "${tab.label} (${payoutMethods.size})"
+                                AdvocateHubTab.REPORTS -> "Reports (PDF/Excel/CSV)"
                             }
                             FilterChip(
                                 selected = advocateTab == tab,
@@ -738,7 +743,7 @@ fun EscrowPaymentHubScreen(
                         }
                     }
                 }
-            } else {
+            } else if (advocateTab == AdvocateHubTab.BANK_UPI) {
                 // Role-Aware Bank Account (IFSC) & UPI Vault Tab (Advocate, Client & Agent)
                 if (currentRole == UserRole.CLIENT || currentRole == UserRole.AGENT) {
                     item {
@@ -848,6 +853,19 @@ fun EscrowPaymentHubScreen(
                         }
                     }
                 }
+            } else if (advocateTab == AdvocateHubTab.REPORTS) {
+                roleWalletReportsItems(
+                    role = currentRole,
+                    ownerName = defaultAccountHolderName,
+                    payments = allPayments,
+                    withdrawals = withdrawals,
+                    payoutMethods = payoutMethods,
+                    selectedRange = reportRange,
+                    onSelectRange = { reportRange = it },
+                    onShowMessage = { msg ->
+                        android.widget.Toast.makeText(hubContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
             }
         }
         }

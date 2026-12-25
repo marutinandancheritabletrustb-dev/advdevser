@@ -145,7 +145,10 @@ internal fun AdminPayoutsTab(
 
     val allWithdrawals = (withdrawalsState as? UiState.Success)?.data.orEmpty()
     val allPayments = (paymentsState as? UiState.Success)?.data.orEmpty()
-    val allPayoutMethods = (payoutMethodsState as? UiState.Success)?.data.orEmpty()
+    val allPayoutMethods = remember(payoutMethodsState) {
+        (payoutMethodsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.resolvedOwnerRole != "ADMIN" }
+    }
     val pendingMethodCount = remember(allPayoutMethods) {
         allPayoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.PENDING }
     }

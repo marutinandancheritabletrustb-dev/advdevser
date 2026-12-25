@@ -648,7 +648,7 @@ data class PayoutMethod(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val resolvedOwnerRole: String
-        get() = ownerRole?.uppercase()?.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT") } ?: "ADVOCATE"
+        get() = ownerRole?.uppercase()?.takeIf { it in setOf("CLIENT", "ADVOCATE", "AGENT", "ADMIN") } ?: "ADVOCATE"
 
     val resolvedVerificationStatus: PayoutVerificationStatus
         get() = PayoutVerificationStatus.fromWire(verificationStatus, verifiedByAdmin)
@@ -1666,3 +1666,202 @@ data class CaseDiaryEntry(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+// ==================== ADMIN PERSONAL WALLET & MULTI-FORMAT WALLET REPORTS ====================
+
+enum class AdminWalletEntryType(val wireValue: String, val label: String) {
+    DEPOSIT("DEPOSIT", "Money Added (Deposit)"),
+    WITHDRAWAL("WITHDRAWAL", "Bank/UPI Withdrawal"),
+    FEE_SETTLEMENT("FEE_SETTLEMENT", "Platform Fee Settlement"),
+    ADJUSTMENT("ADJUSTMENT", "Treasury Adjustment");
+
+    companion object {
+        fun fromWire(raw: String?): AdminWalletEntryType =
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: ADJUSTMENT
+    }
+}
+
+enum class AdminWalletDirection(val wireValue: String, val label: String) {
+    CREDIT("CREDIT", "Credit (+)"),
+    DEBIT("DEBIT", "Debit (−)");
+
+    companion object {
+        fun fromWire(raw: String?): AdminWalletDirection =
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: CREDIT
+    }
+}
+
+enum class AdminWalletStatus(val wireValue: String, val label: String) {
+    COMPLETED("COMPLETED", "Completed"),
+    PENDING("PENDING", "Pending"),
+    CANCELLED("CANCELLED", "Cancelled");
+
+    companion object {
+        fun fromWire(raw: String?): AdminWalletStatus =
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: PENDING
+    }
+}
+
+enum class AdminWalletFeeCategory(val wireValue: String, val label: String) {
+    ALL_PLATFORM_FEES("ALL_PLATFORM_FEES", "All Platform Fees"),
+    POSTING_FEE("POSTING_FEE", "Case Posting Fees"),
+    BID_FEE("BID_FEE", "Advocate Bid Fees"),
+    SEALED_BID_FEE("SEALED_BID_FEE", "Sealed Bid Add-on Fees"),
+    AWARD_COMMISSION("AWARD_COMMISSION", "Award Commission %"),
+    TREASURY_DEPOSIT("TREASURY_DEPOSIT", "Capital / Deposit"),
+    TREASURY_WITHDRAWAL("TREASURY_WITHDRAWAL", "Bank / UPI Payout"),
+    ADJUSTMENT("ADJUSTMENT", "Manual Adjustment");
+
+    companion object {
+        fun fromWire(raw: String?): AdminWalletFeeCategory =
+            entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: ADJUSTMENT
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdminWalletEntry(
+    @DocumentId val id: String = "",
+    val entryType: String = "DEPOSIT",
+    val direction: String = "CREDIT",
+    val amountInr: Long = 0L,
+    val feeCategory: String? = null,
+    val bankAccountId: String? = null,
+    val bankAccountLabel: String? = null,
+    val referenceUtr: String? = null,
+    val note: String? = null,
+    val status: String = "COMPLETED",
+    val actorUid: String = "",
+    val actorName: String? = null,
+    val sandboxMode: Boolean = true,
+    val ledgerHash: String? = null,
+    val previousLedgerHash: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val resolvedType: AdminWalletEntryType get() = AdminWalletEntryType.fromWire(entryType)
+    val resolvedDirection: AdminWalletDirection get() = AdminWalletDirection.fromWire(direction)
+    val resolvedStatus: AdminWalletStatus get() = AdminWalletStatus.fromWire(status)
+    val resolvedCategory: AdminWalletFeeCategory get() = AdminWalletFeeCategory.fromWire(feeCategory)
+
+    fun verifyIntegrity(): Boolean {
+        val recorded = ledgerHash ?: return false
+        if (recorded.length != 64 || actorUid.isBlank()) return false
+        val expected = SecurityEngine.computeAdminWalletLedgerHash(
+            entryId = id,
+            entryType = entryType,
+            direction = direction,
+            amountInr = amountInr,
+            feeCategory = feeCategory,
+            bankAccountId = bankAccountId,
+            referenceUtr = referenceUtr,
+            status = status,
+            actorUid = actorUid,
+            previousHash = previousLedgerHash
+        )
+        return recorded.equals(expected, ignoreCase = true)
+    }
+}
+
+data class AdminMonthlyIncomeBucket(
+    val monthKey: String,
+    val monthLabel: String,
+    val postingFeesInr: Long,
+    val bidFeesInr: Long,
+    val sealedBidFeesInr: Long,
+    val awardCommissionInr: Long,
+    val totalIncomeInr: Long,
+    val depositsInr: Long,
+    val withdrawalsInr: Long,
+    val escrowVolumeInr: Long,
+    val gstPassThroughInr: Long
+)
+
+data class AdminIncomeSummary(
+    val postingFeesInr: Long = 0L,
+    val postingFeesCount: Int = 0,
+    val bidFeesInr: Long = 0L,
+    val bidFeesCount: Int = 0,
+    val sealedBidFeesInr: Long = 0L,
+    val sealedBidFeesCount: Int = 0,
+    val awardCommissionInr: Long = 0L,
+    val awardedCasesCount: Int = 0,
+    val totalPlatformIncomeInr: Long = 0L,
+    val totalDepositedInr: Long = 0L,
+    val totalFeeSettledInr: Long = 0L,
+    val totalWithdrawnCompletedInr: Long = 0L,
+    val pendingWithdrawalsInr: Long = 0L,
+    val adjustmentsNetInr: Long = 0L,
+    val availableBalanceInr: Long = 0L,
+    val unsettledPlatformFeesInr: Long = 0L,
+    val escrowVolumeInr: Long = 0L,
+    val escrowHeldInr: Long = 0L,
+    val escrowReleasedInr: Long = 0L,
+    val escrowRefundedInr: Long = 0L,
+    val grossGstCollectedInr: Long = 0L,
+    val refundedGstCreditInr: Long = 0L,
+    val netGstLiabilityInr: Long = 0L,
+    val bciEscrowFeeInr: Long = 0L,
+    val advocatePayoutsSettledInr: Long = 0L,
+    val advocatePayoutsPendingInr: Long = 0L,
+    val verifiedWalletEntries: Int = 0,
+    val tamperedWalletEntries: Int = 0,
+    val sealedBidIsEstimated: Boolean = false,
+    val monthlyBuckets: List<AdminMonthlyIncomeBucket> = emptyList()
+)
+
+enum class RoleWalletReportType(val title: String, val subtitle: String, val advocateOnly: Boolean = false) {
+    STATEMENT(
+        title = "Full Wallet Statement",
+        subtitle = "Complete escrow, milestone, release & refund ledger"
+    ),
+    GST_INVOICES(
+        title = "GST & Tax Invoices",
+        subtitle = "Base fee, 18% GST, SAC 998211 & invoice references"
+    ),
+    REFUNDS_DISPUTES(
+        title = "Refunds & Credit Notes",
+        subtitle = "Disputed holds, reversals & credit note summary"
+    ),
+    BANK_ACCOUNTS(
+        title = "Bank & UPI Vault Register",
+        subtitle = "Masked accounts, IFSC, UPI & Admin verification status"
+    ),
+    WITHDRAWALS(
+        title = "Advocate Withdrawal Register",
+        subtitle = "Clearing status, UTR numbers & ₹0 payout fee audit",
+        advocateOnly = true
+    )
+}
+
+enum class AdminWalletReportType(val title: String, val subtitle: String) {
+    INCOME_ALL(
+        title = "Complete Platform Income Report",
+        subtitle = "All platform fees, deposits, withdrawals & net balance"
+    ),
+    FEE_SOURCE(
+        title = "Fee Source Breakdown",
+        subtitle = "Case posting, bid fees, sealed bids & award commissions"
+    ),
+    MONTHLY_PL(
+        title = "Monthly P&L Statement",
+        subtitle = "Month-by-month income, treasury cashflow & escrow volume"
+    ),
+    WALLET_LEDGER(
+        title = "Admin Wallet & Treasury Ledger",
+        subtitle = "SHA-256 verified deposits, withdrawals, settlements & UTRs"
+    ),
+    GST_COMPLIANCE(
+        title = "GST & BCI Rule 36 Audit",
+        subtitle = "Pass-through GST separation & ₹0 escrow/dispute fee proof"
+    ),
+    BANK_ACCOUNTS(
+        title = "Admin Treasury Bank & UPI Register",
+        subtitle = "Masked Admin accounts, verification & security seals"
+    ),
+    ADVOCATE_PAYOUTS(
+        title = "Advocate Payout Reconciliation",
+        subtitle = "Settled, pending & rejected advocate withdrawals with UTR"
+    )
+}
+
