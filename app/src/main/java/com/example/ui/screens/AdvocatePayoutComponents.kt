@@ -135,13 +135,13 @@ fun AdvocateWalletHeroCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Advocate Payout Wallet",
+                            text = "My Wallet",
                             style = MaterialTheme.typography.titleMedium,
                             color = semantic.onHero,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "3-Day Clearing • Min ₹$PAYOUT_MIN_AMOUNT_INR • ₹0 Commission (BCI Safe)",
+                            text = "3-day clearing • Min ₹$PAYOUT_MIN_AMOUNT_INR • ₹0 fee",
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.goldBright
                         )
@@ -158,7 +158,7 @@ fun AdvocateWalletHeroCard(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "AVAILABLE TO WITHDRAW (CLEARED)",
+                        text = "READY TO WITHDRAW",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF9AF0C2),
                         fontWeight = FontWeight.Bold
@@ -357,7 +357,7 @@ fun ClientRefundWalletHeroCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Dispute & Split Refunds • Min ₹$REFUND_WITHDRAWAL_MIN_AMOUNT_INR • ₹0 Fee",
+                            text = "Refunds & splits • Min ₹$REFUND_WITHDRAWAL_MIN_AMOUNT_INR • ₹0 fee",
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.goldBright
                         )
@@ -373,7 +373,7 @@ fun ClientRefundWalletHeroCard(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "AVAILABLE REFUND TO WITHDRAW",
+                        text = "READY TO WITHDRAW",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF9AF0C2),
                         fontWeight = FontWeight.Bold
@@ -500,14 +500,14 @@ fun RolePaymentMethodsHeroCard(
     val pendingCount = payoutMethods.count { it.resolvedVerificationStatus == PayoutVerificationStatus.PENDING }
     val defaultMethod = payoutMethods.firstOrNull { it.defaultMethod } ?: payoutMethods.firstOrNull()
     val title = titleOverride ?: when (role) {
-        UserRole.CLIENT -> "Payment & Refund Vault"
-        UserRole.AGENT -> "Agency Bank & UPI Vault"
-        else -> "Bank & UPI Vault"
+        UserRole.CLIENT -> "Saved Bank & UPI"
+        UserRole.AGENT -> "Agency Bank & UPI"
+        else -> "Bank & UPI Accounts"
     }
     val subtitle = subtitleOverride ?: when (role) {
-        UserRole.CLIENT -> "Saved UPI / Bank for Escrow Funding & Instant Refunds"
-        UserRole.AGENT -> "Verified Bank / UPI for Agency Settlements & Refunds"
-        else -> "Masked storage • SHA-256 tamper-evident seal"
+        UserRole.CLIENT -> "Pay easily & receive refunds safely"
+        UserRole.AGENT -> "Verified accounts for settlements & refunds"
+        else -> "Verified accounts for withdrawals"
     }
 
     PremiumHeroCard(goldBorderAlpha = 0.65f, contentPadding = PaddingValues(18.dp)) {

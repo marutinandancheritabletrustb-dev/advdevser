@@ -336,10 +336,13 @@ fun AdvocateDirectoryCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "${adv.city}, ${adv.state} (${adv.pinCode}) • ${adv.courts.firstOrNull() ?: ""}",
+                text = listOfNotNull(
+                    "${adv.city}, ${adv.state}",
+                    adv.courts.firstOrNull()?.takeIf { it.isNotBlank() }
+                ).joinToString(" • "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
@@ -349,7 +352,9 @@ fun AdvocateDirectoryCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                adv.practiceAreas.take(4).forEach { area ->
+                val visibleAreas = adv.practiceAreas.take(3)
+                val extraCount = (adv.practiceAreas.size - visibleAreas.size).coerceAtLeast(0)
+                visibleAreas.forEach { area ->
                     Surface(
                         color = semantic.goldBg.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(8.dp)
@@ -358,6 +363,19 @@ fun AdvocateDirectoryCard(
                             text = area,
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.onGoldBg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (extraCount > 0) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "+$extraCount more",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

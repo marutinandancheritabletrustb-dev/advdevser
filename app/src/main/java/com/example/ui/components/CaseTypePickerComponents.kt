@@ -126,10 +126,10 @@ fun ExploreLegalServicesCard(
     ) {
         PremiumSectionHeader(
             title = title,
-            subtitle = "Supreme Court (2025) & eCourts case classifications",
+            subtitle = "Choose your legal issue or court type",
             trailing = {
                 PremiumStatusPill(
-                    label = "${IndianCaseTypeCatalog.totalCount} Types",
+                    label = "${IndianCaseTypeCatalog.totalCount} Areas",
                     foreground = semantic.onGoldBg,
                     background = semantic.goldBg
                 )
@@ -181,9 +181,9 @@ fun ExploreLegalServicesCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (selectedValues.isEmpty()) {
-                                "Select Case Types (Multi-Select)"
+                                "What kind of legal help do you need?"
                             } else {
-                                "${selectedValues.size} case type${if (selectedValues.size == 1) "" else "s"} selected"
+                                "${selectedValues.size} legal area${if (selectedValues.size == 1) "" else "s"} selected"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
@@ -193,7 +193,7 @@ fun ExploreLegalServicesCard(
                         )
                         Text(
                             text = if (selectedValues.isEmpty()) {
-                                "Search SLP(C), WP(C), Bail, HMA, NI 138, RERA, NCLT..."
+                                "Search Bail, Property, Family, Cheque Bounce..."
                             } else {
                                 selectedValues.take(3).joinToString(", ") {
                                     IndianCaseTypeCatalog.shortLabelFor(it)

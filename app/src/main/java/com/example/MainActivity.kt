@@ -1718,7 +1718,7 @@ private fun AuthenticatedHireAdvocateShell(
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                                 Text(
-                                                                    text = "${if (profile.role == "ADMIN") "SUPER ADMIN" else role.name} • ${activeLocation.city}",
+                                                                    text = "${if (profile.role == "ADMIN") "Admin" else role.name.lowercase().replaceFirstChar { it.uppercase() }} • ${activeLocation.city}",
                                                                     style = MaterialTheme.typography.labelSmall,
                                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                     maxLines = 1,
@@ -1728,16 +1728,6 @@ private fun AuthenticatedHireAdvocateShell(
                                                         }
                                                     },
                                                     actions = {
-                                                        IconButton(
-                                                            onClick = { subScreen = ActiveSubScreen.Payments },
-                                                            modifier = Modifier.testTag("topbar_wallet_button")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.AccountBalanceWallet,
-                                                                contentDescription = "Open My Wallet & Reports",
-                                                                tint = semantic.escrow
-                                                            )
-                                                        }
                                                         IconButton(
                                                             onClick = { subScreen = ActiveSubScreen.MessagesList },
                                                             modifier = Modifier.testTag("topbar_messages_button")
@@ -1770,26 +1760,6 @@ private fun AuthenticatedHireAdvocateShell(
                                                                     tint = if (userUnreadCount > 0) semantic.error else MaterialTheme.colorScheme.primary
                                                                 )
                                                             }
-                                                        }
-                                                        IconButton(
-                                                            onClick = { subScreen = ActiveSubScreen.SecurityCenter },
-                                                            modifier = Modifier.testTag("topbar_security_button")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.Shield,
-                                                                contentDescription = "Open Security & Privacy Vault",
-                                                                tint = if (preferences.screenshotProtectionEnabled || preferences.hasPaymentPin) semantic.escrow else MaterialTheme.colorScheme.primary
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { showLocationPicker = true },
-                                                            modifier = Modifier.testTag("topbar_location_button")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.LocationOn,
-                                                                contentDescription = "Select location",
-                                                                tint = MaterialTheme.colorScheme.primary
-                                                            )
                                                         }
                                                         if (isAdmin) {
                                                             IconButton(

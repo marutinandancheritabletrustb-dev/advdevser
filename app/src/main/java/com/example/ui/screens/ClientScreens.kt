@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoStories
@@ -49,24 +51,30 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -186,17 +194,17 @@ fun ClientHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
     ) {
-        // Sovereign Navy Hero Greeting + GPS Location Bar + Search Bar
+        // Calm Sovereign Navy Hero Greeting + Compact City Pill + Search Bar
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = AppDesignTokens.HeroShape,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.5f)),
-                shadowElevation = 5.dp
+                border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.45f)),
+                shadowElevation = 4.dp
             ) {
                 Box(
                     modifier = Modifier
@@ -209,21 +217,22 @@ fun ClientHomeScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .matchParentSize()
-                            .alpha(0.16f)
+                            .alpha(0.14f)
                     )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp)
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${strings.goodGreeting} ${userProfile?.displayName?.split(" ")?.firstOrNull() ?: ""}",
+                                    text = "${strings.goodGreeting} ${userProfile?.displayName?.split(" ")?.firstOrNull() ?: ""}".trim(),
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = semantic.onHero,
                                     fontWeight = FontWeight.Bold,
@@ -231,9 +240,9 @@ fun ClientHomeScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Trusted Legal Discovery & Protected Escrow",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = semantic.goldBright
+                                    text = "Find verified lawyers near you",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.onHeroMuted
                                 )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
@@ -244,52 +253,45 @@ fun ClientHomeScreen(
                                 showGoldRing = true
                             )
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Compact clickable City pill
                         Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .clickable(onClick = onOpenLocationPicker)
                                 .testTag("home_location_selector"),
-                            color = Color.White.copy(alpha = 0.12f),
-                            shape = AppDesignTokens.InputShape,
-                            border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.35f))
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = AppDesignTokens.PillShape,
+                            border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.4f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocationOn,
-                                        contentDescription = "Location",
-                                        tint = semantic.goldBright,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = if (location.fromGps) "${strings.yourLocation} (GPS)" else strings.yourLocation,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = semantic.goldBright
-                                        )
-                                        Text(
-                                            text = "${location.city}, ${location.state}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = semantic.onHero
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = "Location",
+                                    tint = semantic.goldBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Text(
-                                    text = strings.changeLocation,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "${location.city}, ${location.state}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = semantic.onHero,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "• ${strings.changeLocation}",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = semantic.goldBright,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        // Single crisp search bar
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -300,7 +302,7 @@ fun ClientHomeScreen(
                             border = BorderStroke(1.dp, semantic.cardBorder)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -324,20 +326,7 @@ fun ClientHomeScreen(
             }
         }
 
-        // BCI Rule 36 Compliance Banner
-        item {
-            BciComplianceBanner(notice = complianceConfig.complianceNotice)
-        }
-
-        // Explore Legal Services — SC 2025 & eCourts Multi-Select Searchable Dropdown
-        item {
-            com.example.ui.components.ExploreLegalServicesCard(
-                title = strings.exploreLegalServices,
-                onFindCounselForCaseTypes = onSelectCaseTypes
-            )
-        }
-
-        // Quick Workspace Actions (My Enquiries + Saved Favorites + Payments)
+        // Quick Workspace Actions (My Cases + Saved + Wallet)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -345,7 +334,7 @@ fun ClientHomeScreen(
             ) {
                 val enqCount = (enquiriesState as? UiState.Success)?.data?.size ?: 0
                 PremiumKpiTile(
-                    label = "Enquiries",
+                    label = "My Cases",
                     value = "$enqCount",
                     icon = Icons.Filled.WorkHistory,
                     tint = MaterialTheme.colorScheme.primary,
@@ -355,7 +344,7 @@ fun ClientHomeScreen(
                         .clickable(onClick = onOpenEnquiryWork)
                 )
                 PremiumKpiTile(
-                    label = "Favorites",
+                    label = "Saved",
                     value = "${favoriteAdvocateIds.size}",
                     icon = Icons.Filled.Bookmark,
                     tint = semantic.gold,
@@ -367,9 +356,9 @@ fun ClientHomeScreen(
                 )
                 if (complianceConfig.paymentsModuleEnabled) {
                     PremiumKpiTile(
-                        label = "Invoices",
-                        value = "Escrow",
-                        icon = Icons.Filled.Payments,
+                        label = "Wallet",
+                        value = "₹ Pay",
+                        icon = Icons.Filled.AccountBalanceWallet,
                         tint = semantic.escrow,
                         tintBg = semantic.escrowBg,
                         modifier = Modifier
@@ -381,7 +370,15 @@ fun ClientHomeScreen(
             }
         }
 
-        // Nearby Advocates Header + List/Map Toggle
+        // Browse by legal help (friendly searchable picker)
+        item {
+            com.example.ui.components.ExploreLegalServicesCard(
+                title = "Browse by legal help",
+                onFindCounselForCaseTypes = onSelectCaseTypes
+            )
+        }
+
+        // Nearby Lawyers Header + List/Map Toggle
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -395,7 +392,7 @@ fun ClientHomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Sorted by real coordinate distance from ${location.city}",
+                        text = "Nearest in ${location.city}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -437,13 +434,13 @@ fun ClientHomeScreen(
                 if (list.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = "No Listed Advocates in Current Filter",
+                            title = "No lawyers found nearby",
                             subtitle = if (isAdmin) {
-                                "No advocate profiles are published in Firestore yet. Open the Super Admin Console to onboard verified advocates."
+                                "No advocate profiles are published yet. Open the Admin Console to add verified advocates."
                             } else {
-                                "No listed advocates match your current location radius or filters yet. Try changing your city or browsing the full directory."
+                                "Try changing your city or browsing the full directory."
                             },
-                            actionLabel = if (isAdmin) "Open Admin Console" else "Browse Directory",
+                            actionLabel = if (isAdmin) "Open Admin Console" else "Browse All Lawyers",
                             onAction = if (isAdmin) onOpenAdminConsole else onOpenDiscover,
                             illustrationRes = R.drawable.img_empty_chambers_1797421712140
                         )
@@ -475,6 +472,11 @@ fun ClientHomeScreen(
                     }
                 }
             }
+        }
+
+        // Subtle compliance note placed calmly at the bottom instead of crowding the top
+        item {
+            BciComplianceBanner(notice = complianceConfig.complianceNotice)
         }
     }
 }
@@ -523,15 +525,34 @@ fun DiscoverAdvocatesScreen(
                     .weight(1f)
                     .testTag("discover_search_input")
             )
+            val activeAdvancedFilterCount = listOf(
+                filters.stateFilter.isNotBlank(),
+                filters.languageFilter.isNotBlank(),
+                filters.courtFilter.isNotBlank(),
+                filters.activeCaseTypeFilters.isNotEmpty()
+            ).count { it }
             IconButton(
                 onClick = { showAdvancedFilters = !showAdvancedFilters },
                 modifier = Modifier.testTag("toggle_advanced_filters")
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Tune,
-                    contentDescription = "Filters",
-                    tint = if (showAdvancedFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                BadgedBox(
+                    badge = {
+                        if (activeAdvancedFilterCount > 0) {
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ) {
+                                Text("$activeAdvancedFilterCount")
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Filters",
+                        tint = if (showAdvancedFilters || activeAdvancedFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -567,7 +588,7 @@ fun DiscoverAdvocatesScreen(
             }
         }
 
-        // Distance Radius, Verified & Favorites Chips
+        // Distance Radius, Verified & Saved Chips
         val semantic = MaterialTheme.appColors
         Row(
             modifier = Modifier
@@ -579,7 +600,7 @@ fun DiscoverAdvocatesScreen(
             FilterChip(
                 selected = filters.favoritesOnly,
                 onClick = { onUpdateFilters { it.copy(favoritesOnly = !it.favoritesOnly) } },
-                label = { Text("Favorites (${favoriteAdvocateIds.size})") },
+                label = { Text("Saved (${favoriteAdvocateIds.size})") },
                 leadingIcon = {
                     Icon(
                         imageVector = if (filters.favoritesOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -593,7 +614,7 @@ fun DiscoverAdvocatesScreen(
             FilterChip(
                 selected = filters.verifiedOnly,
                 onClick = { onUpdateFilters { it.copy(verifiedOnly = !it.verifiedOnly) } },
-                label = { Text("Verified Only") }
+                label = { Text("Verified") }
             )
             radiusOptions.forEach { (km, label) ->
                 FilterChip(
@@ -604,25 +625,7 @@ fun DiscoverAdvocatesScreen(
             }
         }
 
-        // Searchable Multi-Select Case Type Dropdown (SC 2025, High Courts, eCourts & Tribunals)
-        com.example.ui.components.CaseTypeMultiSelectDropdown(
-            label = "Case Types (SC / HC / eCourts)",
-            selectedValues = filters.activeCaseTypeFilters,
-            onSelectionChanged = { selected ->
-                onUpdateFilters {
-                    it.copy(
-                        selectedCaseTypes = selected,
-                        practiceArea = selected.firstOrNull()
-                    )
-                }
-            },
-            placeholder = "All courts & case types • Tap to search & multi-select",
-            compactMode = true,
-            testTag = "discover_case_type_dropdown",
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        if (showAdvancedFilters) {
+        AnimatedVisibility(visible = showAdvancedFilters) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -631,7 +634,22 @@ fun DiscoverAdvocatesScreen(
                 colors = CardDefaults.cardColors(containerColor = semantic.cardElevated),
                 border = BorderStroke(1.dp, semantic.cardBorder)
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    com.example.ui.components.CaseTypeMultiSelectDropdown(
+                        label = "Legal Area / Case Type",
+                        selectedValues = filters.activeCaseTypeFilters,
+                        onSelectionChanged = { selected ->
+                            onUpdateFilters {
+                                it.copy(
+                                    selectedCaseTypes = selected,
+                                    practiceArea = selected.firstOrNull()
+                                )
+                            }
+                        },
+                        placeholder = "All case types • Tap to choose",
+                        compactMode = true,
+                        testTag = "discover_case_type_dropdown"
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = filters.stateFilter,
@@ -653,7 +671,7 @@ fun DiscoverAdvocatesScreen(
                     OutlinedTextField(
                         value = filters.courtFilter,
                         onValueChange = { v -> onUpdateFilters { it.copy(courtFilter = v) } },
-                        label = { Text("Court Jurisdiction") },
+                        label = { Text("Court") },
                         singleLine = true,
                         shape = AppDesignTokens.InputShape,
                         modifier = Modifier.fillMaxWidth()
@@ -2332,6 +2350,7 @@ fun ProfileAndSettingsScreen(
     var phone by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone ?: "") }
     var city by remember(userProfile?.city) { mutableStateOf(userProfile?.city ?: "Surat") }
     var state by remember(userProfile?.state) { mutableStateOf(userProfile?.state ?: "Gujarat") }
+    var showEditProfile by remember { mutableStateOf(false) }
     var showComplaintDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var uploadingPhoto by remember { mutableStateOf(false) }
@@ -2364,15 +2383,10 @@ fun ProfileAndSettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            PremiumSectionHeader(
-                title = strings.settings,
-                subtitle = if (isAdmin) "Account, security vault, compliance & role workspace" else "Account, security vault & compliance settings"
-            )
-
-            // Profile Photo & Identity Hero Card
-            PremiumHeroCard(goldBorderAlpha = 0.55f) {
+            // Clean Profile Hero Card
+            PremiumHeroCard(goldBorderAlpha = 0.5f) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -2380,14 +2394,14 @@ fun ProfileAndSettingsScreen(
                     UserAvatar(
                         name = userProfile?.displayName ?: "User",
                         photoUrl = userProfile?.photoUrl,
-                        sizeDp = 70,
+                        sizeDp = 66,
                         showGoldRing = true
                     )
                     Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = userProfile?.displayName ?: "Hire Advocate Member",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             color = semantic.onHero,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -2400,34 +2414,33 @@ fun ProfileAndSettingsScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        PremiumStatusPill(
-                            label = if (isAdmin && userProfile?.role != "ADMIN") {
-                                "${userProfile?.role ?: "CLIENT"} • ADMIN"
-                            } else {
-                                userProfile?.role ?: "CLIENT"
-                            },
-                            foreground = semantic.goldBright,
-                            background = Color.White.copy(alpha = 0.14f)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            enabled = !uploadingPhoto,
-                            shape = AppDesignTokens.PillShape,
-                            border = BorderStroke(1.dp, semantic.goldBright.copy(alpha = 0.7f)),
-                            modifier = Modifier.testTag("change_profile_photo_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            if (uploadingPhoto) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = semantic.goldBright, strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Updating...", color = semantic.goldBright)
-                            } else {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Change Profile Photo", color = semantic.goldBright)
+                            PremiumStatusPill(
+                                label = (userProfile?.role ?: "CLIENT").lowercase().replaceFirstChar { it.uppercase() },
+                                foreground = semantic.goldBright,
+                                background = Color.White.copy(alpha = 0.14f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                enabled = !uploadingPhoto,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("change_profile_photo_button")
+                            ) {
+                                if (uploadingPhoto) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = semantic.goldBright, strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Saving...", color = semantic.goldBright, style = MaterialTheme.typography.labelMedium)
+                                } else {
+                                    Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = semantic.goldBright, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Edit Photo", color = semantic.goldBright, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -2452,9 +2465,9 @@ fun ProfileAndSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Super Admin Console", style = MaterialTheme.typography.titleMedium, color = semantic.onHero, fontWeight = FontWeight.Bold)
+                            Text("Admin Console", style = MaterialTheme.typography.titleMedium, color = semantic.onHero, fontWeight = FontWeight.Bold)
                             Text(
-                                "Manage users, advocate verifications, escrow arbitration, complaints & security audit logs.",
+                                "Verify advocates, manage payouts, disputes & users",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.goldBright
                             )
@@ -2465,260 +2478,184 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
-            // Dedicated Role Wallet, Bank/UPI & Reports Menu Card
+            // Primary Account & Tools Group (Single clean card with dividers)
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenWallet)
-                    .testTag("settings_open_my_wallet"),
-                color = semantic.cardSurface,
+                modifier = Modifier.fillMaxWidth(),
                 shape = AppDesignTokens.CardShape,
-                border = BorderStroke(1.2.dp, semantic.escrow.copy(alpha = 0.65f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = semantic.escrow
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "My Wallet & Financial Reports",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Escrow, Bank/UPI Vault & export PDF, Excel (.xls), CSV reports",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = semantic.escrow)
-                }
-            }
-
-            // Real-Time Notifications Inbox Card
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenNotifications)
-                    .testTag("settings_open_notifications_center"),
                 color = semantic.cardSurface,
-                shape = AppDesignTokens.CardShape,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (unreadNotificationsCount > 0) semantic.error else semantic.cardBorder
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Notifications,
-                            contentDescription = null,
-                            tint = if (unreadNotificationsCount > 0) semantic.error else MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Notifications Center",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Payment demands, Escrow funding/releases, refunds, case milestones, agreements & chat alerts.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    if (unreadNotificationsCount > 0) {
-                        PremiumStatusPill(
-                            label = if (unreadNotificationsCount > 99) "99+" else "$unreadNotificationsCount NEW",
-                            foreground = Color.White,
-                            background = semantic.error
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            // Trilingual User Manual, App Flow & Payment Flow Guide Card
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenUserManual)
-                    .testTag("settings_open_user_manual"),
-                color = semantic.cardSurface,
-                shape = AppDesignTokens.CardShape,
                 border = BorderStroke(1.dp, semantic.cardBorder)
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoStories,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "User Manual, App Flow & Payment Guide",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Step-by-step guide for Client, Advocate, Agent & Admin in English, हिन्दी & ગુજરાતી.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column {
+                    SettingsMenuRow(
+                        icon = Icons.Filled.AccountBalanceWallet,
+                        iconTint = semantic.escrow,
+                        title = "My Wallet & Reports",
+                        subtitle = "Payments, bank/UPI & PDF/Excel downloads",
+                        onClick = onOpenWallet,
+                        testTag = "settings_open_my_wallet"
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Notifications,
+                        iconTint = if (unreadNotificationsCount > 0) semantic.error else MaterialTheme.colorScheme.primary,
+                        title = "Notifications",
+                        subtitle = "Case, payment & message alerts",
+                        onClick = onOpenNotifications,
+                        testTag = "settings_open_notifications_center",
+                        trailing = if (unreadNotificationsCount > 0) {
+                            {
+                                PremiumStatusPill(
+                                    label = if (unreadNotificationsCount > 99) "99+" else "$unreadNotificationsCount",
+                                    foreground = Color.White,
+                                    background = semantic.error
+                                )
+                            }
+                        } else null
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.Filled.AutoStories,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        title = "Help & User Guide",
+                        subtitle = "Simple step-by-step guide (EN / HI / GU)",
+                        onClick = onOpenUserManual,
+                        testTag = "settings_open_user_manual"
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Shield,
+                        iconTint = semantic.gold,
+                        title = "App Lock & Security",
+                        subtitle = "PIN, fingerprint & screen privacy",
+                        onClick = onOpenSecurityCenter,
+                        testTag = "settings_open_security_vault"
+                    )
                 }
             }
 
-            // Security & Privacy Vault Card
+            // Collapsible Personal Details
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenSecurityCenter)
-                    .testTag("settings_open_security_vault"),
-                color = semantic.cardSurface,
+                modifier = Modifier.fillMaxWidth(),
                 shape = AppDesignTokens.CardShape,
-                border = BorderStroke(1.2.dp, semantic.goldBorder)
+                color = semantic.cardSurface,
+                border = BorderStroke(1.dp, semantic.cardBorder)
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showEditProfile = !showEditProfile }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_toggle_edit_profile"),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("Edit Profile", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = listOfNotNull(
+                                        userProfile?.displayName?.takeIf { it.isNotBlank() },
+                                        userProfile?.city?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ").ifBlank { "Name, phone & city" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = semantic.gold
+                            imageVector = if (showEditProfile) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showEditProfile) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text("Security & Privacy Vault", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "Biometric / PIN App Lock, Screenshot Shield (FLAG_SECURE), Payment PIN & SHA-256 Ledger.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    AnimatedVisibility(visible = showEditProfile) {
+                        Column(
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(bottom = 4.dp))
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Full Name") },
+                                singleLine = true,
+                                shape = AppDesignTokens.InputShape,
+                                colors = fieldColors,
+                                modifier = Modifier.fillMaxWidth()
                             )
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = { phone = it },
+                                label = { Text("Mobile Number") },
+                                singleLine = true,
+                                shape = AppDesignTokens.InputShape,
+                                colors = fieldColors,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = city,
+                                    onValueChange = { city = it },
+                                    label = { Text("City") },
+                                    singleLine = true,
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = fieldColors,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = state,
+                                    onValueChange = { state = it },
+                                    label = { Text("State") },
+                                    singleLine = true,
+                                    shape = AppDesignTokens.InputShape,
+                                    colors = fieldColors,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Button(
+                                onClick = {
+                                    onUpdateProfile(name, phone, city, state)
+                                    showEditProfile = false
+                                },
+                                shape = AppDesignTokens.InputShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("Save Changes", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = semantic.gold)
                 }
             }
 
             if (isAdmin) {
-                // Workspace Role Switcher (Admin-only preview / workspace switcher)
-                ProfileSectionCard("Active Workspace Role") {
-                    Text(
-                        text = "Current role: ${userProfile?.role ?: "CLIENT"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                ProfileSectionCard("Switch Workspace Role") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         UserRole.entries.forEach { role ->
                             FilterChip(
                                 selected = userProfile?.role == role.wireValue,
                                 onClick = { onSwitchRole(role) },
-                                label = { Text(role.name) }
+                                label = { Text(role.name.lowercase().replaceFirstChar { it.uppercase() }) }
                             )
                         }
                     }
                 }
             }
 
-            // Personal Details
-            ProfileSectionCard("Personal Details & Privacy") {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Full Name") },
-                    singleLine = true,
-                    shape = AppDesignTokens.InputShape,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Mobile Number") },
-                    singleLine = true,
-                    shape = AppDesignTokens.InputShape,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = city,
-                        onValueChange = { city = it },
-                        label = { Text("City") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = state,
-                        onValueChange = { state = it },
-                        label = { Text("State") },
-                        singleLine = true,
-                        shape = AppDesignTokens.InputShape,
-                        colors = fieldColors,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = { onUpdateProfile(name, phone, city, state) },
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("Save Profile Changes", fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            // Language & Theme
-            ProfileSectionCard("Language & Appearance") {
+            // Language, Theme & Location
+            ProfileSectionCard("Language & Display") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("EN" to "English", "GU" to "ગુજરાતી", "HI" to "हिन्दी").forEach { (code, label) ->
                         FilterChip(
@@ -2728,41 +2665,41 @@ fun ProfileAndSettingsScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.DarkMode, contentDescription = null)
+                        Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Dark Mode", style = MaterialTheme.typography.bodyMedium)
                     }
                     Switch(checked = preferences.darkThemeEnabled, onCheckedChange = onToggleDarkTheme)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onOpenLocationPicker,
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenLocationPicker)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Filled.LocationOn, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Manage GPS / Manual Location")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Change City / Location", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            // Blocked Accounts Management
+            // Blocked Accounts (shown only if non-empty)
             val blockedIds = userProfile?.blockedUserIds.orEmpty()
             if (blockedIds.isNotEmpty()) {
                 ProfileSectionCard("Blocked Accounts (${blockedIds.size})") {
-                    Text(
-                        text = "Unblocking here removes the account from your block list. To resume a specific case chat, you can also tap Unblock inside that conversation.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         blockedIds.forEach { uid ->
                             Surface(
@@ -2796,67 +2733,63 @@ fun ProfileAndSettingsScreen(
                 }
             }
 
-            // India Legal Policies, DPDP Consent Manager & 3-Track Grievance Redressal
-            ProfileSectionCard("India Legal Policies, DPDP Rights & Grievance Desk") {
-                Button(
-                    onClick = onOpenLegalCenter,
-                    shape = AppDesignTokens.InputShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_open_legal_center")
-                ) {
-                    Icon(Icons.Filled.Shield, contentDescription = null, tint = semantic.goldBright)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("12 Legal Policies, Data Matrix & DPDP Consents")
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onOpenGrievanceCenter,
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_open_grievance_center")
-                ) {
-                    Icon(Icons.Filled.Notifications, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("3-Track Grievance Redressal & Ticket Tracker")
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showComplaintDialog = true },
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("Quick Report Payment or BCI Rule 36 Issue")
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = AppDesignTokens.InputShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Text(strings.signOut)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = { showDeleteDialog = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = semantic.error),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_delete_account_button")
-                ) {
-                    Icon(Icons.Filled.DeleteForever, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete Account Data (DPDP Act Section 12)")
+            // Support, Legal & Sign Out Group
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AppDesignTokens.CardShape,
+                color = semantic.cardSurface,
+                border = BorderStroke(1.dp, semantic.cardBorder)
+            ) {
+                Column {
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Description,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        title = "Legal & Privacy Policies",
+                        subtitle = "Terms, privacy & data permissions",
+                        onClick = onOpenLegalCenter,
+                        testTag = "settings_open_legal_center"
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.Filled.SupportAgent,
+                        iconTint = semantic.teal,
+                        title = "Help Desk & Complaints",
+                        subtitle = "Track tickets or get support",
+                        onClick = onOpenGrievanceCenter,
+                        testTag = "settings_open_grievance_center"
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Report,
+                        iconTint = semantic.warning,
+                        title = "Report a Problem",
+                        subtitle = "Payment or conduct issue",
+                        onClick = { showComplaintDialog = true }
+                    )
+                    HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsMenuRow(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        title = strings.signOut,
+                        subtitle = "Sign out from this device",
+                        onClick = onSignOut,
+                        testTag = "sign_out_button"
+                    )
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
+
+            TextButton(
+                onClick = { showDeleteDialog = true },
+                colors = ButtonDefaults.textButtonColors(contentColor = semantic.error),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("settings_delete_account_button")
+            ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Delete Account Data")
+            }
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 
@@ -2894,5 +2827,54 @@ fun ProfileAndSettingsScreen(
                 TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(iconTint.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        if (trailing != null) {
+            trailing()
+        } else {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
