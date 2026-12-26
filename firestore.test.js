@@ -4762,5 +4762,145 @@ test("25. Split dispute settlements, Admin-verified withdrawal gating, and role-
   );
 });
 
+// ==================== 26. BAR COUNCIL VERIFICATION DOC LIFECYCLE & LOCKING ====================
+
+test("Bar Council verification_docs supports inline image/PDF, pre-approval edit & withdraw, Admin revision request, resubmission, and strict post-approval lock", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advocates").doc(ADVOCATE_UID).set(makeAdvocatePayload(ADVOCATE_UID));
+  });
+
+  const advDb = testEnv.authenticatedContext(ADVOCATE_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const deleteSentinel =
+    advDb.app && advDb.app.firebase_ && advDb.app.firebase_.firestore && advDb.app.firebase_.firestore.FieldValue
+      ? advDb.app.firebase_.firestore.FieldValue.delete()
+      : null;
+
+  const docsCol = advDb.collection("advocates").doc(ADVOCATE_UID).collection("verification_docs");
+  const adminDocsCol = adminDb.collection("advocates").doc(ADVOCATE_UID).collection("verification_docs");
+  const otherDocsCol = otherDb.collection("advocates").doc(ADVOCATE_UID).collection("verification_docs");
+
+  const validCert = {
+    advocateId: ADVOCATE_UID,
+    documentTitle: "State Bar Council Enrollment Certificate",
+    documentType: "ENROLLMENT_CERTIFICATE",
+    fileName: "bar_cert.jpg",
+    enrollmentReference: "G/1234/2018",
+    mimeType: "image/jpeg",
+    attachmentType: "IMAGE",
+    fileSizeBytes: 120400,
+    base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    reviewStatus: "SUBMITTED",
+    revisionCount: 0,
+    createdAt: pastDate(5000),
+    updatedAt: pastDate(5000),
+  };
+
+  // 1. Advocate cannot self-approve or inject reviewerNote or exceed 524288 bytes
+  await assertFails(
+    docsCol.doc("doc_self_approve").set({ ...validCert, reviewStatus: "APPROVED" })
+  );
+  await assertFails(
+    docsCol.doc("doc_with_note").set({ ...validCert, reviewerNote: "Fake approved" })
+  );
+  await assertFails(
+    docsCol.doc("doc_too_big").set({ ...validCert, fileSizeBytes: 600000 })
+  );
+
+  // 2. Outsider cannot create, read, edit, or delete advocate's verification doc
+  await assertFails(otherDocsCol.doc("doc_other").set(validCert));
+
+  // 3. Valid inline image cert creation succeeds
+  await assertSucceeds(docsCol.doc("doc_cert_1").set(validCert));
+  await assertFails(otherDocsCol.doc("doc_cert_1").get());
+
+  // 4. Advocate can edit/replace before approval
+  await assertSucceeds(
+    docsCol.doc("doc_cert_1").update({
+      documentTitle: "Gujarat Bar Council Certificate (Clear)",
+      fileName: "bar_cert_clear.pdf",
+      mimeType: "application/pdf",
+      attachmentType: "PDF",
+      fileSizeBytes: 210000,
+      updatedAt: pastDate(4500),
+    })
+  );
+
+  // 5. Advocate can withdraw (delete) a SUBMITTED doc before approval
+  await assertSucceeds(docsCol.doc("doc_cert_temp").set({ ...validCert, fileName: "temp_bar_id.jpg" }));
+  await assertSucceeds(docsCol.doc("doc_cert_temp").delete());
+
+  // 6. Admin requests revision with one-tap reason chips + custom note
+  await assertSucceeds(
+    adminDocsCol.doc("doc_cert_1").update({
+      reviewStatus: "REVISION_REQUESTED",
+      revisionReasons: ["Blurry or low quality", "Enrollment number unreadable"],
+      reviewerNote: "Please upload a brighter scan where the G/ number is legible.",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // 7. Advocate cannot tamper reviewerNote or self-approve when resubmitting
+  await assertFails(
+    docsCol.doc("doc_cert_1").update({
+      reviewStatus: "APPROVED",
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    docsCol.doc("doc_cert_1").update({
+      reviewStatus: "SUBMITTED",
+      reviewerNote: "Keep old note",
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // 8. Advocate resubmits after REVISION_REQUESTED (clears old note/reasons, increments revisionCount)
+  await assertSucceeds(
+    docsCol.doc("doc_cert_1").update({
+      fileName: "bar_cert_hd.pdf",
+      mimeType: "application/pdf",
+      attachmentType: "PDF",
+      fileSizeBytes: 245000,
+      reviewStatus: "SUBMITTED",
+      reviewerNote: deleteSentinel,
+      revisionReasons: deleteSentinel,
+      revisionCount: 1,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 9. Admin approves certificate
+  await assertSucceeds(
+    adminDocsCol.doc("doc_cert_1").update({
+      reviewStatus: "APPROVED",
+      reviewerNote: "Verified enrollment number clearly.",
+      revisionReasons: [],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 10. Post-approval lock: Advocate CANNOT edit OR delete approved certificate
+  await assertFails(
+    docsCol.doc("doc_cert_1").update({
+      documentTitle: "Tampered Title",
+      reviewStatus: "SUBMITTED",
+      reviewerNote: deleteSentinel,
+      revisionReasons: deleteSentinel,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(docsCol.doc("doc_cert_1").delete());
+
+  // 11. Admin retains read & delete authority
+  await assertSucceeds(adminDocsCol.doc("doc_cert_1").get());
+  await assertSucceeds(adminDocsCol.doc("doc_cert_1").delete());
+});
+
+
 
 

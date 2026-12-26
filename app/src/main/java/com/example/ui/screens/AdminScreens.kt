@@ -197,7 +197,7 @@ fun SuperAdminConsoleScreen(
     onToggleAdvocateListing: (AdvocateProfile, Boolean) -> Unit = { _, _ -> },
     selectedAdminAdvocateDocsState: UiState<List<VerificationDocument>> = UiState.Success(emptyList()),
     onSelectAdminAdvocateForDocs: (String?) -> Unit = {},
-    onReviewAdvocateDoc: (AdvocateProfile, VerificationDocument, String, String?) -> Unit = { _, _, _, _ -> },
+    onReviewAdvocateDoc: (AdvocateProfile, VerificationDocument, String, String?, List<String>) -> Unit = { _, _, _, _, _ -> },
     onOnboardAdvocate: (AdvocateProfile, String?) -> Unit,
     onResolvePayment: (payment: PaymentRecord, status: PaymentStatus, note: String, refundAmountInr: Long?) -> Unit,
     onUpdateComplaint: (complaintId: String, status: ComplaintStatus, note: String, actionTaken: String?, assignedOfficer: String?) -> Unit,

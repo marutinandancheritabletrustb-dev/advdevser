@@ -77,11 +77,14 @@ import com.example.core.LocationHelper
 import com.example.data.AdvocateProfile
 import com.example.data.AdvocateReview
 import com.example.data.EnquiryStatus
+import com.example.core.EncodedAttachment
 import com.example.data.LegalEnquiry
 import com.example.data.VerificationDocument
 import com.example.data.VerificationStatus
 import com.example.ui.components.AdvocateRatingSummaryPill
+import com.example.ui.components.AdvocateVerificationDocCard
 import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.DocumentPreviewDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PremiumSectionHeader
 import com.example.ui.components.PremiumShimmerLoadingList
@@ -89,6 +92,8 @@ import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerificationBadgeChip
+import com.example.ui.components.VerificationDocUploadOrEditDialog
+import com.example.ui.components.WithdrawVerificationDocDialog
 import com.example.ui.components.formatShortDate
 import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
@@ -106,7 +111,9 @@ fun AdvocateDashboardScreen(
     onEditProfile: () -> Unit,
     onUpdateProfilePhoto: (photoDataUri: String) -> Unit = {},
     onUpdateAvailability: (status: String, workingHours: String) -> Unit,
-    onUploadVerificationDoc: (title: String, docType: String, fileName: String, enrollmentRef: String) -> Unit,
+    onUploadVerificationDoc: (title: String, docType: String, fileName: String, enrollmentRef: String, attachment: EncodedAttachment?) -> Unit,
+    onUpdateVerificationDoc: (existingDoc: VerificationDocument, title: String, docType: String, enrollmentRef: String, newAttachment: EncodedAttachment?) -> Unit = { _, _, _, _, _ -> },
+    onDeleteVerificationDoc: (doc: VerificationDocument) -> Unit = {},
     onRespondEnquiry: (enquiryId: String, status: EnquiryStatus, response: String, milestone: String, feeEstimateInr: Long?) -> Unit,
     onCreateInvoice: (enquiry: LegalEnquiry, amountInr: Long, description: String) -> Unit,
     onOpenChat: (LegalEnquiry) -> Unit,
@@ -119,6 +126,11 @@ fun AdvocateDashboardScreen(
     val semantic = MaterialTheme.appColors
     var respondTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
     var invoiceTarget by remember { mutableStateOf<LegalEnquiry?>(null) }
+    var showUploadDocDialog by remember { mutableStateOf(false) }
+    var editingDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
+    var previewDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
+    var withdrawDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
+    var missingPreviewDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
     val advProfile = (myAdvocateState as? UiState.Success)?.data
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -127,18 +139,6 @@ fun AdvocateDashboardScreen(
                 DocumentAttachmentHelper.encodeProfilePhotoDataUri(context, uri)
                     .onSuccess { dataUri -> onUpdateProfilePhoto(dataUri) }
             }
-        }
-    }
-
-    val certPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && advProfile != null) {
-            val fileName = resolveDisplayFileName(context, uri)
-            onUploadVerificationDoc(
-                "State Bar Council Enrollment Certificate",
-                "ENROLLMENT_CERTIFICATE",
-                fileName,
-                advProfile.enrollmentNumber
-            )
         }
     }
 
@@ -450,43 +450,39 @@ fun AdvocateDashboardScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedButton(
-                                    onClick = { certPicker.launch(arrayOf("application/pdf", "image/*")) },
+                                    onClick = { showUploadDocDialog = true },
                                     shape = AppDesignTokens.InputShape,
                                     border = BorderStroke(1.dp, semantic.goldBorder),
-                                    modifier = Modifier.height(48.dp)
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("adv_upload_cert_btn")
                                 ) {
                                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Upload Cert")
+                                    Text("Upload")
                                 }
                             }
                             if (verificationDocs.isEmpty()) {
                                 Text(
-                                    "Upload your State Bar Council Enrollment Certificate or Bar ID for Super Admin verification.",
+                                    "Upload your Bar Council Enrollment Certificate (JPG, PNG or PDF up to 480 KB). You can view, edit, or remove it anytime before Admin approves.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
-                                verificationDocs.forEach { doc ->
-                                    val (docFg, docBg) = when (doc.reviewStatus.uppercase()) {
-                                        "VERIFIED", "APPROVED" -> semantic.success to semantic.successBg
-                                        "REJECTED" -> semantic.error to semantic.errorBg
-                                        else -> semantic.warning to semantic.warningBg
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            doc.fileName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    verificationDocs.forEach { doc ->
+                                        AdvocateVerificationDocCard(
+                                            doc = doc,
+                                            onView = {
+                                                if (doc.hasFileContent) {
+                                                    previewDocTarget = doc
+                                                } else {
+                                                    missingPreviewDocTarget = doc
+                                                }
+                                            },
+                                            onEdit = { editingDocTarget = doc },
+                                            onWithdraw = { withdrawDocTarget = doc }
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        PremiumStatusPill(label = doc.reviewStatus, foreground = docFg, background = docBg)
                                     }
                                 }
                             }
@@ -748,6 +744,100 @@ fun AdvocateDashboardScreen(
                 ) { Text("Issue Invoice") }
             },
             dismissButton = { TextButton(onClick = { invoiceTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showUploadDocDialog) {
+        VerificationDocUploadOrEditDialog(
+            existingDoc = null,
+            defaultEnrollmentNumber = advProfile?.enrollmentNumber.orEmpty(),
+            onSave = { title, docType, enrollmentRef, attachment ->
+                if (attachment != null) {
+                    onUploadVerificationDoc(title, docType, attachment.fileName, enrollmentRef, attachment)
+                    showUploadDocDialog = false
+                }
+            },
+            onDismiss = { showUploadDocDialog = false }
+        )
+    }
+
+    editingDocTarget?.let { target ->
+        VerificationDocUploadOrEditDialog(
+            existingDoc = target,
+            defaultEnrollmentNumber = advProfile?.enrollmentNumber.orEmpty(),
+            onSave = { title, docType, enrollmentRef, newAttachment ->
+                onUpdateVerificationDoc(target, title, docType, enrollmentRef, newAttachment)
+                editingDocTarget = null
+            },
+            onDismiss = { editingDocTarget = null }
+        )
+    }
+
+    withdrawDocTarget?.let { target ->
+        WithdrawVerificationDocDialog(
+            doc = target,
+            onConfirm = {
+                onDeleteVerificationDoc(target)
+                withdrawDocTarget = null
+            },
+            onDismiss = { withdrawDocTarget = null }
+        )
+    }
+
+    previewDocTarget?.let { target ->
+        DocumentPreviewDialog(
+            fileName = target.fileName,
+            fileType = target.resolvedAttachmentType,
+            mimeType = target.mimeType,
+            base64Data = target.base64Data,
+            sizeBytes = target.fileSizeBytes,
+            onDismiss = { previewDocTarget = null }
+        )
+    }
+
+    missingPreviewDocTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { missingPreviewDocTarget = null },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("No Preview File Saved", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "\"${target.fileName}\" was uploaded before inline previews were enabled. Please tap Re-upload to attach a clear image or PDF.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                if (target.canAdvocateModify) {
+                    Button(
+                        onClick = {
+                            missingPreviewDocTarget = null
+                            editingDocTarget = target
+                        },
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Re-upload", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = { missingPreviewDocTarget = null },
+                        shape = AppDesignTokens.InputShape,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("OK")
+                    }
+                }
+            },
+            dismissButton = {
+                if (target.canAdvocateModify) {
+                    TextButton(
+                        onClick = { missingPreviewDocTarget = null },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Close")
+                    }
+                }
+            }
         )
     }
 }

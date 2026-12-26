@@ -193,10 +193,72 @@ data class VerificationDocument(
     val fileName: String = "",
     val enrollmentReference: String? = null,
     val mimeType: String? = null,
+    val attachmentType: String? = null,
+    val fileSizeBytes: Long? = null,
+    val base64Data: String? = null,
     val reviewStatus: String = "SUBMITTED",
     val reviewerNote: String? = null,
+    val revisionReasons: List<String> = emptyList(),
+    val revisionCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val isApproved: Boolean
+        get() = reviewStatus.equals("APPROVED", ignoreCase = true)
+
+    val isRevisionRequested: Boolean
+        get() = reviewStatus.equals("REVISION_REQUESTED", ignoreCase = true)
+
+    val isRejected: Boolean
+        get() = reviewStatus.equals("REJECTED", ignoreCase = true)
+
+    val canAdvocateModify: Boolean
+        get() = !isApproved
+
+    val hasFileContent: Boolean
+        get() = !base64Data.isNullOrBlank()
+
+    val resolvedAttachmentType: String
+        get() = attachmentType?.uppercase()?.takeIf { it.isNotBlank() }
+            ?: if (
+                mimeType?.startsWith("image/", ignoreCase = true) == true ||
+                fileName.endsWith(".jpg", true) ||
+                fileName.endsWith(".jpeg", true) ||
+                fileName.endsWith(".png", true) ||
+                fileName.endsWith(".webp", true)
+            ) "IMAGE" else "PDF"
+
+    val statusDisplayLabel: String
+        get() = when (reviewStatus.uppercase()) {
+            "APPROVED", "VERIFIED" -> "Approved"
+            "REVISION_REQUESTED" -> "Needs Update"
+            "REJECTED" -> "Rejected"
+            else -> "Under Review"
+        }
+
+    val documentTypeLabel: String
+        get() = when (documentType.uppercase()) {
+            "ENROLLMENT_CERTIFICATE" -> "Enrollment Certificate"
+            "BAR_ID" -> "Bar Council ID"
+            "DEGREE_CERTIFICATE" -> "Law Degree"
+            else -> "Other Document"
+        }
+}
+
+val VERIFICATION_DOC_TYPE_OPTIONS: List<Pair<String, String>> = listOf(
+    "ENROLLMENT_CERTIFICATE" to "Enrollment Cert",
+    "BAR_ID" to "Bar ID Card",
+    "DEGREE_CERTIFICATE" to "Law Degree",
+    "OTHER" to "Other"
+)
+
+val VERIFICATION_REVISION_REASON_OPTIONS: List<String> = listOf(
+    "Blurry / Low Quality",
+    "Number Unreadable",
+    "Wrong Document",
+    "Cropped / Incomplete",
+    "Name Mismatch",
+    "Expired / Outdated"
 )
 
 @Keep

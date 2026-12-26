@@ -1321,11 +1321,54 @@ class HireAdvocateViewModel(
         }
     }
 
-    fun uploadVerificationDoc(title: String, docType: String, fileName: String, enrollmentRef: String) {
+    fun uploadVerificationDoc(
+        title: String,
+        docType: String,
+        fileName: String,
+        enrollmentRef: String,
+        attachment: com.example.core.EncodedAttachment? = null
+    ) {
         viewModelScope.launch {
-            repository.submitVerificationDoc(currentUserId, title, docType, fileName, enrollmentRef)
-                .onSuccess { showMessage("Verification document submitted for Super Admin review.") }
+            repository.submitVerificationDoc(currentUserId, title, docType, fileName, enrollmentRef, attachment)
+                .onSuccess { showMessage("Certificate submitted for Admin review.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to submit document") }
+        }
+    }
+
+    fun updateVerificationDoc(
+        existingDoc: VerificationDocument,
+        title: String,
+        docType: String,
+        enrollmentRef: String,
+        newAttachment: com.example.core.EncodedAttachment? = null
+    ) {
+        if (existingDoc.isApproved) {
+            showMessage("Approved certificates are locked and cannot be edited.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateVerificationDoc(currentUserId, existingDoc, title, docType, enrollmentRef, newAttachment)
+                .onSuccess {
+                    val msg = if (existingDoc.isRevisionRequested || existingDoc.isRejected) {
+                        "Updated certificate resubmitted for Admin review."
+                    } else {
+                        "Certificate details updated."
+                    }
+                    showMessage(msg)
+                }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to update document") }
+        }
+    }
+
+    fun deleteVerificationDoc(doc: VerificationDocument) {
+        if (doc.isApproved) {
+            showMessage("Approved certificates are locked and cannot be removed.")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteVerificationDoc(currentUserId, doc)
+                .onSuccess { showMessage("Document withdrawn from review.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Failed to withdraw document") }
         }
     }
 
@@ -2115,7 +2158,8 @@ class HireAdvocateViewModel(
         advocate: AdvocateProfile,
         doc: VerificationDocument,
         reviewStatus: String,
-        reviewerNote: String?
+        reviewerNote: String?,
+        revisionReasons: List<String> = emptyList()
     ) {
         if (!_isAdmin.value) return
         val advId = advocate.id.ifBlank { advocate.userId }
@@ -2131,9 +2175,16 @@ class HireAdvocateViewModel(
                 docId = docId,
                 documentTitle = doc.documentTitle,
                 reviewStatus = reviewStatus,
-                reviewerNote = reviewerNote
+                reviewerNote = reviewerNote,
+                revisionReasons = revisionReasons
             ).onSuccess {
-                showMessage("'${doc.documentTitle}' marked $reviewStatus.")
+                val msg = when (reviewStatus.uppercase()) {
+                    "APPROVED" -> "'${doc.documentTitle}' approved and locked."
+                    "REVISION_REQUESTED" -> "Revision requested for '${doc.documentTitle}'."
+                    "REJECTED" -> "'${doc.documentTitle}' rejected."
+                    else -> "'${doc.documentTitle}' updated."
+                }
+                showMessage(msg)
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Failed to review verification document")
             }

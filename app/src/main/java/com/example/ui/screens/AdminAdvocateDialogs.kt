@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,12 +57,17 @@ import com.example.data.AdvocateProfile
 import com.example.data.UserProfile
 import com.example.data.VerificationDocument
 import com.example.data.VerificationStatus
+import com.example.ui.components.AdminRevisionRequestDialog
+import com.example.ui.components.AdminVerificationDocCard
 import com.example.ui.components.AppDesignTokens
+import com.example.ui.components.DocumentPreviewDialog
 import com.example.ui.components.PremiumStatusPill
 import com.example.ui.components.PremiumSurfaceCard
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerificationBadgeChip
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.launchRevisionEmailDraft
+import com.example.ui.components.resolveAdvocateContactEmail
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.appColors
 import com.example.viewmodel.UiState
@@ -76,13 +82,17 @@ fun AdvocateInspectionAndVerifyDialog(
     duplicateEnrollmentCount: Int,
     docsState: UiState<List<VerificationDocument>>,
     onEditProfile: () -> Unit,
-    onReviewDoc: (doc: VerificationDocument, nextStatus: String, reviewerNote: String?) -> Unit,
+    onReviewDoc: (doc: VerificationDocument, nextStatus: String, reviewerNote: String?, revisionReasons: List<String>) -> Unit,
     onSaveDecision: (status: VerificationStatus, note: String, listedPublicly: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val semantic = MaterialTheme.appColors
     val fieldColors = AppDesignTokens.outlinedTextFieldColors()
     val advKey = advocate.id.ifBlank { advocate.userId }
+    val contactEmail = remember(advocate.professionalContact, linkedUser?.email) {
+        resolveAdvocateContactEmail(advocate, linkedUser)
+    }
 
     var selectedStatus by remember(advKey, advocate.verificationStatus) {
         mutableStateOf(VerificationStatus.fromWire(advocate.verificationStatus))
@@ -95,6 +105,9 @@ fun AdvocateInspectionAndVerifyDialog(
     }
     var docNoteTarget by remember { mutableStateOf<Pair<VerificationDocument, String>?>(null) }
     var docNoteText by remember { mutableStateOf("") }
+    var previewDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
+    var missingPreviewDocTarget by remember { mutableStateOf<VerificationDocument?>(null) }
+    var revisionTarget by remember { mutableStateOf<VerificationDocument?>(null) }
 
     val quickRemarks = listOf(
         "Bar Council enrollment details & practice credentials verified.",
@@ -273,90 +286,29 @@ fun AdvocateInspectionAndVerifyDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else {
-                                    docsState.data.forEach { doc ->
-                                        val (docFg, docBg) = when (doc.reviewStatus.uppercase()) {
-                                            "APPROVED" -> semantic.success to semantic.successBg
-                                            "REJECTED" -> semantic.error to semantic.errorBg
-                                            else -> semantic.warning to semantic.warningBg
-                                        }
-                                        Surface(
-                                            shape = AppDesignTokens.InputShape,
-                                            color = semantic.cardElevated,
-                                            border = BorderStroke(1.dp, semantic.cardBorder),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = doc.documentTitle,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
-                                                    PremiumStatusPill(
-                                                        label = doc.reviewStatus,
-                                                        foreground = docFg,
-                                                        background = docBg
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "${doc.documentType} • File: ${doc.fileName}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                if (!doc.enrollmentReference.isNullOrBlank()) {
-                                                    Text(
-                                                        text = "Ref: ${doc.enrollmentReference} • ${formatTimestamp(doc.createdAt)}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontFamily = MonoFontFamily,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                if (!doc.reviewerNote.isNullOrBlank()) {
-                                                    Text(
-                                                        text = "Doc Note: ${doc.reviewerNote}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            docNoteTarget = doc to "APPROVED"
-                                                            docNoteText = doc.reviewerNote.orEmpty()
-                                                        },
-                                                        shape = AppDesignTokens.InputShape,
-                                                        modifier = Modifier.weight(1f).height(48.dp)
-                                                    ) {
-                                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Approve", color = semantic.success)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        docsState.data.forEach { doc ->
+                                            AdminVerificationDocCard(
+                                                doc = doc,
+                                                onView = {
+                                                    if (doc.hasFileContent) {
+                                                        previewDocTarget = doc
+                                                    } else {
+                                                        missingPreviewDocTarget = doc
                                                     }
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            docNoteTarget = doc to "REJECTED"
-                                                            docNoteText = doc.reviewerNote.orEmpty()
-                                                        },
-                                                        shape = AppDesignTokens.InputShape,
-                                                        modifier = Modifier.weight(1f).height(48.dp)
-                                                    ) {
-                                                        Icon(Icons.Filled.Cancel, contentDescription = null, tint = semantic.error, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Reject", color = semantic.error)
-                                                    }
+                                                },
+                                                onApprove = {
+                                                    docNoteTarget = doc to "APPROVED"
+                                                    docNoteText = doc.reviewerNote.orEmpty()
+                                                },
+                                                onRequestRevision = {
+                                                    revisionTarget = doc
+                                                },
+                                                onReject = {
+                                                    docNoteTarget = doc to "REJECTED"
+                                                    docNoteText = doc.reviewerNote.orEmpty()
                                                 }
-                                            }
+                                            )
                                         }
                                     }
                                 }
@@ -502,7 +454,7 @@ fun AdvocateInspectionAndVerifyDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        onReviewDoc(doc, targetStatus, docNoteText.trim().takeIf { it.isNotBlank() })
+                        onReviewDoc(doc, targetStatus, docNoteText.trim().takeIf { it.isNotBlank() }, emptyList())
                         docNoteTarget = null
                     },
                     shape = AppDesignTokens.InputShape,
@@ -524,6 +476,75 @@ fun AdvocateInspectionAndVerifyDialog(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    previewDocTarget?.let { target ->
+        DocumentPreviewDialog(
+            fileName = target.fileName,
+            fileType = target.resolvedAttachmentType,
+            mimeType = target.mimeType,
+            base64Data = target.base64Data,
+            sizeBytes = target.fileSizeBytes,
+            onDismiss = { previewDocTarget = null }
+        )
+    }
+
+    missingPreviewDocTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { missingPreviewDocTarget = null },
+            shape = AppDesignTokens.CardShape,
+            title = { Text("No Preview File Available", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "\"${target.fileName}\" has no inline image or PDF attached (older record). Ask the advocate to re-upload a clear photo or PDF.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        missingPreviewDocTarget = null
+                        revisionTarget = target
+                    },
+                    shape = AppDesignTokens.InputShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.warning),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Request Re-upload", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { missingPreviewDocTarget = null },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    revisionTarget?.let { target ->
+        AdminRevisionRequestDialog(
+            doc = target,
+            advocateName = advocate.fullName,
+            advocateEmail = contactEmail,
+            onConfirm = { reasons, customNote, sendEmailAlso ->
+                onReviewDoc(target, "REVISION_REQUESTED", customNote, reasons)
+                revisionTarget = null
+                if (sendEmailAlso && !contactEmail.isNullOrBlank()) {
+                    launchRevisionEmailDraft(
+                        context = context,
+                        email = contactEmail,
+                        advocateName = advocate.fullName,
+                        documentTitle = target.documentTitle,
+                        reasons = reasons,
+                        customNote = customNote
+                    )
+                }
+            },
+            onDismiss = { revisionTarget = null }
         )
     }
 }

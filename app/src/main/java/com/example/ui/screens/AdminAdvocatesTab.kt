@@ -211,7 +211,7 @@ fun AdminAdvocatesTab(
     onSelectAdvocateForDocs: (String?) -> Unit,
     onVerifyAdvocate: (AdvocateProfile, VerificationStatus, String, Boolean?) -> Unit,
     onToggleAdvocateListing: (AdvocateProfile, Boolean) -> Unit,
-    onReviewVerificationDoc: (AdvocateProfile, VerificationDocument, String, String?) -> Unit,
+    onReviewVerificationDoc: (AdvocateProfile, VerificationDocument, String, String?, List<String>) -> Unit,
     onEditAdvocate: (AdvocateProfile) -> Unit,
     onDeleteAdvocate: (AdvocateProfile) -> Unit,
     onOpenOnboard: (UserProfile?) -> Unit
@@ -634,8 +634,8 @@ fun AdminAdvocatesTab(
                 inspectTargetId = null
                 onEditAdvocate(adv)
             },
-            onReviewDoc = { doc, status, note ->
-                onReviewVerificationDoc(adv, doc, status, note)
+            onReviewDoc = { doc, status, note, reasons ->
+                onReviewVerificationDoc(adv, doc, status, note, reasons)
             },
             onSaveDecision = { st, note, listed ->
                 onVerifyAdvocate(adv, st, note, listed)

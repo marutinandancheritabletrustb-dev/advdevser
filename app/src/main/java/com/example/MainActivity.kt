@@ -1933,8 +1933,14 @@ private fun AuthenticatedHireAdvocateShell(
                                 onEditProfile = { subScreen = ActiveSubScreen.EditAdvocateProfile },
                                 onUpdateProfilePhoto = { vm.updateProfilePhoto(it) },
                                 onUpdateAvailability = { status, hours -> vm.updateAvailability(status, hours) },
-                                onUploadVerificationDoc = { title, type, fileName, ref ->
-                                    vm.uploadVerificationDoc(title, type, fileName, ref)
+                                onUploadVerificationDoc = { title, type, fileName, ref, attachment ->
+                                    vm.uploadVerificationDoc(title, type, fileName, ref, attachment)
+                                },
+                                onUpdateVerificationDoc = { existingDoc, title, type, ref, newAttachment ->
+                                    vm.updateVerificationDoc(existingDoc, title, type, ref, newAttachment)
+                                },
+                                onDeleteVerificationDoc = { doc ->
+                                    vm.deleteVerificationDoc(doc)
                                 },
                                 onRespondEnquiry = { id, status, resp, milestone, fee ->
                                     vm.advocateRespondEnquiry(id, status, resp, milestone, fee)
@@ -2251,7 +2257,7 @@ private fun SuperAdminConsoleHost(
         onToggleAdvocateListing = { adv, listed -> vm.adminToggleAdvocateListing(adv, listed) },
         selectedAdminAdvocateDocsState = selectedAdminAdvocateDocsState,
         onSelectAdminAdvocateForDocs = { vm.selectAdminAdvocateForDocs(it) },
-        onReviewAdvocateDoc = { adv, doc, st, note -> vm.adminReviewVerificationDoc(adv, doc, st, note) },
+        onReviewAdvocateDoc = { adv, doc, st, note, reasons -> vm.adminReviewVerificationDoc(adv, doc, st, note, reasons) },
         onOnboardAdvocate = { profile, linkedUid -> vm.adminOnboardAdvocate(profile, linkedUid) },
         onResolvePayment = { pay, st, note, refundAmt -> vm.adminResolvePayment(pay, st, note, refundAmt) },
         onUpdateComplaint = { id, st, note, actionTaken, officer ->

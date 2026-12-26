@@ -200,8 +200,13 @@ service cloud.firestore {
              isStringBounded(data.fileName, 1, 200) &&
              isOptionalString(data, 'enrollmentReference', 80) &&
              isOptionalString(data, 'mimeType', 80) &&
-             data.reviewStatus in ['SUBMITTED', 'APPROVED', 'REJECTED'] &&
-             isOptionalString(data, 'reviewerNote', 400) &&
+             (data.get('attachmentType', null) == null || data.attachmentType in ['IMAGE', 'PDF', 'DOC']) &&
+             (data.get('fileSizeBytes', null) == null || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 524288)) &&
+             isOptionalString(data, 'base64Data', 680000) &&
+             data.reviewStatus in ['SUBMITTED', 'REVISION_REQUESTED', 'APPROVED', 'REJECTED'] &&
+             isOptionalString(data, 'reviewerNote', 500) &&
+             (data.get('revisionReasons', null) == null || isBoundedStringList(data.revisionReasons, 0, 8)) &&
+             (data.get('revisionCount', null) == null || (data.revisionCount is int && data.revisionCount >= 0 && data.revisionCount <= 50)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -645,9 +650,12 @@ service cloud.firestore {
                          isValidVerificationDoc(incoming()) &&
                          incoming().advocateId == advocateId &&
                          incoming().keys().hasAll(['advocateId', 'documentTitle', 'documentType', 'fileName', 'reviewStatus', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['advocateId', 'documentTitle', 'documentType', 'fileName', 'enrollmentReference', 'mimeType', 'reviewStatus', 'reviewerNote', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['advocateId', 'documentTitle', 'documentType', 'fileName', 'enrollmentReference', 'mimeType', 'attachmentType', 'fileSizeBytes', 'base64Data', 'reviewStatus', 'reviewerNote', 'revisionReasons', 'revisionCount', 'createdAt', 'updatedAt']) &&
                          (
-                           (isOwner(advocateId) && incoming().reviewStatus == 'SUBMITTED') ||
+                           (isOwner(advocateId) &&
+                            incoming().reviewStatus == 'SUBMITTED' &&
+                            incoming().get('reviewerNote', null) == null &&
+                            (incoming().get('revisionReasons', null) == null || incoming().revisionReasons.size() == 0)) ||
                            isAdmin()
                          ) &&
                          exists(/databases/$(database)/documents/advocates/$(advocateId));
@@ -658,10 +666,25 @@ service cloud.firestore {
                          isValidVerificationDoc(incoming()) &&
                          incoming().advocateId == existing().advocateId &&
                          incoming().createdAt == existing().createdAt &&
-                         isAdmin() &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'reviewerNote', 'updatedAt']);
+                         (
+                           (isAdmin() &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'reviewerNote', 'revisionReasons', 'updatedAt'])) ||
+                           (isOwner(advocateId) &&
+                            existing().reviewStatus != 'APPROVED' &&
+                            incoming().reviewStatus == 'SUBMITTED' &&
+                            incoming().get('reviewerNote', null) == null &&
+                            (incoming().get('revisionReasons', null) == null || incoming().revisionReasons.size() == 0) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'documentTitle', 'documentType', 'fileName', 'enrollmentReference',
+                              'mimeType', 'attachmentType', 'fileSizeBytes', 'base64Data',
+                              'reviewStatus', 'reviewerNote', 'revisionReasons', 'revisionCount', 'updatedAt'
+                            ]))
+                         );
 
-        allow delete: if isSignedIn() && isValidId(advocateId) && isValidId(docId) && (isOwner(advocateId) || isAdmin());
+        allow delete: if isSignedIn() &&
+                         isValidId(advocateId) &&
+                         isValidId(docId) &&
+                         (isAdmin() || (isOwner(advocateId) && existing().reviewStatus != 'APPROVED'));
       }
     }
 

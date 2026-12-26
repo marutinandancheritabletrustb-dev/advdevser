@@ -891,16 +891,26 @@ class HireAdvocateRepository(
         title: String,
         docType: String,
         fileName: String,
-        enrollmentReference: String?
+        enrollmentReference: String?,
+        attachment: com.example.core.EncodedAttachment? = null
     ): Result<Unit> {
         val docId = "vdoc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "advocates/$advocateId/verification_docs/$docId"
         return try {
             requireUserId()
             val cleanTitle = title.trim()
-            val cleanFileName = fileName.trim()
+            val cleanFileName = (attachment?.fileName ?: fileName).trim()
             require(cleanTitle.length >= 2) { "Document title must be at least 2 characters." }
             require(cleanFileName.isNotEmpty()) { "Document file name is required." }
+            if (attachment != null) {
+                require(attachment.base64Data.length <= com.example.core.DocumentAttachmentHelper.MAX_BASE64_CHARS) {
+                    "Document is too large to upload directly. Please choose a smaller PDF or photo."
+                }
+                require(attachment.sizeBytes in 0L..524_288L) {
+                    "Document size must be under 480 KB."
+                }
+            }
+            val normalizedType = attachment?.attachmentType?.uppercase()?.takeIf { it in setOf("IMAGE", "PDF", "DOC") }
             val payload = sanitizeMap(
                 mapOf(
                     "advocateId" to advocateId,
@@ -908,8 +918,12 @@ class HireAdvocateRepository(
                     "documentType" to docType,
                     "fileName" to cleanFileName.take(200),
                     "enrollmentReference" to enrollmentReference?.trim()?.takeIf { it.isNotBlank() }?.take(80),
-                    "mimeType" to "application/pdf",
+                    "mimeType" to (attachment?.mimeType ?: "application/pdf").take(80),
+                    "attachmentType" to normalizedType,
+                    "fileSizeBytes" to attachment?.sizeBytes,
+                    "base64Data" to attachment?.base64Data,
                     "reviewStatus" to "SUBMITTED",
+                    "revisionCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -922,14 +936,14 @@ class HireAdvocateRepository(
                 action = "VERIFICATION_DOC_SUBMITTED",
                 category = "VERIFICATION",
                 targetId = advocateId,
-                details = "Uploaded $docType ($fileName) for Bar enrollment check"
+                details = "Uploaded $docType ($cleanFileName) for Bar enrollment check"
             )
             sendNotification(
                 recipientId = ADMIN_NOTIFICATION_RECIPIENT,
                 recipientRole = "ADMIN",
                 category = NotificationCategory.VERIFICATION,
                 title = "Bar Verification Document Uploaded",
-                body = "Advocate uploaded $title ($docType — $fileName) for Bar Council enrollment review."
+                body = "Advocate uploaded $cleanTitle ($docType — $cleanFileName) for Bar Council enrollment review."
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -3387,20 +3401,27 @@ class HireAdvocateRepository(
         docId: String,
         documentTitle: String,
         reviewStatus: String,
-        reviewerNote: String?
+        reviewerNote: String?,
+        revisionReasons: List<String> = emptyList()
     ): Result<Unit> {
         val path = "advocates/$advocateId/verification_docs/$docId"
         return try {
             requireUserId()
             require(advocateId.isNotBlank() && docId.isNotBlank()) { "Advocate and document IDs are required." }
             val normalizedStatus = reviewStatus.trim().uppercase()
-            require(normalizedStatus in setOf("SUBMITTED", "APPROVED", "REJECTED")) {
+            require(normalizedStatus in setOf("SUBMITTED", "REVISION_REQUESTED", "APPROVED", "REJECTED")) {
                 "Unsupported document review status: $reviewStatus"
             }
-            val cleanNote = reviewerNote?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+            val cleanReasons = revisionReasons.map { it.trim().take(60) }.filter { it.isNotBlank() }.distinct().take(8)
+            val cleanNote = reviewerNote?.trim()?.takeIf { it.isNotBlank() }?.take(500)
             val updates = LinkedHashMap<String, Any>()
             updates["reviewStatus"] = normalizedStatus
             updates["reviewerNote"] = cleanNote ?: FieldValue.delete()
+            updates["revisionReasons"] = if (normalizedStatus == "REVISION_REQUESTED" && cleanReasons.isNotEmpty()) {
+                cleanReasons
+            } else {
+                FieldValue.delete()
+            }
             updates["updatedAt"] = FieldValue.serverTimestamp()
 
             db.collection("advocates").document(advocateId)
@@ -3408,21 +3429,34 @@ class HireAdvocateRepository(
                 .update(updates)
                 .await()
 
+            val reasonsText = if (cleanReasons.isNotEmpty()) " Issues: ${cleanReasons.joinToString(", ")}." else ""
             recordAuditLog(
                 actorRole = "ADMIN",
                 action = "VERIFICATION_DOC_$normalizedStatus",
                 category = "VERIFICATION",
-                severity = if (normalizedStatus == "REJECTED") "WARNING" else "INFO",
+                severity = if (normalizedStatus == "REJECTED" || normalizedStatus == "REVISION_REQUESTED") "WARNING" else "INFO",
                 targetId = advocateId,
-                details = "Super Admin marked '$documentTitle' for $advocateName as $normalizedStatus${cleanNote?.let { ": $it" } ?: "."}"
+                details = "Super Admin marked '$documentTitle' for $advocateName as $normalizedStatus.$reasonsText${cleanNote?.let { " Note: $it" } ?: ""}"
             )
             if (!advocateId.startsWith("adv_")) {
+                val notifTitle = when (normalizedStatus) {
+                    "APPROVED" -> "Certificate Approved"
+                    "REVISION_REQUESTED" -> "Action Needed: Re-upload Certificate"
+                    "REJECTED" -> "Certificate Verification Rejected"
+                    else -> "Document Review Updated"
+                }
+                val notifBody = when (normalizedStatus) {
+                    "APPROVED" -> "Your document '$documentTitle' has been verified and locked by Admin."
+                    "REVISION_REQUESTED" -> "Admin asked you to update '$documentTitle'.$reasonsText${cleanNote?.let { " Note: $it" } ?: ""} Please upload a clearer copy from your dashboard."
+                    "REJECTED" -> "Your document '$documentTitle' could not be accepted.${cleanNote?.let { " Reason: $it" } ?: ""}"
+                    else -> "Status for '$documentTitle' was updated to $normalizedStatus."
+                }
                 sendNotification(
                     recipientId = advocateId,
                     recipientRole = "ADVOCATE",
                     category = NotificationCategory.VERIFICATION,
-                    title = "Document Review: $normalizedStatus",
-                    body = "Your uploaded document '$documentTitle' was marked $normalizedStatus.${cleanNote?.let { " Note: $it" } ?: ""}",
+                    title = notifTitle,
+                    body = notifBody,
                     senderNameOverride = "Hire Advocate Verification Desk"
                 )
             }
@@ -3431,6 +3465,111 @@ class HireAdvocateRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateVerificationDoc(
+        advocateId: String,
+        existingDoc: VerificationDocument,
+        title: String,
+        docType: String,
+        enrollmentReference: String?,
+        newAttachment: com.example.core.EncodedAttachment? = null
+    ): Result<Unit> {
+        val docId = existingDoc.id
+        val path = "advocates/$advocateId/verification_docs/$docId"
+        return try {
+            requireUserId()
+            require(docId.isNotBlank()) { "Document ID is required." }
+            require(!existingDoc.isApproved) { "Approved certificates are locked and cannot be edited." }
+            val cleanTitle = title.trim()
+            require(cleanTitle.length >= 2) { "Document title must be at least 2 characters." }
+            if (newAttachment != null) {
+                require(newAttachment.base64Data.length <= com.example.core.DocumentAttachmentHelper.MAX_BASE64_CHARS) {
+                    "Document is too large to upload directly. Please choose a smaller PDF or photo."
+                }
+                require(newAttachment.sizeBytes in 0L..524_288L) {
+                    "Document size must be under 480 KB."
+                }
+            }
+            val wasReturned = existingDoc.isRevisionRequested || existingDoc.isRejected
+            val nextRevisionCount = (existingDoc.revisionCount + if (wasReturned) 1L else 0L).coerceIn(0L, 50L)
+
+            val updates = LinkedHashMap<String, Any>()
+            updates["documentTitle"] = cleanTitle.take(140)
+            updates["documentType"] = docType
+            updates["enrollmentReference"] = enrollmentReference?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+                ?: FieldValue.delete()
+            if (newAttachment != null) {
+                updates["fileName"] = newAttachment.fileName.trim().take(200)
+                updates["mimeType"] = newAttachment.mimeType.take(80)
+                updates["attachmentType"] = newAttachment.attachmentType.uppercase().takeIf { it in setOf("IMAGE", "PDF", "DOC") } ?: "PDF"
+                updates["fileSizeBytes"] = newAttachment.sizeBytes
+                updates["base64Data"] = newAttachment.base64Data
+            }
+            updates["reviewStatus"] = "SUBMITTED"
+            updates["reviewerNote"] = FieldValue.delete()
+            updates["revisionReasons"] = FieldValue.delete()
+            updates["revisionCount"] = nextRevisionCount
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+
+            db.collection("advocates").document(advocateId)
+                .collection("verification_docs").document(docId)
+                .update(updates)
+                .await()
+
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = if (wasReturned) "VERIFICATION_DOC_RESUBMITTED" else "VERIFICATION_DOC_UPDATED",
+                category = "VERIFICATION",
+                targetId = advocateId,
+                details = "${if (wasReturned) "Resubmitted" else "Updated"} $docType (${newAttachment?.fileName ?: existingDoc.fileName})"
+            )
+            sendNotification(
+                recipientId = ADMIN_NOTIFICATION_RECIPIENT,
+                recipientRole = "ADMIN",
+                category = NotificationCategory.VERIFICATION,
+                title = if (wasReturned) "Certificate Re-uploaded for Review" else "Certificate Updated",
+                body = "Advocate ${if (wasReturned) "re-uploaded" else "updated"} '$cleanTitle' (${newAttachment?.fileName ?: existingDoc.fileName})."
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVerificationDoc(
+        advocateId: String,
+        doc: VerificationDocument
+    ): Result<Unit> {
+        val docId = doc.id
+        val path = "advocates/$advocateId/verification_docs/$docId"
+        return try {
+            requireUserId()
+            require(docId.isNotBlank()) { "Document ID is required." }
+            require(!doc.isApproved) { "Approved certificates are locked and cannot be removed." }
+
+            db.collection("advocates").document(advocateId)
+                .collection("verification_docs").document(docId)
+                .delete()
+                .await()
+
+            recordAuditLog(
+                actorRole = "ADVOCATE",
+                action = "VERIFICATION_DOC_WITHDRAWN",
+                category = "VERIFICATION",
+                targetId = advocateId,
+                details = "Withdrew pending document '${doc.documentTitle}' (${doc.fileName})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
